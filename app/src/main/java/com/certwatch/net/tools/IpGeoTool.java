@@ -8,6 +8,7 @@ import com.certwatch.net.R;
 import org.json.JSONObject;
 
 import java.net.InetAddress;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -15,8 +16,12 @@ import java.util.Map;
 
 /**
  * Geolocalización de una IP o dominio mediante APIs públicas HTTPS.
+ *
  * Proveedor principal: ipwho.is.
  * Proveedor alternativo: ipapi.co.
+ *
+ * La ubicación obtenida es aproximada y depende de la información
+ * publicada por los proveedores de geolocalización.
  */
 public class IpGeoTool extends NetTool {
 
@@ -51,6 +56,7 @@ public class IpGeoTool extends NetTool {
 
     @Override
     public List<Field> fields() {
+
         List<Field> f = new ArrayList<>();
 
         f.add(Field.text(
@@ -99,37 +105,59 @@ public class IpGeoTool extends NetTool {
             } else {
 
                 try {
+
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException(
+                                "Operación cancelada."
+                        );
+                    }
+
                     InetAddress address = InetAddress.getByName(host);
+
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException(
+                                "Operación cancelada."
+                        );
+                    }
 
                     ip = address.getHostAddress();
 
-                    if (ip == null || ip.isEmpty()) {
+                    if (ip == null || ip.isEmpty()
+                            || !NetUtil.isIp(ip)) {
+
                         throw new IllegalArgumentException(
-                                "No se pudo obtener una dirección IP del dominio."
+                                "No se pudo obtener una dirección IP válida del dominio."
                         );
                     }
 
                     out.println("Dominio: " + host);
                     out.println("IP resuelta: " + ip);
 
+                } catch (InterruptedException e) {
+
+                    Thread.currentThread().interrupt();
+                    throw e;
+
                 } catch (Exception e) {
 
-                    if (e instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                        throw e;
-                    }
-
                     throw new IllegalArgumentException(
-                            "No se pudo resolver el dominio: " + host,
+                            "No se pudo resolver el dominio: " + host
+                                    + ". " + clean(e.getMessage()),
                             e
                     );
                 }
             }
         }
 
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Operación cancelada.");
+        }
+
         out.println("");
         out.println("Consultando servicio de geolocalización...");
-        out.println("Ubicación aproximada; no identifica una dirección física exacta.");
+        out.println(
+                "Ubicación aproximada; no identifica una dirección física exacta."
+        );
         out.println("");
 
         // =====================================================
@@ -138,7 +166,9 @@ public class IpGeoTool extends NetTool {
 
         try {
 
-            String url = "https://ipwho.is/" + ip;
+            String encodedIp = encodePath(ip);
+
+            String url = "https://ipwho.is/" + encodedIp;
 
             JSONObject json = new JSONObject(
                     Http.get(url, TIMEOUT_MS)
@@ -182,8 +212,10 @@ public class IpGeoTool extends NetTool {
 
         try {
 
+            String encodedIp = encodePath(ip);
+
             String url = "https://ipapi.co/"
-                    + (ip.isEmpty() ? "" : ip + "/")
+                    + (ip.isEmpty() ? "" : encodedIp + "/")
                     + "json/";
 
             JSONObject json = new JSONObject(
@@ -222,18 +254,35 @@ public class IpGeoTool extends NetTool {
     }
 
     // =========================================================
+    // Codificación segura del parámetro de la URL
+    // =========================================================
+
+    private static String encodePath(String value) throws Exception {
+
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+
+        return URLEncoder.encode(value, "UTF-8");
+    }
+
+    // =========================================================
     // Resultado de ipwho.is
     // =========================================================
 
     private static void showIpWho(
             JSONObject json,
             Output out
-    ) {
+    ) throws Exception {
+
+        String returnedIp = json.optString("ip", "");
+
+        validateReturnedIp(returnedIp);
 
         out.println("═══ GEOLOCALIZACIÓN IP ═══");
 
         row(out, "Proveedor", "ipwho.is");
-        row(out, "IP", json.optString("ip"));
+        row(out, "IP", returnedIp);
         row(out, "Tipo", json.optString("type"));
 
         row(out, "Continente", json.optString("continent"));
@@ -264,17 +313,11 @@ public class IpGeoTool extends NetTool {
 
         if (connection != null) {
 
-            String asn = connection.optString("asn");
+            String asn = normalizeAsn(
+                    connection.optString("asn")
+            );
 
-            if (!asn.isEmpty() && !asn.equals("null")) {
-
-                if (!asn.toUpperCase(Locale.ROOT).startsWith("AS")) {
-                    asn = "AS" + asn;
-                }
-
-                row(out, "ASN", asn);
-            }
-
+            row(out, "ASN", asn);
             row(out, "Organización", connection.optString("org"));
             row(out, "ISP", connection.optString("isp"));
             row(out, "Dominio", connection.optString("domain"));
@@ -306,12 +349,16 @@ public class IpGeoTool extends NetTool {
     private static void showIpApi(
             JSONObject json,
             Output out
-    ) {
+    ) throws Exception {
+
+        String returnedIp = json.optString("ip", "");
+
+        validateReturnedIp(returnedIp);
 
         out.println("═══ GEOLOCALIZACIÓN IP ═══");
 
         row(out, "Proveedor", "ipapi.co");
-        row(out, "IP", json.optString("ip"));
+        row(out, "IP", returnedIp);
 
         String country = json.optString("country_name");
         String countryCode = json.optString("country_code");
@@ -335,11 +382,55 @@ public class IpGeoTool extends NetTool {
 
         showCoordinates(latitude, longitude, out);
 
-        row(out, "ASN", json.optString("asn"));
+        row(
+                out,
+                "ASN",
+                normalizeAsn(json.optString("asn"))
+        );
+
         row(out, "Organización", json.optString("org"));
         row(out, "Zona horaria", json.optString("timezone"));
 
         out.println("");
+    }
+
+    // =========================================================
+    // Validación de la IP devuelta por los proveedores
+    // =========================================================
+
+    private static void validateReturnedIp(String ip)
+            throws Exception {
+
+        if (ip == null || ip.trim().isEmpty()
+                || !NetUtil.isIp(ip.trim())) {
+
+            throw new Exception(
+                    "El proveedor devolvió una dirección IP no válida."
+            );
+        }
+    }
+
+    // =========================================================
+    // Normalización del ASN
+    // =========================================================
+
+    private static String normalizeAsn(String asn) {
+
+        if (asn == null) {
+            return "";
+        }
+
+        asn = asn.trim();
+
+        if (asn.isEmpty() || asn.equalsIgnoreCase("null")) {
+            return "";
+        }
+
+        if (!asn.toUpperCase(Locale.ROOT).startsWith("AS")) {
+            asn = "AS" + asn;
+        }
+
+        return asn;
     }
 
     // =========================================================
@@ -362,6 +453,7 @@ public class IpGeoTool extends NetTool {
                 && longitude <= 180;
 
         if (!valid) {
+
             row(out, "Coordenadas", "No disponibles");
             return;
         }
