@@ -1,58 +1,188 @@
+
 package com.certwatch.net.core;
 
 import com.certwatch.net.data.SiteEntry;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
+import java.util.Locale;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Comprueba disponibilidad TCP/HTTPS usando la validación TLS estándar del sistema. */
+/**
+ * Comprueba disponibilidad TCP/HTTPS usando la validación TLS estándar del sistema.
+ */
 public final class HttpChecker {
+
     private HttpChecker() {}
 
     public static void check(SiteEntry s, int timeoutMs) {
-        long t0 = System.nanoTime();
-        s.lastReach = System.currentTimeMillis();
-        try (Socket so = new Socket()) {
-            so.connect(new InetSocketAddress(s.host, s.port), timeoutMs);
-        } catch (IOException e) {
+
+        if (s == null || s.host == null || s.host.trim().isEmpty()) {
+            return;
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+
+        if (s.port < 1 || s.port > 65535) {
             s.reach = "DOWN";
             s.httpCode = 0;
             s.httpMs = 0;
             return;
         }
+
+        final int timeout = Math.max(1000, timeoutMs);
+        final long t0 = System.nanoTime();
+
+        s.lastReach = System.currentTimeMillis();
+
+        // Primera comprobación: conectividad TCP.
+        try (Socket socket = new Socket()) {
+
+            socket.connect(
+                    new InetSocketAddress(s.host, s.port),
+                    timeout
+            );
+
+        } catch (IOException e) {
+
+            // Si la tarea fue interrumpida, no marcar el sitio como caído.
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+
+            // No confundir una denegación de permisos con una caída del sitio.
+            if (!isPermissionError(e)) {
+                s.reach = "DOWN";
+                s.httpCode = 0;
+            }
+
+            s.httpMs = elapsedMs(t0);
+            return;
+
+        } catch (SecurityException e) {
+
+            // Una restricción de seguridad no demuestra que el sitio esté caído.
+            s.httpMs = elapsedMs(t0);
+            return;
+        }
+
         s.reach = "UP";
         s.httpCode = 0;
-        HttpsURLConnection con = null;
+
+        HttpsURLConnection connection = null;
+
         try {
-            String hostPart = s.host.indexOf(':') >= 0 ? "[" + s.host + "]" : s.host;
-            URL url = new URL("https://" + hostPart + ":" + s.port + "/");
-            con = (HttpsURLConnection) url.openConnection();
-            con.setConnectTimeout(timeoutMs);
-            con.setReadTimeout(timeoutMs);
-            con.setInstanceFollowRedirects(false);
-            con.setRequestMethod("HEAD");
-            con.setRequestProperty("User-Agent", "CertWatch/1.0");
-            int code = con.getResponseCode();
+
+            String host = s.host.trim();
+
+            // Añadir corchetes a direcciones IPv6 para construir la URL.
+            String hostPart = host.indexOf(':') >= 0
+                    && !host.startsWith("[")
+                    ? "[" + host + "]"
+                    : host;
+
+            URL url = new URL(
+                    "https://" + hostPart + ":" + s.port + "/"
+            );
+
+            connection = openConnection(url, timeout);
+
+            connection.setRequestMethod("HEAD");
+
+            int code = connection.getResponseCode();
+
+            // Algunos servidores no admiten HEAD.
             if (code == 405 || code == 501) {
-                con.disconnect();
-                con = (HttpsURLConnection) url.openConnection();
-                con.setConnectTimeout(timeoutMs);
-                con.setReadTimeout(timeoutMs);
-                con.setInstanceFollowRedirects(false);
-                con.setRequestProperty("User-Agent", "CertWatch/1.0");
-                code = con.getResponseCode();
+
+                connection.disconnect();
+                connection = openConnection(url, timeout);
+
+                // GET como alternativa a HEAD.
+                connection.setRequestMethod("GET");
+
+                code = connection.getResponseCode();
+
+                closeResponseStream(connection);
             }
+
             s.httpCode = code;
-        } catch (Exception ignored) {
-            // TCP respondió, pero no hubo respuesta HTTP válida: se deja httpCode = 0
+
+        } catch (Exception e) {
+
+            // TCP respondió, pero no se obtuvo una respuesta HTTP válida.
+            // Se conserva reach = UP y httpCode = 0.
+
         } finally {
-            if (con != null) con.disconnect();
+
+            if (connection != null) {
+                connection.disconnect();
+            }
+
+            s.httpMs = elapsedMs(t0);
         }
-        s.httpMs = (int) ((System.nanoTime() - t0) / 1_000_000L);
     }
 
+    private static HttpsURLConnection openConnection(
+            URL url,
+            int timeoutMs
+    ) throws IOException {
+
+        HttpsURLConnection connection =
+                (HttpsURLConnection) url.openConnection();
+
+        connection.setConnectTimeout(timeoutMs);
+        connection.setReadTimeout(timeoutMs);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setRequestProperty(
+                "User-Agent",
+                "CertWatch/1.0"
+        );
+
+        return connection;
+    }
+
+    private static void closeResponseStream(
+            HttpsURLConnection connection
+    ) {
+
+        InputStream stream = null;
+
+        try {
+            stream = connection.getInputStream();
+        } catch (IOException ignored) {
+            stream = connection.getErrorStream();
+        }
+
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static boolean isPermissionError(Exception e) {
+
+        String message = String.valueOf(e.getMessage())
+                .toLowerCase(Locale.ROOT);
+
+        return message.contains("eacces")
+                || message.contains("permission denied")
+                || message.contains("operation not permitted");
+    }
+
+    private static int elapsedMs(long startNanos) {
+
+        long elapsed =
+                (System.nanoTime() - startNanos) / 1_000_000L;
+
+        return (int) Math.min(Integer.MAX_VALUE, elapsed);
+    }
 }
