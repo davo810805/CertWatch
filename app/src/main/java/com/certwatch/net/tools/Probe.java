@@ -5,7 +5,9 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.Locale;
 
@@ -21,13 +23,14 @@ final class Probe {
     static final int FILTERED = -1;
     static final int ERROR = -2;
 
-    private Probe() {}
+    private Probe() {
+    }
 
     /**
      * OPEN: conexión establecida.
      * CLOSED: el destino rechazó activamente la conexión.
-     * FILTERED: tiempo agotado u otro error de comunicación.
-     * ERROR: problema de permisos o seguridad del sistema.
+     * FILTERED: tiempo agotado o error de comunicación.
+     * ERROR: problema de permisos, seguridad o parámetros.
      */
     static int tcp(
             InetAddress address,
@@ -40,10 +43,15 @@ final class Probe {
 
         try {
 
-            if (address == null ||
-                    port < 1 ||
-                    port > 65535 ||
-                    timeoutMs <= 0) {
+            if (Thread.currentThread().isInterrupted()) {
+                return ERROR;
+            }
+
+            if (address == null
+                    || port < 1
+                    || port > 65535
+                    || timeoutMs <= 0) {
+
                 return ERROR;
             }
 
@@ -63,11 +71,9 @@ final class Probe {
 
         } catch (ConnectException e) {
 
-            String message = String.valueOf(e.getMessage())
-                    .toLowerCase(Locale.ROOT);
+            String message = normalize(e.getMessage());
 
-            if (message.contains("refused") ||
-                    message.contains("econnrefused")) {
+            if (isConnectionRefused(message)) {
                 return CLOSED;
             }
 
@@ -77,14 +83,21 @@ final class Probe {
 
             return FILTERED;
 
+        } catch (NoRouteToHostException e) {
+
+            return FILTERED;
+
         } catch (SecurityException e) {
 
             return ERROR;
 
-        } catch (IOException e) {
+        } catch (SocketException e) {
 
-            String message = String.valueOf(e.getMessage())
-                    .toLowerCase(Locale.ROOT);
+            String message = normalize(e.getMessage());
+
+            if (isConnectionRefused(message)) {
+                return CLOSED;
+            }
 
             if (isPermissionError(message)) {
                 return ERROR;
@@ -92,13 +105,48 @@ final class Probe {
 
             return FILTERED;
 
+        } catch (IOException e) {
+
+            String message = normalize(e.getMessage());
+
+            if (isPermissionError(message)) {
+                return ERROR;
+            }
+
+            if (isConnectionRefused(message)) {
+                return CLOSED;
+            }
+
+            return FILTERED;
+
         } finally {
 
             if (elapsedMs != null && elapsedMs.length > 0) {
+
                 elapsedMs[0] =
                         (System.nanoTime() - start) / 1_000_000L;
             }
         }
+    }
+
+    /**
+     * Normaliza mensajes de error.
+     */
+    private static String normalize(String message) {
+
+        return message == null
+                ? ""
+                : message.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Detecta conexiones rechazadas.
+     */
+    private static boolean isConnectionRefused(String message) {
+
+        return message.contains("refused")
+                || message.contains("econnrefused")
+                || message.contains("connection reset by peer");
     }
 
     /**
@@ -107,18 +155,24 @@ final class Probe {
     private static boolean isPermissionError(String message) {
 
         return message.contains("eacces")
+                || message.contains("eperm")
                 || message.contains("permission denied")
                 || message.contains("operation not permitted")
                 || message.contains("access denied");
     }
 
     /**
-     * Un host está activo si responde al ping o si acepta
-     * o rechaza activamente alguna conexión TCP habitual.
+     * Comprueba si un host está activo.
+     *
+     * Primero intenta un ping y después realiza conexiones
+     * TCP a puertos habituales.
      */
     static boolean alive(String ip, int timeoutMs) {
 
-        if (ip == null || ip.trim().isEmpty() || timeoutMs <= 0) {
+        if (ip == null
+                || ip.trim().isEmpty()
+                || timeoutMs <= 0) {
+
             return false;
         }
 
@@ -126,13 +180,19 @@ final class Probe {
             return false;
         }
 
-        if (ProcUtil.pingOnce(ip, 1)) {
-            return true;
-        }
+        String target = ip.trim();
 
         try {
 
-            InetAddress address = InetAddress.getByName(ip);
+            if (ProcUtil.pingOnce(target, 1)) {
+                return true;
+            }
+
+            if (Thread.currentThread().isInterrupted()) {
+                return false;
+            }
+
+            InetAddress address = InetAddress.getByName(target);
 
             int timeout = Math.min(timeoutMs, 500);
 
@@ -153,7 +213,12 @@ final class Probe {
                 }
             }
 
-        } catch (Exception ignored) {
+        } catch (SecurityException e) {
+
+            return false;
+
+        } catch (IOException e) {
+
             return false;
         }
 
