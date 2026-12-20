@@ -173,12 +173,9 @@ public final class CheckRunner {
                             maybeNotify(app, s, prevStatus);
                         }
 
-                    } catch (InterruptedException e) {
-
-                        Thread.currentThread().interrupt();
-
                     } catch (Exception e) {
 
+                        // Si la tarea fue interrumpida, conserva el estado.
                         if (Thread.currentThread().isInterrupted()) {
                             Thread.currentThread().interrupt();
                         }
