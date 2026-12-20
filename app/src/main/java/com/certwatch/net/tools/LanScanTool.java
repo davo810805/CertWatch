@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -22,148 +23,564 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Escáner de red local: descubre equipos activos (ping + sondeo TCP), nombre y puertos comunes. */
+/**
+ * Escáner de red local IPv4.
+ *
+ * Detecta equipos activos mediante ping y sondeo TCP.
+ * También intenta identificar nombres, puertos comunes
+ * y direcciones MAC cuando Android lo permite.
+ */
 public class LanScanTool extends NetTool {
-    @Override public String id() { return "lanscan"; }
-    @Override public String title() { return "Escáner LAN"; }
-    @Override public String shortDesc() { return "Equipos de la red"; }
-    @Override public int iconRes() { return R.drawable.ic_lan; }
 
-    @Override public String help() {
-        return "Detecta los equipos activos de su red local. Déjelo vacío para usar la red WiFi actual o indique un rango "
-                + "(ej: 192.168.0.0/24). Máximo 1022 equipos. En Android 10+ la dirección MAC suele no estar disponible.";
+    private static final int MAX_THREADS = 48;
+
+    private static final int[] COMMON_PORTS = {
+            22, 53, 80, 139, 443, 445, 554, 8080, 9100
+    };
+
+    @Override
+    public String id() {
+        return "lanscan";
     }
 
-    @Override public List<Field> fields() {
+    @Override
+    public String title() {
+        return "Escáner LAN";
+    }
+
+    @Override
+    public String shortDesc() {
+        return "Equipos de la red";
+    }
+
+    @Override
+    public int iconRes() {
+        return R.drawable.ic_lan;
+    }
+
+    @Override
+    public String help() {
+        return "Detecta los equipos activos de su red local. "
+                + "Déjelo vacío para usar la red WiFi actual o indique un rango "
+                + "(ej: 192.168.0.0/24). Máximo 1022 equipos. "
+                + "En Android 10+ la dirección MAC suele no estar disponible.";
+    }
+
+    @Override
+    public List<Field> fields() {
+
         List<Field> f = new ArrayList<>();
+
         f.add(Field.text("range", "Rango CIDR (vacío = automático)", ""));
         f.add(Field.number("timeout", "Timeout de sondeo TCP (ms)", "400"));
+
         return f;
     }
 
+    /**
+     * Detecta la interfaz IPv4 local más apropiada.
+     */
     private static long[] detect() throws Exception {
+
         long bestIp = 0;
-        int bestPrefix = 24, bestScore = -1;
-        for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-            if (!ni.isUp() || ni.isLoopback()) continue;
-            String n = ni.getName().toLowerCase(Locale.ROOT);
+        int bestPrefix = 24;
+        int bestScore = -1;
+
+        List<NetworkInterface> interfaces =
+                Collections.list(NetworkInterface.getNetworkInterfaces());
+
+        for (NetworkInterface ni : interfaces) {
+
+            if (!ni.isUp() || ni.isLoopback()) {
+                continue;
+            }
+
+            String name = ni.getName().toLowerCase(Locale.ROOT);
+
             for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
-                InetAddress a = ia.getAddress();
-                if (!(a instanceof Inet4Address) || !a.isSiteLocalAddress()) continue;
-                int score = n.startsWith("wlan") ? 3 : n.startsWith("eth") ? 2 : 1;
+
+                InetAddress address = ia.getAddress();
+
+                if (!(address instanceof Inet4Address)
+                        || !address.isSiteLocalAddress()) {
+                    continue;
+                }
+
+                int prefix = ia.getNetworkPrefixLength();
+
+                if (prefix < 0 || prefix > 32) {
+                    continue;
+                }
+
+                int score = name.startsWith("wlan") ? 3
+                        : name.startsWith("eth") ? 2 : 1;
+
                 if (score > bestScore) {
+
                     bestScore = score;
-                    bestIp = NetUtil.ipv4ToLong(a.getHostAddress());
-                    bestPrefix = ia.getNetworkPrefixLength();
+
+                    bestIp = NetUtil.ipv4ToLong(
+                            address.getHostAddress()
+                    );
+
+                    bestPrefix = prefix;
                 }
             }
         }
-        if (bestScore < 0) throw new IllegalStateException("No se encontró una red local. Conéctese a una red WiFi o indique un rango.");
+
+        if (bestScore < 0) {
+
+            throw new IllegalStateException(
+                    "No se encontró una red local. "
+                            + "Conéctese a una red WiFi o indique un rango."
+            );
+        }
+
         return new long[]{bestIp, bestPrefix};
     }
 
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out) throws Exception {
-        final int timeout = getInt(in, "timeout", 400, 100, 3000);
-        long ip, own = -1;
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
+
+        final int timeout = getInt(
+                in,
+                "timeout",
+                400,
+                100,
+                3000
+        );
+
+        long ip;
+        long own = -1;
         int prefix;
+
         String range = get(in, "range");
-        if (range.isEmpty()) {
-            long[] d = detect();
-            ip = d[0];
-            own = d[0];
-            prefix = (int) d[1];
+
+        if (range == null || range.trim().isEmpty()) {
+
+            long[] detected = detect();
+
+            ip = detected[0];
+            own = detected[0];
+            prefix = (int) detected[1];
+
         } else {
-            String[] p = range.split("/");
-            if (!NetUtil.isIpv4(p[0])) throw new IllegalArgumentException("Rango no válido (use CIDR IPv4, ej: 192.168.1.0/24)");
-            ip = NetUtil.ipv4ToLong(p[0]);
-            prefix = p.length > 1 ? Integer.parseInt(p[1]) : 24;
-            if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("Prefijo no válido");
+
+            String[] parts = range.trim().split("/", -1);
+
+            if (parts.length > 2 || !NetUtil.isIpv4(parts[0].trim())) {
+
+                throw new IllegalArgumentException(
+                        "Rango no válido. Use CIDR IPv4, "
+                                + "ejemplo: 192.168.1.0/24"
+                );
+            }
+
+            ip = NetUtil.ipv4ToLong(parts[0].trim());
+
+            try {
+
+                prefix = parts.length > 1
+                        ? Integer.parseInt(parts[1].trim())
+                        : 24;
+
+            } catch (NumberFormatException e) {
+
+                throw new IllegalArgumentException(
+                        "Prefijo CIDR no válido."
+                );
+            }
+
+            if (prefix < 0 || prefix > 32) {
+
+                throw new IllegalArgumentException(
+                        "El prefijo debe estar entre 0 y 32."
+                );
+            }
         }
+
+        if (out.isCancelled()) {
+            return;
+        }
+
+        // Limitar redes grandes para evitar escaneos excesivos.
         if (prefix < 22) {
-            out.println("(Red /" + prefix + " demasiado grande: se limita a /22 alrededor de la IP indicada)");
+
+            out.println(
+                    "(Red /" + prefix
+                            + " demasiado grande: se limita a /22 "
+                            + "alrededor de la IP indicada)"
+            );
+
             prefix = 22;
         }
-        long mask = prefix == 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-        long net = ip & mask;
-        long bc = net | (~mask & 0xFFFFFFFFL);
-        long first = prefix >= 31 ? net : net + 1;
-        long last = prefix >= 31 ? bc : bc - 1;
+
+        long mask = prefix == 0
+                ? 0
+                : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+
+        long network = ip & mask;
+
+        long broadcast = network | (~mask & 0xFFFFFFFFL);
+
+        long first = prefix >= 31 ? network : network + 1;
+
+        long last = prefix >= 31 ? broadcast : broadcast - 1;
+
         final int total = (int) (last - first + 1);
-        out.println("Red: " + NetUtil.longToIpv4(net) + "/" + prefix + "  (" + total + " direcciones)"
-                + (own >= 0 ? " · este dispositivo: " + NetUtil.longToIpv4(own) : ""));
+
+        if (total <= 0) {
+            throw new IllegalArgumentException(
+                    "El rango de direcciones no es válido."
+            );
+        }
+
+        out.println(
+                "Red: " + NetUtil.longToIpv4(network)
+                        + "/" + prefix
+                        + " (" + total + " direcciones)"
+                        + (own >= 0
+                        ? " · este dispositivo: "
+                        + NetUtil.longToIpv4(own)
+                        : "")
+        );
+
         out.println("Escaneando…\n");
 
-        final Map<String, String> hosts = new ConcurrentHashMap<>();
-        final AtomicInteger done = new AtomicInteger();
-        ExecutorService pool = Executors.newFixedThreadPool(48);
-        for (long a = first; a <= last; a++) {
-            final String addr = NetUtil.longToIpv4(a);
-            pool.execute(() -> {
-                try {
-                    if (out.isCancelled()) return;
-                    if (Probe.alive(addr, timeout)) {
-                        String name = "-";
-                        try {
-                            String cn = InetAddress.getByName(addr).getCanonicalHostName();
-                            if (cn != null && !cn.equals(addr)) name = cn;
-                        } catch (Exception ignored) {}
-                        List<Integer> open = new ArrayList<>();
-                        try {
-                            InetAddress ia = InetAddress.getByName(addr);
-                            for (int p : new int[]{22, 53, 80, 139, 443, 445, 554, 8080, 9100}) {
-                                if (Probe.tcp(ia, p, Math.min(timeout, 300), null) == Probe.OPEN) open.add(p);
-                            }
-                        } catch (Exception ignored) {}
-                        hosts.put(addr, name + "|" + open);
-                    }
-                } finally {
-                    done.incrementAndGet();
-                }
-            });
-        }
-        pool.shutdown();
-        int lastPct = 0;
-        while (!pool.awaitTermination(400, TimeUnit.MILLISECONDS)) {
-            if (out.isCancelled()) { pool.shutdownNow(); break; }
-            int pct = done.get() * 100 / Math.max(1, total);
-            if (pct >= lastPct + 25) { lastPct = pct / 25 * 25; out.println("  … " + pct + "%"); }
-        }
+        final Map<String, String> hosts =
+                new ConcurrentHashMap<>();
 
-        Map<String, String> arp = readArp();
-        List<String> ips = new ArrayList<>(hosts.keySet());
-        Collections.sort(ips, (x, y) -> Long.compare(NetUtil.ipv4ToLong(x), NetUtil.ipv4ToLong(y)));
-        out.println("");
-        out.println("═══ Equipos activos: " + ips.size() + " ═══");
-        for (String h : ips) {
-            String[] v = hosts.get(h).split("\\|", 2);
-            String mac = arp.containsKey(h) ? arp.get(h) : "-";
-            boolean me = own >= 0 && NetUtil.longToIpv4(own).equals(h);
-            out.println(String.format(Locale.ROOT, "%-15s %-17s %s%s", h, mac, v[0], me ? "  (este dispositivo)" : ""));
-            if (!v[1].equals("[]")) {
-                StringBuilder s = new StringBuilder("    puertos: ");
-                for (String pp : v[1].replace("[", "").replace("]", "").split(",\\s*")) {
-                    if (pp.isEmpty()) continue;
-                    s.append(pp).append('(').append(Services.name(Integer.parseInt(pp))).append(") ");
+        final AtomicInteger done = new AtomicInteger(0);
+
+        final AtomicInteger next = new AtomicInteger(0);
+
+        final long startTime = System.nanoTime();
+
+        final ExecutorService pool =
+                Executors.newFixedThreadPool(
+                        Math.min(MAX_THREADS, total)
+                );
+
+        try {
+
+            // Crear únicamente los trabajadores necesarios.
+            for (int i = 0; i < Math.min(MAX_THREADS, total); i++) {
+
+                pool.execute(() -> {
+
+                    while (!out.isCancelled()
+                            && !Thread.currentThread().isInterrupted()) {
+
+                        int index = next.getAndIncrement();
+
+                        if (index >= total) {
+                            break;
+                        }
+
+                        long current = first + index;
+
+                        String address = NetUtil.longToIpv4(current);
+
+                        try {
+
+                            if (out.isCancelled()) {
+                                break;
+                            }
+
+                            if (Probe.alive(address, timeout)) {
+
+                                String hostname = "-";
+
+                                try {
+
+                                    InetAddress resolved =
+                                            InetAddress.getByName(address);
+
+                                    String canonical =
+                                            resolved.getCanonicalHostName();
+
+                                    if (canonical != null
+                                            && !canonical.equals(address)) {
+
+                                        hostname = canonical;
+                                    }
+
+                                } catch (Exception ignored) {
+                                    // El nombre inverso no está disponible.
+                                }
+
+                                if (out.isCancelled()) {
+                                    break;
+                                }
+
+                                List<Integer> openPorts =
+                                        new ArrayList<>();
+
+                                InetAddress target =
+                                        InetAddress.getByName(address);
+
+                                for (int port : COMMON_PORTS) {
+
+                                    if (out.isCancelled()
+                                            || Thread.currentThread().isInterrupted()) {
+                                        break;
+                                    }
+
+                                    int result = Probe.tcp(
+                                            target,
+                                            port,
+                                            Math.min(timeout, 300),
+                                            null
+                                    );
+
+                                    if (result == Probe.OPEN) {
+                                        openPorts.add(port);
+                                    }
+                                }
+
+                                if (!out.isCancelled()) {
+
+                                    hosts.put(
+                                            address,
+                                            hostname + "|" + openPorts
+                                    );
+                                }
+                            }
+
+                        } catch (Exception ignored) {
+
+                            // Un equipo con errores no interrumpe
+                            // el escaneo de los demás.
+
+                        } finally {
+
+                            done.incrementAndGet();
+                        }
+                    }
+                });
+            }
+
+            pool.shutdown();
+
+            int lastPercent = 0;
+
+            while (!pool.awaitTermination(
+                    400,
+                    TimeUnit.MILLISECONDS
+            )) {
+
+                if (out.isCancelled()) {
+
+                    pool.shutdownNow();
+                    break;
                 }
-                out.println(s.toString());
+
+                int percent = done.get() * 100 / Math.max(1, total);
+
+                if (percent >= lastPercent + 25) {
+
+                    lastPercent = (percent / 25) * 25;
+
+                    out.println("  … " + percent + "%");
+                }
+            }
+
+        } finally {
+
+            if (!pool.isTerminated()) {
+
+                pool.shutdownNow();
+
+                try {
+
+                    if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
+                        out.println(
+                                "Aviso: algunos trabajos todavía están finalizando."
+                        );
+                    }
+
+                } catch (InterruptedException e) {
+
+                    pool.shutdownNow();
+
+                    Thread.currentThread().interrupt();
+                }
             }
         }
-        if (ips.isEmpty()) out.println("No se detectaron equipos (la red puede bloquear ping y los puertos comunes).");
-        if (arp.isEmpty()) out.println("\nNota: Android no permite leer la tabla ARP en esta versión, por eso no se muestran MAC.");
+
+        boolean cancelled = out.isCancelled();
+
+        Map<String, String> arp = cancelled
+                ? Collections.emptyMap()
+                : readArp();
+
+        List<String> ips = new ArrayList<>(hosts.keySet());
+
+        Collections.sort(
+                ips,
+                (x, y) -> Long.compare(
+                        NetUtil.ipv4ToLong(x),
+                        NetUtil.ipv4ToLong(y)
+                )
+        );
+
+        out.println("");
+
+        out.println(
+                "═══ Equipos activos: " + ips.size() + " ═══"
+        );
+
+        for (String host : ips) {
+
+            if (out.isCancelled()) {
+                break;
+            }
+
+            String value = hosts.get(host);
+
+            if (value == null) {
+                continue;
+            }
+
+            String[] details = value.split("\\|", 2);
+
+            String hostname = details.length > 0
+                    ? details[0] : "-";
+
+            String ports = details.length > 1
+                    ? details[1] : "[]";
+
+            String mac = arp.containsKey(host)
+                    ? arp.get(host) : "-";
+
+            boolean me = own >= 0
+                    && NetUtil.longToIpv4(own).equals(host);
+
+            out.println(
+                    String.format(
+                            Locale.ROOT,
+                            "%-15s %-17s %s%s",
+                            host,
+                            mac,
+                            hostname,
+                            me ? "  (este dispositivo)" : ""
+                    )
+            );
+
+            if (!ports.equals("[]")) {
+
+                StringBuilder result =
+                        new StringBuilder("    puertos: ");
+
+                String clean = ports
+                        .replace("[", "")
+                        .replace("]", "");
+
+                for (String valuePort : clean.split(",\\s*")) {
+
+                    if (valuePort.isEmpty()) {
+                        continue;
+                    }
+
+                    try {
+
+                        int port = Integer.parseInt(valuePort);
+
+                        result.append(port)
+                                .append('(')
+                                .append(Services.name(port))
+                                .append(") ");
+
+                    } catch (NumberFormatException ignored) {
+                        // Ignorar un puerto mal formado.
+                    }
+                }
+
+                out.println(result.toString());
+            }
+        }
+
+        if (ips.isEmpty()) {
+
+            out.println(
+                    "No se detectaron equipos. "
+                            + "La red puede bloquear ping y los puertos comunes."
+            );
+        }
+
+        if (arp.isEmpty()) {
+
+            out.println(
+                    "\nNota: Android no permite leer la tabla ARP "
+                            + "en esta versión, por eso no se muestran MAC."
+            );
+        }
+
+        long elapsed = System.nanoTime() - startTime;
+
+        out.println(
+                "\nDirecciones procesadas: "
+                        + done.get() + "/" + total
+        );
+
+        out.println(
+                "Tiempo: "
+                        + String.format(
+                                Locale.ROOT,
+                                "%.2f",
+                                elapsed / 1_000_000_000.0
+                        ) + " segundos"
+        );
+
+        if (out.isCancelled()) {
+
+            out.println("Escaneo cancelado por el usuario.");
+
+        } else if (done.get() < total) {
+
+            out.println("Escaneo incompleto.");
+
+        } else {
+
+            out.println("Escaneo finalizado.");
+        }
     }
 
+    /**
+     * Lee la tabla ARP del sistema cuando está disponible.
+     */
     private static Map<String, String> readArp() {
-        Map<String, String> m = new HashMap<>();
-        try (BufferedReader br = new BufferedReader(new FileReader("/proc/net/arp"))) {
-            br.readLine();
-            String l;
-            while ((l = br.readLine()) != null) {
-                String[] p = l.trim().split("\\s+");
-                if (p.length >= 4 && !p[3].equals("00:00:00:00:00:00")) m.put(p[0], p[3]);
+
+        Map<String, String> result = new HashMap<>();
+
+        try (BufferedReader reader =
+                     new BufferedReader(
+                             new FileReader("/proc/net/arp")
+                     )) {
+
+            reader.readLine();
+
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+
+                String[] parts = line.trim().split("\\s+");
+
+                if (parts.length >= 4
+                        && !parts[3].equals("00:00:00:00:00:00")) {
+
+                    result.put(parts[0], parts[3]);
+                }
             }
+
         } catch (Exception ignored) {
+            // Android puede restringir el acceso a la tabla ARP.
         }
-        return m;
+
+        return result;
     }
 }
