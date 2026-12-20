@@ -51,12 +51,10 @@ public final class HttpChecker {
 
         } catch (IOException e) {
 
-            // Si la tarea fue interrumpida, no marcar el sitio como caído.
             if (Thread.currentThread().isInterrupted()) {
                 return;
             }
 
-            // No confundir una denegación de permisos con una caída del sitio.
             if (!isPermissionError(e)) {
                 s.reach = "DOWN";
                 s.httpCode = 0;
@@ -67,8 +65,11 @@ public final class HttpChecker {
 
         } catch (SecurityException e) {
 
-            // Una restricción de seguridad no demuestra que el sitio esté caído.
             s.httpMs = elapsedMs(t0);
+            return;
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
             return;
         }
 
@@ -81,7 +82,7 @@ public final class HttpChecker {
 
             String host = s.host.trim();
 
-            // Añadir corchetes a direcciones IPv6 para construir la URL.
+            // Añadir corchetes a direcciones IPv6.
             String hostPart = host.indexOf(':') >= 0
                     && !host.startsWith("[")
                     ? "[" + host + "]"
@@ -92,21 +93,36 @@ public final class HttpChecker {
             );
 
             connection = openConnection(url, timeout);
-
             connection.setRequestMethod("HEAD");
 
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+
             int code = connection.getResponseCode();
+
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
 
             // Algunos servidores no admiten HEAD.
             if (code == 405 || code == 501) {
 
                 connection.disconnect();
-                connection = openConnection(url, timeout);
+                connection = null;
 
-                // GET como alternativa a HEAD.
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+
+                connection = openConnection(url, timeout);
                 connection.setRequestMethod("GET");
 
                 code = connection.getResponseCode();
+
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
 
                 closeResponseStream(connection);
             }
@@ -117,6 +133,9 @@ public final class HttpChecker {
 
             // TCP respondió, pero no se obtuvo una respuesta HTTP válida.
             // Se conserva reach = UP y httpCode = 0.
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
 
         } finally {
 
@@ -124,7 +143,9 @@ public final class HttpChecker {
                 connection.disconnect();
             }
 
-            s.httpMs = elapsedMs(t0);
+            if (!Thread.currentThread().isInterrupted()) {
+                s.httpMs = elapsedMs(t0);
+            }
         }
     }
 
@@ -140,6 +161,7 @@ public final class HttpChecker {
         connection.setReadTimeout(timeoutMs);
         connection.setInstanceFollowRedirects(false);
         connection.setUseCaches(false);
+
         connection.setRequestProperty(
                 "User-Agent",
                 "CertWatch/1.0"
