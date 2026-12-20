@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import java.math.BigInteger;
@@ -5,165 +6,586 @@ import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Utilidades de direcciones IP compartidas por varias herramientas. */
+/**
+ * Utilidades de direcciones IP compartidas por varias herramientas.
+ */
 final class NetUtil {
-    private NetUtil() {}
 
-    static final Pattern IPV4 = Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
-    static final Pattern IPV6_CHARS = Pattern.compile("^[0-9a-fA-F:.]+(%[\\w.-]+)?$");
+    private NetUtil() {
+    }
+
+    static final Pattern IPV4 = Pattern.compile(
+            "^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$"
+    );
+
+    static final Pattern IPV6_CHARS = Pattern.compile(
+            "^[0-9a-fA-F:.]+(%[\\w.-]+)?$"
+    );
+
+    // =========================================================
+    // Validación de direcciones
+    // =========================================================
 
     static boolean isIpv4(String s) {
-        java.util.regex.Matcher m = IPV4.matcher(s);
-        if (!m.matches()) return false;
-        for (int i = 1; i <= 4; i++) if (Integer.parseInt(m.group(i)) > 255) return false;
+
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+
+        Matcher matcher = IPV4.matcher(s);
+
+        if (!matcher.matches()) {
+            return false;
+        }
+
+        for (int i = 1; i <= 4; i++) {
+
+            try {
+                int value = Integer.parseInt(matcher.group(i));
+
+                if (value < 0 || value > 255) {
+                    return false;
+                }
+
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+
         return true;
     }
 
     static boolean isIpv6(String s) {
+
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+
         int colons = 0;
-        for (char c : s.toCharArray()) if (c == ':') colons++;
-        if (colons < 2 || !IPV6_CHARS.matcher(s).matches()) return false;
+
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == ':') {
+                colons++;
+            }
+        }
+
+        if (colons < 2 || !IPV6_CHARS.matcher(s).matches()) {
+            return false;
+        }
+
         try {
-            return InetAddress.getByName(stripZone(s)) instanceof Inet6Address;
+
+            String address = stripZone(s);
+
+            if (address.isEmpty()) {
+                return false;
+            }
+
+            return InetAddress.getByName(address)
+                    instanceof Inet6Address;
+
         } catch (Exception e) {
             return false;
         }
     }
 
-    static boolean isIp(String s) { return isIpv4(s) || isIpv6(s); }
+    static boolean isIp(String s) {
+        return isIpv4(s) || isIpv6(s);
+    }
 
+    /**
+     * Elimina el identificador de zona de una dirección IPv6.
+     * Ejemplo: fe80::1%wlan0 -> fe80::1
+     */
     static String stripZone(String s) {
+
+        if (s == null) {
+            return "";
+        }
+
         int i = s.indexOf('%');
+
         return i >= 0 ? s.substring(0, i) : s;
     }
 
-    /** Quita esquema, usuario, ruta y puerto de una URL u "host:puerto". */
-    static String hostOf(String in) {
-        String s = in.trim();
-        String l = s.toLowerCase(Locale.ROOT);
-        if (l.startsWith("https://")) s = s.substring(8);
-        else if (l.startsWith("http://")) s = s.substring(7);
-        else if (l.contains("://")) s = s.substring(l.indexOf("://") + 3);
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '/' || c == '?' || c == '#') { s = s.substring(0, i); break; }
+    // =========================================================
+    // Extracción de host
+    // =========================================================
+
+    /**
+     * Quita esquema, usuario, ruta y puerto de una URL
+     * o de una entrada host:puerto.
+     *
+     * También admite direcciones IPv6 entre corchetes.
+     */
+    static String hostOf(String input) {
+
+        if (input == null) {
+            return "";
         }
+
+        String s = input.trim();
+
+        if (s.isEmpty()) {
+            return "";
+        }
+
+        String lower = s.toLowerCase(Locale.ROOT);
+
+        if (lower.startsWith("https://")) {
+            s = s.substring(8);
+
+        } else if (lower.startsWith("http://")) {
+            s = s.substring(7);
+
+        } else {
+
+            int scheme = s.indexOf("://");
+
+            if (scheme >= 0) {
+                s = s.substring(scheme + 3);
+            }
+        }
+
+        // Elimina ruta, consulta y fragmento.
+        int end = s.length();
+
+        for (char separator : new char[]{'/', '?', '#'}) {
+
+            int index = s.indexOf(separator);
+
+            if (index >= 0 && index < end) {
+                end = index;
+            }
+        }
+
+        s = s.substring(0, end);
+
+        // Elimina credenciales.
         int at = s.lastIndexOf('@');
-        if (at >= 0) s = s.substring(at + 1);
-        if (s.startsWith("[")) {
-            int e = s.indexOf(']');
-            if (e > 0) return s.substring(1, e);
+
+        if (at >= 0) {
+            s = s.substring(at + 1);
         }
-        if (isIpv6(s)) return s;
-        int c = s.lastIndexOf(':');
-        if (c >= 0 && s.indexOf(':') == c) s = s.substring(0, c);
-        return s;
+
+        if (s.isEmpty()) {
+            return "";
+        }
+
+        // IPv6 entre corchetes: [2001:db8::1]:443
+        if (s.startsWith("[")) {
+
+            int close = s.indexOf(']');
+
+            if (close < 0) {
+                return "";
+            }
+
+            String address = s.substring(1, close);
+            String remainder = s.substring(close + 1);
+
+            if (!remainder.isEmpty()
+                    && !remainder.matches(":\\d+")) {
+                return "";
+            }
+
+            return isIpv6(address) ? address : "";
+        }
+
+        // IPv6 sin corchetes.
+        if (isIpv6(s)) {
+            return s;
+        }
+
+        // Host o IPv4 con puerto.
+        int colon = s.lastIndexOf(':');
+
+        if (colon >= 0 && s.indexOf(':') == colon) {
+
+            String port = s.substring(colon + 1);
+
+            if (port.matches("\\d+")) {
+                s = s.substring(0, colon);
+            }
+        }
+
+        return s.trim();
     }
+
+    // =========================================================
+    // Conversión IPv4
+    // =========================================================
 
     static long ipv4ToLong(String ip) {
-        String[] p = ip.split("\\.");
-        long v = 0;
-        for (String x : p) v = (v << 8) | Integer.parseInt(x);
-        return v;
+
+        if (!isIpv4(ip)) {
+            throw new IllegalArgumentException(
+                    "Dirección IPv4 no válida: " + ip
+            );
+        }
+
+        String[] parts = ip.split("\\.");
+
+        long value = 0;
+
+        for (String part : parts) {
+            value = (value << 8) | Integer.parseInt(part);
+        }
+
+        return value;
     }
 
-    static String longToIpv4(long v) {
-        return ((v >> 24) & 255) + "." + ((v >> 16) & 255) + "." + ((v >> 8) & 255) + "." + (v & 255);
+    static String longToIpv4(long value) {
+
+        value &= 0xFFFFFFFFL;
+
+        return ((value >> 24) & 255)
+                + "." + ((value >> 16) & 255)
+                + "." + ((value >> 8) & 255)
+                + "." + (value & 255);
     }
 
-    static String binary32(long v) {
-        String b = String.format(Locale.ROOT, "%32s", Long.toBinaryString(v & 0xFFFFFFFFL)).replace(' ', '0');
-        return b.substring(0, 8) + "." + b.substring(8, 16) + "." + b.substring(16, 24) + "." + b.substring(24);
+    static String binary32(long value) {
+
+        String binary = String.format(
+                Locale.ROOT,
+                "%32s",
+                Long.toBinaryString(value & 0xFFFFFFFFL)
+        ).replace(' ', '0');
+
+        return binary.substring(0, 8)
+                + "." + binary.substring(8, 16)
+                + "." + binary.substring(16, 24)
+                + "." + binary.substring(24);
     }
+
+    // =========================================================
+    // Conversión IPv6
+    // =========================================================
 
     static byte[] ipv6Bytes(String s) throws Exception {
-        InetAddress a = InetAddress.getByName(stripZone(s));
-        byte[] b = a.getAddress();
-        if (b.length == 4) { // IPv4-mapped
-            byte[] o = new byte[16];
-            o[10] = (byte) 0xff; o[11] = (byte) 0xff;
-            System.arraycopy(b, 0, o, 12, 4);
-            return o;
+
+        if (!isIpv6(s)) {
+            throw new IllegalArgumentException(
+                    "Dirección IPv6 no válida: " + s
+            );
         }
-        return b;
+
+        InetAddress address = InetAddress.getByName(stripZone(s));
+
+        byte[] bytes = address.getAddress();
+
+        if (bytes.length == 4) {
+
+            // Conversión IPv4-mapped a 16 bytes.
+            byte[] result = new byte[16];
+
+            result[10] = (byte) 0xFF;
+            result[11] = (byte) 0xFF;
+
+            System.arraycopy(
+                    bytes,
+                    0,
+                    result,
+                    12,
+                    4
+            );
+
+            return result;
+        }
+
+        if (bytes.length != 16) {
+            throw new IllegalArgumentException(
+                    "Longitud IPv6 incorrecta."
+            );
+        }
+
+        return bytes;
     }
 
-    static String ipv6Expanded(byte[] b) {
-        StringBuilder sb = new StringBuilder();
+    static String ipv6Expanded(byte[] bytes) {
+
+        if (bytes == null || bytes.length != 16) {
+            throw new IllegalArgumentException(
+                    "Se necesitan exactamente 16 bytes IPv6."
+            );
+        }
+
+        StringBuilder result = new StringBuilder();
+
         for (int i = 0; i < 16; i += 2) {
-            if (i > 0) sb.append(':');
-            sb.append(String.format(Locale.ROOT, "%02x%02x", b[i] & 255, b[i + 1] & 255));
+
+            if (i > 0) {
+                result.append(':');
+            }
+
+            result.append(
+                    String.format(
+                            Locale.ROOT,
+                            "%02x%02x",
+                            bytes[i] & 255,
+                            bytes[i + 1] & 255
+                    )
+            );
         }
-        return sb.toString();
+
+        return result.toString();
     }
 
-    /** Forma comprimida RFC 5952 (la mayor secuencia de ceros ≥ 2 grupos se reemplaza por ::). */
-    static String ipv6Compressed(byte[] b) {
-        int[] g = new int[8];
-        for (int i = 0; i < 8; i++) g[i] = ((b[2 * i] & 255) << 8) | (b[2 * i + 1] & 255);
-        int bestStart = -1, bestLen = 0;
-        for (int i = 0; i < 8; ) {
-            if (g[i] == 0) {
-                int j = i;
-                while (j < 8 && g[j] == 0) j++;
-                if (j - i > bestLen) { bestLen = j - i; bestStart = i; }
-                i = j;
-            } else i++;
+    /**
+     * Compresión IPv6 según RFC 5952.
+     * Reemplaza la secuencia más larga de dos o más grupos cero.
+     */
+    static String ipv6Compressed(byte[] bytes) {
+
+        if (bytes == null || bytes.length != 16) {
+            throw new IllegalArgumentException(
+                    "Se necesitan exactamente 16 bytes IPv6."
+            );
         }
-        if (bestLen < 2) bestStart = -1;
-        StringBuilder sb = new StringBuilder();
+
+        int[] groups = new int[8];
+
         for (int i = 0; i < 8; i++) {
-            if (i == bestStart) { sb.append(i == 0 ? "::" : ":"); i += bestLen - 1; continue; }
-            sb.append(Integer.toHexString(g[i]));
-            if (i < 7) sb.append(':');
+
+            groups[i] =
+                    ((bytes[2 * i] & 255) << 8)
+                            | (bytes[2 * i + 1] & 255);
         }
-        return sb.toString();
+
+        int bestStart = -1;
+        int bestLength = 0;
+
+        // Busca la secuencia más larga de grupos cero.
+        for (int i = 0; i < 8; ) {
+
+            if (groups[i] == 0) {
+
+                int j = i;
+
+                while (j < 8 && groups[j] == 0) {
+                    j++;
+                }
+
+                int length = j - i;
+
+                if (length > bestLength) {
+                    bestLength = length;
+                    bestStart = i;
+                }
+
+                i = j;
+
+            } else {
+                i++;
+            }
+        }
+
+        if (bestLength < 2) {
+            bestStart = -1;
+        }
+
+        StringBuilder result = new StringBuilder();
+
+        for (int i = 0; i < 8; ) {
+
+            if (i == bestStart) {
+
+                result.append("::");
+
+                i += bestLength;
+
+                if (i >= 8) {
+                    break;
+                }
+
+            } else {
+
+                if (result.length() > 0
+                        && result.charAt(result.length() - 1) != ':') {
+
+                    result.append(':');
+                }
+
+                result.append(
+                        Integer.toHexString(groups[i])
+                );
+
+                i++;
+            }
+        }
+
+        return result.toString();
     }
 
-    static BigInteger toBig(byte[] b) { return new BigInteger(1, b); }
+    // =========================================================
+    // BigInteger para IPv6
+    // =========================================================
 
-    static byte[] fromBig(BigInteger v, int len) {
-        byte[] raw = v.toByteArray();
-        byte[] out = new byte[len];
-        int copy = Math.min(raw.length, len);
-        System.arraycopy(raw, raw.length - copy, out, len - copy, copy);
-        return out;
+    static BigInteger toBig(byte[] bytes) {
+
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException(
+                    "No se puede convertir una dirección vacía."
+            );
+        }
+
+        return new BigInteger(1, bytes);
     }
+
+    static byte[] fromBig(BigInteger value, int length) {
+
+        if (value == null) {
+            throw new IllegalArgumentException(
+                    "El valor BigInteger no puede ser null."
+            );
+        }
+
+        if (length <= 0) {
+            throw new IllegalArgumentException(
+                    "La longitud debe ser mayor que cero."
+            );
+        }
+
+        if (value.signum() < 0
+                || value.bitLength() > length * 8) {
+
+            throw new IllegalArgumentException(
+                    "El valor no cabe en la longitud indicada."
+            );
+        }
+
+        byte[] raw = value.toByteArray();
+
+        byte[] result = new byte[length];
+
+        int copy = Math.min(raw.length, length);
+
+        System.arraycopy(
+                raw,
+                raw.length - copy,
+                result,
+                length - copy,
+                copy
+        );
+
+        return result;
+    }
+
+    // =========================================================
+    // Clasificación IPv4
+    // =========================================================
 
     static boolean isPrivateV4(long ip) {
-        return (ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8;
+
+        ip &= 0xFFFFFFFFL;
+
+        return (ip >> 24) == 10
+                || (ip >> 20) == 0xAC1
+                || (ip >> 16) == 0xC0A8;
     }
 
     static String describeV4(long ip) {
-        if ((ip >> 24) == 127) return "Loopback (127.0.0.0/8)";
-        if ((ip >> 24) == 10) return "Privada (RFC 1918, 10.0.0.0/8)";
-        if ((ip >> 20) == 0xAC1) return "Privada (RFC 1918, 172.16.0.0/12)";
-        if ((ip >> 16) == 0xC0A8) return "Privada (RFC 1918, 192.168.0.0/16)";
-        if ((ip >> 16) == 0xA9FE) return "Link-local / APIPA (169.254.0.0/16)";
-        if ((ip >> 22) == 0x191) return "CGNAT (100.64.0.0/10)";
-        if ((ip >> 28) == 0xE) return "Multicast (224.0.0.0/4)";
-        if ((ip >> 28) == 0xF) return "Reservada (240.0.0.0/4)";
-        if (ip == 0) return "Red por defecto / no especificada";
-        if ((ip >> 8) == 0xC00002 || (ip >> 8) == 0xC63364 || (ip >> 8) == 0xCB0071) return "Documentación (TEST-NET)";
+
+        ip &= 0xFFFFFFFFL;
+
+        if ((ip >> 24) == 127) {
+            return "Loopback (127.0.0.0/8)";
+        }
+
+        if ((ip >> 24) == 10) {
+            return "Privada (RFC 1918, 10.0.0.0/8)";
+        }
+
+        if ((ip >> 20) == 0xAC1) {
+            return "Privada (RFC 1918, 172.16.0.0/12)";
+        }
+
+        if ((ip >> 16) == 0xC0A8) {
+            return "Privada (RFC 1918, 192.168.0.0/16)";
+        }
+
+        if ((ip >> 16) == 0xA9FE) {
+            return "Link-local / APIPA (169.254.0.0/16)";
+        }
+
+        if ((ip >> 22) == 0x191) {
+            return "CGNAT (100.64.0.0/10)";
+        }
+
+        if ((ip >> 28) == 0xE) {
+            return "Multicast (224.0.0.0/4)";
+        }
+
+        if ((ip >> 28) == 0xF) {
+            return "Reservada (240.0.0.0/4)";
+        }
+
+        if (ip == 0) {
+            return "Red por defecto / no especificada";
+        }
+
+        if ((ip >> 8) == 0xC00002
+                || (ip >> 8) == 0xC63364
+                || (ip >> 8) == 0xCB0071) {
+
+            return "Documentación (TEST-NET)";
+        }
+
         return "Pública";
     }
 
     static String classOfV4(long ip) {
-        int f = (int) (ip >> 24);
-        if (f < 128) return "A";
-        if (f < 192) return "B";
-        if (f < 224) return "C";
-        if (f < 240) return "D (multicast)";
+
+        ip &= 0xFFFFFFFFL;
+
+        int first = (int) (ip >> 24);
+
+        if (first < 128) {
+            return "A";
+        }
+
+        if (first < 192) {
+            return "B";
+        }
+
+        if (first < 224) {
+            return "C";
+        }
+
+        if (first < 240) {
+            return "D (multicast)";
+        }
+
         return "E (reservada)";
     }
 
+    // =========================================================
+    // Resolución de nombres
+    // =========================================================
+
     static InetAddress[] resolveAll(String host) throws Exception {
-        return InetAddress.getAllByName(host);
+
+        if (host == null || host.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Debe indicar un dominio o una dirección IP."
+            );
+        }
+
+        return InetAddress.getAllByName(host.trim());
     }
 
-    static String family(InetAddress a) {
-        return a instanceof Inet4Address ? "IPv4" : "IPv6";
+    static String family(InetAddress address) {
+
+        if (address == null) {
+            return "Desconocida";
+        }
+
+        return address instanceof Inet4Address
+                ? "IPv4"
+                : "IPv6";
     }
 }
