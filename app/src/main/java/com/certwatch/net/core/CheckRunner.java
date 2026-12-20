@@ -16,9 +16,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Ejecuta las verificaciones en paralelo, guarda resultados, registra eventos y lanza alertas. */
+/** Ejecuta verificaciones en paralelo, guarda resultados y registra eventos. */
 public final class CheckRunner {
 
     private static final long RENOTIFY_MS = 24L * 60 * 60 * 1000;
@@ -29,9 +30,11 @@ public final class CheckRunner {
         void onProgress(int done, int total);
     }
 
-    /** Verifica todos los sitios activos. Devuelve cuántos sitios se procesaron. */
+    /** Verifica todos los sitios activos. */
     public static int runAll(Context ctx, boolean http, boolean ssl,
                              boolean notify, Progress p) {
+
+        if (ctx == null) return 0;
 
         List<SiteEntry> all = SiteStore.load(ctx);
         List<SiteEntry> targets = new ArrayList<>();
@@ -49,6 +52,10 @@ public final class CheckRunner {
 
     public static int runOne(Context ctx, String id,
                              boolean http, boolean ssl) {
+
+        if (ctx == null || id == null || id.trim().isEmpty()) {
+            return 0;
+        }
 
         SiteEntry s = SiteStore.find(ctx, id);
 
@@ -71,13 +78,25 @@ public final class CheckRunner {
             return 0;
         }
 
+        if (Thread.currentThread().isInterrupted()) {
+            return 0;
+        }
+
         final Context app = ctx.getApplicationContext();
+
         if (app == null) return 0;
 
         final int total = targets.size();
 
-        long timeout = Math.max(2L, (long) Prefs.timeoutSec(app)) * 1000L;
-        final int timeoutMs = (int) Math.min(Integer.MAX_VALUE, timeout);
+        long timeout = Math.max(
+                2L,
+                (long) Prefs.timeoutSec(app)
+        ) * 1000L;
+
+        final int timeoutMs = (int) Math.min(
+                Integer.MAX_VALUE,
+                timeout
+        );
 
         final int warn = Prefs.warnDays(app);
         final int crit = Prefs.critDays(app);
@@ -89,10 +108,14 @@ public final class CheckRunner {
 
         List<Future<?>> futures = new ArrayList<>();
 
+        boolean interrupted = false;
+
         try {
+
             for (final SiteEntry s : targets) {
 
                 if (Thread.currentThread().isInterrupted()) {
+                    interrupted = true;
                     break;
                 }
 
@@ -102,9 +125,14 @@ public final class CheckRunner {
                     continue;
                 }
 
-                futures.add(pool.submit(() -> {
+                Future<?> future = pool.submit(() -> {
 
                     try {
+
+                        if (Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
+
                         String prevStatus = s.status;
                         String prevReach = s.reach;
 
@@ -112,11 +140,23 @@ public final class CheckRunner {
                             HttpChecker.check(s, timeoutMs);
                         }
 
+                        if (Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
+
                         if (ssl) {
                             SslChecker.check(s, timeoutMs, warn, crit);
                         }
 
+                        if (Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
+
                         SiteStore.applyResult(app, s);
+
+                        if (Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
 
                         logChanges(
                                 app,
@@ -127,40 +167,85 @@ public final class CheckRunner {
                                 http
                         );
 
-                        if (ssl && notify) {
+                        if (ssl && notify
+                                && !Thread.currentThread().isInterrupted()) {
+
                             maybeNotify(app, s, prevStatus);
                         }
 
-                    } catch (Exception ignored) {
-                        // Un fallo en un sitio no debe detener los demás.
+                    } catch (InterruptedException e) {
+
+                        Thread.currentThread().interrupt();
+
+                    } catch (Exception e) {
+
+                        if (Thread.currentThread().isInterrupted()) {
+                            Thread.currentThread().interrupt();
+                        }
+
                     } finally {
+
                         int d = done.incrementAndGet();
                         reportProgress(p, d, total);
                     }
-                }));
+                });
+
+                futures.add(future);
             }
 
             for (Future<?> future : futures) {
+
+                if (Thread.currentThread().isInterrupted()) {
+                    interrupted = true;
+                    break;
+                }
+
                 try {
+
                     future.get();
 
                 } catch (InterruptedException e) {
-                    // Cancelar las verificaciones pendientes.
-                    cancelAll(futures);
-                    Thread.currentThread().interrupt();
+
+                    interrupted = true;
                     break;
 
                 } catch (ExecutionException | CancellationException ignored) {
-                    // La tarea terminó con error o fue cancelada.
+                    // Un fallo individual no detiene las demás verificaciones.
                 }
             }
 
+        } catch (RuntimeException e) {
+
+            // Evitar que un error al crear o enviar tareas cierre la aplicación.
+
         } finally {
-            if (Thread.currentThread().isInterrupted()) {
+
+            if (interrupted || Thread.currentThread().isInterrupted()) {
+
                 cancelAll(futures);
                 pool.shutdownNow();
+
             } else {
+
                 pool.shutdown();
+
+            }
+
+            try {
+
+                if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
+                    pool.shutdownNow();
+                }
+
+            } catch (InterruptedException e) {
+
+                cancelAll(futures);
+                pool.shutdownNow();
+                interrupted = true;
+            }
+
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
 
@@ -168,6 +253,7 @@ public final class CheckRunner {
     }
 
     private static void cancelAll(List<Future<?>> futures) {
+
         for (Future<?> future : futures) {
             if (future != null && !future.isDone()) {
                 future.cancel(true);
@@ -176,16 +262,18 @@ public final class CheckRunner {
     }
 
     private static void reportProgress(Progress p, int done, int total) {
+
         if (p == null) return;
 
         try {
             p.onProgress(done, total);
         } catch (RuntimeException ignored) {
-            // Un error en la actualización del progreso no detiene el trabajo.
+            // Un error visual no debe detener las verificaciones.
         }
     }
 
     private static boolean isAlert(String status) {
+
         return SiteEntry.WARNING.equals(status)
                 || SiteEntry.CRITICAL.equals(status)
                 || SiteEntry.EXPIRED.equals(status)
@@ -272,13 +360,16 @@ public final class CheckRunner {
                 && prevReach != null && !prevReach.isEmpty()) {
 
             if ("DOWN".equals(reach)) {
+
                 SiteStore.addEvent(
                         c,
                         EventItem.CRIT,
                         s.displayUrl(),
                         "El sitio dejó de responder"
                 );
+
             } else {
+
                 SiteStore.addEvent(
                         c,
                         EventItem.OK,
