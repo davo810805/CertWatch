@@ -37,16 +37,20 @@ import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Pantalla genérica de herramientas:
- * construye el formulario, solicita permisos,
- * ejecuta en segundo plano y muestra los resultados.
+ * Pantalla genérica de herramientas.
+ *
+ * Construye el formulario, solicita permisos,
+ * ejecuta las operaciones en segundo plano
+ * y muestra los resultados progresivamente.
  */
 public class ToolActivity extends AppCompatActivity {
 
     public static final String EXTRA_TOOL = "tool";
+
     private static final int MAX_CHARS = 250_000;
 
     private NetTool tool;
+
     private final Map<String, View> inputs = new HashMap<>();
 
     private TextView tvOut;
@@ -55,9 +59,14 @@ public class ToolActivity extends AppCompatActivity {
     private MaterialButton btnRun;
 
     private volatile boolean cancelled;
+    private volatile boolean uiDestroyed;
+
+    private volatile Thread workerThread;
+
     private boolean running;
 
     private final StringBuilder pending = new StringBuilder();
+
     private boolean flushScheduled;
 
     private final Runnable flushRunnable = this::flush;
@@ -83,10 +92,11 @@ public class ToolActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_tool);
 
-        MaterialToolbar tb = findViewById(R.id.toolbar);
-        tb.setTitle(tool.title());
-        tb.setNavigationIcon(R.drawable.ic_back);
-        tb.setNavigationOnClickListener(v -> finish());
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+
+        toolbar.setTitle(tool.title());
+        toolbar.setNavigationIcon(R.drawable.ic_back);
+        toolbar.setNavigationOnClickListener(v -> finish());
 
         ((TextView) findViewById(R.id.tvDesc))
                 .setText(tool.help());
@@ -98,11 +108,18 @@ public class ToolActivity extends AppCompatActivity {
 
         LinearLayout form = findViewById(R.id.form);
 
-        for (Field f : tool.fields()) {
-            form.addView(buildField(f));
+        List<Field> fields = tool.fields();
+
+        if (fields != null) {
+            for (Field field : fields) {
+                if (field != null) {
+                    form.addView(buildField(field));
+                }
+            }
         }
 
         btnRun.setOnClickListener(v -> {
+
             if (running) {
                 stopRun();
             } else {
@@ -111,6 +128,7 @@ public class ToolActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnCopy).setOnClickListener(v -> {
+
             if (tvOut.length() == 0) {
                 Ui.toast(this, "No hay salida para copiar");
             } else {
@@ -123,122 +141,141 @@ public class ToolActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnClear).setOnClickListener(v -> {
+
             tvOut.setText("");
+
             synchronized (pending) {
                 pending.setLength(0);
             }
         });
     }
 
-    private View buildField(Field f) {
+    /**
+     * Construye un campo del formulario.
+     */
+    private View buildField(Field field) {
 
-        if (f.type == Field.SPINNER) {
+        if (field.type == Field.SPINNER) {
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
 
-            TextView lbl = new TextView(this);
-            lbl.setText(f.label);
-            lbl.setPadding(
+            TextView label = new TextView(this);
+
+            label.setText(field.label);
+            label.setPadding(
                     Ui.dp(this, 4),
                     Ui.dp(this, 8),
                     0,
                     0
             );
 
-            Spinner sp = new Spinner(this);
+            Spinner spinner = new Spinner(this);
 
-            sp.setAdapter(
+            String[] options = field.options == null
+                    ? new String[0]
+                    : field.options;
+
+            spinner.setAdapter(
                     new ArrayAdapter<>(
                             this,
                             android.R.layout.simple_spinner_dropdown_item,
-                            f.options
+                            options
                     )
             );
 
-            box.addView(lbl);
+            box.addView(label);
 
             box.addView(
-                    sp,
+                    spinner,
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             Ui.dp(this, 48)
                     )
             );
 
-            inputs.put(f.key, sp);
+            inputs.put(field.key, spinner);
 
             return box;
         }
 
-        TextInputLayout til = new TextInputLayout(
+        TextInputLayout layout = new TextInputLayout(
                 this,
                 null,
                 com.google.android.material.R.attr.textInputOutlinedStyle
         );
 
-        til.setHint(f.label);
+        layout.setHint(field.label);
 
-        LinearLayout.LayoutParams lp =
+        LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                 );
 
-        lp.topMargin = Ui.dp(this, 8);
-        til.setLayoutParams(lp);
+        params.topMargin = Ui.dp(this, 8);
 
-        TextInputEditText et =
-                new TextInputEditText(til.getContext());
+        layout.setLayoutParams(params);
 
-        et.setInputType(
-                f.type == Field.NUMBER
+        TextInputEditText editText =
+                new TextInputEditText(layout.getContext());
+
+        editText.setInputType(
+                field.type == Field.NUMBER
                         ? InputType.TYPE_CLASS_NUMBER
                         : InputType.TYPE_CLASS_TEXT
                         | InputType.TYPE_TEXT_VARIATION_URI
         );
 
-        et.setSingleLine(true);
+        editText.setSingleLine(true);
 
-        if (f.def != null) {
-            et.setText(f.def);
+        if (field.def != null) {
+            editText.setText(field.def);
         }
 
-        til.addView(et);
-        inputs.put(f.key, et);
+        layout.addView(editText);
 
-        return til;
+        inputs.put(field.key, editText);
+
+        return layout;
     }
 
+    /**
+     * Recoge los valores introducidos en el formulario.
+     */
     private Map<String, String> collect() {
 
-        Map<String, String> m = new HashMap<>();
+        Map<String, String> values = new HashMap<>();
 
-        for (Map.Entry<String, View> e : inputs.entrySet()) {
+        for (Map.Entry<String, View> entry : inputs.entrySet()) {
 
-            View v = e.getValue();
+            View view = entry.getValue();
 
-            if (v instanceof Spinner) {
+            if (view instanceof Spinner) {
 
-                Object sel = ((Spinner) v).getSelectedItem();
+                Object selected =
+                        ((Spinner) view).getSelectedItem();
 
-                m.put(
-                        e.getKey(),
-                        sel == null ? "" : sel.toString()
+                values.put(
+                        entry.getKey(),
+                        selected == null ? "" : selected.toString()
                 );
 
-            } else {
+            } else if (view instanceof TextInputEditText) {
 
-                m.put(
-                        e.getKey(),
-                        String.valueOf(
-                                ((TextInputEditText) v).getText()
-                        ).trim()
+                TextInputEditText editText =
+                        (TextInputEditText) view;
+
+                values.put(
+                        entry.getKey(),
+                        editText.getText() == null
+                                ? ""
+                                : editText.getText().toString().trim()
                 );
             }
         }
 
-        return m;
+        return values;
     }
 
     /**
@@ -250,7 +287,7 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        Set<String> need = new LinkedHashSet<>();
+        Set<String> required = new LinkedHashSet<>();
 
         String[] permissions = tool.permissions();
 
@@ -258,7 +295,8 @@ public class ToolActivity extends AppCompatActivity {
 
             for (String permission : permissions) {
 
-                if (permission == null || permission.trim().isEmpty()) {
+                if (permission == null ||
+                        permission.trim().isEmpty()) {
                     continue;
                 }
 
@@ -267,21 +305,20 @@ public class ToolActivity extends AppCompatActivity {
                         permission
                 ) != PackageManager.PERMISSION_GRANTED) {
 
-                    need.add(permission);
+                    required.add(permission);
                 }
             }
         }
 
-        if (need.isEmpty()) {
+        if (required.isEmpty()) {
             startRun();
         } else {
-            permLauncher.launch(need.toArray(new String[0]));
+            permLauncher.launch(required.toArray(new String[0]));
         }
     }
 
     /**
-     * Solo inicia la herramienta si todos los permisos solicitados
-     * han sido concedidos.
+     * Comprueba nuevamente los permisos concedidos.
      */
     private void onPermissionResult(Map<String, Boolean> results) {
 
@@ -300,13 +337,13 @@ public class ToolActivity extends AppCompatActivity {
 
         for (String permission : permissions) {
 
-            if (permission == null || permission.trim().isEmpty()) {
+            if (permission == null ||
+                    permission.trim().isEmpty()) {
                 continue;
             }
 
-            boolean granted = Boolean.TRUE.equals(
-                    results.get(permission)
-            );
+            boolean granted = results != null &&
+                    Boolean.TRUE.equals(results.get(permission));
 
             if (!granted) {
                 granted = ContextCompat.checkSelfPermission(
@@ -334,6 +371,9 @@ public class ToolActivity extends AppCompatActivity {
         startRun();
     }
 
+    /**
+     * Inicia la herramienta en el ejecutor de segundo plano.
+     */
     private void startRun() {
 
         if (running || isFinishing() || isDestroyed()) {
@@ -349,30 +389,33 @@ public class ToolActivity extends AppCompatActivity {
 
         progress.setVisibility(View.VISIBLE);
 
-        final Map<String, String> in = collect();
+        final Map<String, String> input = collect();
 
         synchronized (pending) {
             pending.setLength(0);
             flushScheduled = false;
         }
 
+        Bg.MAIN.removeCallbacks(flushRunnable);
+
         tvOut.setText("");
 
-        final Output out = new Output() {
+        final Output output = new Output() {
 
             @Override
-            public void print(String s) {
-                append(s);
+            public void print(String text) {
+                append(text);
             }
 
             @Override
-            public void println(String s) {
-                append(s + "\n");
+            public void println(String text) {
+                append(text + "\n");
             }
 
             @Override
             public boolean isCancelled() {
-                return cancelled || Thread.currentThread().isInterrupted();
+                return cancelled ||
+                        Thread.currentThread().isInterrupted();
             }
         };
 
@@ -380,56 +423,76 @@ public class ToolActivity extends AppCompatActivity {
 
             Bg.IO.execute(() -> {
 
+                workerThread = Thread.currentThread();
+
                 try {
 
-                    tool.run(
-                            getApplicationContext(),
-                            in,
-                            out
-                    );
+                    if (!output.isCancelled()) {
 
-                    if (cancelled) {
-                        out.println("\n[Detenido por el usuario]");
+                        tool.run(
+                                getApplicationContext(),
+                                input,
+                                output
+                        );
+                    }
+
+                    if (output.isCancelled()) {
+                        output.println("\n[Detenido por el usuario]");
                     }
 
                 } catch (Exception e) {
 
-                    String message = e.getMessage();
+                    if (output.isCancelled()) {
 
-                    if (message == null || message.trim().isEmpty()) {
-                        message = e.getClass().getSimpleName();
+                        output.println("\n[Detenido por el usuario]");
+
+                    } else {
+
+                        String message = e.getMessage();
+
+                        if (message == null ||
+                                message.trim().isEmpty()) {
+                            message = e.getClass().getSimpleName();
+                        }
+
+                        output.println(
+                                "\n✖ Error ("
+                                        + e.getClass().getSimpleName()
+                                        + "): "
+                                        + message
+                        );
                     }
 
-                    out.println(
-                            "\n✖ Error ("
-                                    + e.getClass().getSimpleName()
-                                    + "): "
-                                    + message
-                    );
+                } finally {
+
+                    workerThread = null;
+
+                    Bg.MAIN.post(() -> {
+
+                        if (uiDestroyed ||
+                                isFinishing() ||
+                                isDestroyed()) {
+                            return;
+                        }
+
+                        flush();
+
+                        running = false;
+
+                        btnRun.setEnabled(true);
+                        btnRun.setText("Ejecutar");
+                        btnRun.setIconResource(R.drawable.ic_play);
+
+                        progress.setVisibility(View.GONE);
+                    });
                 }
-
-                Bg.MAIN.post(() -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
-                    flush();
-
-                    running = false;
-
-                    btnRun.setEnabled(true);
-                    btnRun.setText("Ejecutar");
-                    btnRun.setIconResource(R.drawable.ic_play);
-
-                    progress.setVisibility(View.GONE);
-                });
             });
 
         } catch (RejectedExecutionException e) {
 
             running = false;
 
+            btnRun.setEnabled(true);
             btnRun.setText("Ejecutar");
             btnRun.setIconResource(R.drawable.ic_play);
 
@@ -444,8 +507,9 @@ public class ToolActivity extends AppCompatActivity {
 
     /**
      * Solicita la detención de la herramienta.
-     * La herramienta debe comprobar Output.isCancelled()
-     * para interrumpir sus operaciones.
+     *
+     * Activa la bandera de cancelación e interrumpe
+     * el hilo de ejecución cuando ya está trabajando.
      */
     private void stopRun() {
 
@@ -457,31 +521,49 @@ public class ToolActivity extends AppCompatActivity {
 
         btnRun.setText("Deteniendo...");
         btnRun.setEnabled(false);
+
+        Thread worker = workerThread;
+
+        if (worker != null) {
+            worker.interrupt();
+        }
     }
 
-    private void append(String s) {
+    /**
+     * Añade resultados a la salida progresivamente.
+     */
+    private void append(String text) {
 
-        if (isFinishing() || isDestroyed()) {
+        if (uiDestroyed || text == null || text.isEmpty()) {
             return;
         }
 
+        boolean schedule = false;
+
         synchronized (pending) {
 
-            pending.append(s);
+            pending.append(text);
 
-            if (flushScheduled) {
-                return;
+            if (!flushScheduled) {
+                flushScheduled = true;
+                schedule = true;
             }
-
-            flushScheduled = true;
         }
 
-        Bg.MAIN.postDelayed(flushRunnable, 80);
+        if (schedule && !uiDestroyed) {
+            Bg.MAIN.postDelayed(flushRunnable, 80);
+        }
     }
 
+    /**
+     * Transfiere la salida acumulada a la pantalla.
+     * Este método se ejecuta en el hilo principal.
+     */
     private void flush() {
 
-        if (isFinishing() || isDestroyed()) {
+        if (uiDestroyed ||
+                isFinishing() ||
+                isDestroyed()) {
             return;
         }
 
@@ -503,19 +585,22 @@ public class ToolActivity extends AppCompatActivity {
 
         if (tvOut.length() > MAX_CHARS) {
 
-            CharSequence t = tvOut.getText();
+            CharSequence text = tvOut.getText();
 
             tvOut.setText(
-                    t.subSequence(
-                            t.length() - MAX_CHARS / 2,
-                            t.length()
+                    text.subSequence(
+                            text.length() - MAX_CHARS / 2,
+                            text.length()
                     )
             );
         }
 
         scroll.post(() -> {
 
-            if (!isFinishing() && !isDestroyed()) {
+            if (!uiDestroyed &&
+                    !isFinishing() &&
+                    !isDestroyed()) {
+
                 scroll.fullScroll(View.FOCUS_DOWN);
             }
         });
@@ -524,7 +609,14 @@ public class ToolActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
 
+        uiDestroyed = true;
         cancelled = true;
+
+        Thread worker = workerThread;
+
+        if (worker != null) {
+            worker.interrupt();
+        }
 
         Bg.MAIN.removeCallbacks(flushRunnable);
 
