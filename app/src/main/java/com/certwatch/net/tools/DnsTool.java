@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -146,7 +145,7 @@ public class DnsTool extends NetTool {
 
             return lp.getDnsServers().get(0).getHostAddress();
 
-        } catch (SecurityException | RuntimeException e) {
+        } catch (RuntimeException e) {
             return "8.8.8.8";
         }
     }
