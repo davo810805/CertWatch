@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -20,44 +21,122 @@ import com.certwatch.net.tools.ToolRegistry;
 
 import java.util.List;
 
-/** Pestaña "Redes": cuadrícula con todas las herramientas de red. */
+/**
+ * Pestaña "Redes":
+ * cuadrícula con todas las herramientas de red disponibles.
+ */
 public class ToolsFragment extends Fragment {
-    @Nullable @Override
-    public View onCreateView(@NonNull LayoutInflater inf, @Nullable ViewGroup parent, @Nullable Bundle b) {
-        View v = inf.inflate(R.layout.fragment_tools, parent, false);
-        RecyclerView rv = (RecyclerView) v;
-        rv.setLayoutManager(new GridLayoutManager(requireContext(), 2));
+
+    private RecyclerView recyclerView;
+
+    @Nullable
+    @Override
+    public View onCreateView(
+            @NonNull LayoutInflater inflater,
+            @Nullable ViewGroup parent,
+            @Nullable Bundle savedInstanceState
+    ) {
+
+        View view = inflater.inflate(
+                R.layout.fragment_tools,
+                parent,
+                false
+        );
+
+        recyclerView = (RecyclerView) view;
+
+        recyclerView.setLayoutManager(
+                new GridLayoutManager(requireContext(), 2)
+        );
+
         final List<NetTool> tools = ToolRegistry.all();
-        rv.setAdapter(new RecyclerView.Adapter<VH>() {
-            @NonNull @Override public VH onCreateViewHolder(@NonNull ViewGroup p, int t) {
-                return new VH(LayoutInflater.from(p.getContext()).inflate(R.layout.item_tool, p, false));
+
+        recyclerView.setAdapter(new RecyclerView.Adapter<VH>() {
+
+            @NonNull
+            @Override
+            public VH onCreateViewHolder(
+                    @NonNull ViewGroup parent,
+                    int viewType
+            ) {
+
+                View item = LayoutInflater.from(parent.getContext())
+                        .inflate(R.layout.item_tool, parent, false);
+
+                return new VH(item);
             }
 
-            @Override public void onBindViewHolder(@NonNull VH h, int i) {
-                final NetTool t = tools.get(i);
-                h.ivIcon.setImageResource(t.iconRes());
-                h.tvName.setText(t.title());
-                h.tvDesc.setText(t.shortDesc());
-                h.itemView.setOnClickListener(x -> {
-                    Intent it = new Intent(requireContext(), ToolActivity.class);
-                    it.putExtra(ToolActivity.EXTRA_TOOL, t.id());
-                    startActivity(it);
+            @Override
+            public void onBindViewHolder(
+                    @NonNull VH holder,
+                    int position
+            ) {
+
+                if (position < 0 || position >= tools.size()) {
+                    return;
+                }
+
+                final NetTool tool = tools.get(position);
+
+                holder.ivIcon.setImageResource(tool.iconRes());
+                holder.tvName.setText(tool.title());
+                holder.tvDesc.setText(tool.shortDesc());
+
+                holder.itemView.setOnClickListener(v -> {
+
+                    if (!isAdded()) {
+                        return;
+                    }
+
+                    Intent intent = new Intent(
+                            v.getContext(),
+                            ToolActivity.class
+                    );
+
+                    intent.putExtra(
+                            ToolActivity.EXTRA_TOOL,
+                            tool.id()
+                    );
+
+                    startActivity(intent);
                 });
             }
 
-            @Override public int getItemCount() { return tools.size(); }
+            @Override
+            public int getItemCount() {
+                return tools.size();
+            }
         });
-        return v;
+
+        return view;
     }
 
+    @Override
+    public void onDestroyView() {
+        if (recyclerView != null) {
+            recyclerView.setAdapter(null);
+            recyclerView.setLayoutManager(null);
+            recyclerView = null;
+        }
+
+        super.onDestroyView();
+    }
+
+    /**
+     * ViewHolder de cada herramienta.
+     */
     static class VH extends RecyclerView.ViewHolder {
+
         final ImageView ivIcon;
-        final TextView tvName, tvDesc;
-        VH(View v) {
-            super(v);
-            ivIcon = v.findViewById(R.id.ivIcon);
-            tvName = v.findViewById(R.id.tvName);
-            tvDesc = v.findViewById(R.id.tvDesc);
+        final TextView tvName;
+        final TextView tvDesc;
+
+        VH(@NonNull View view) {
+            super(view);
+
+            ivIcon = view.findViewById(R.id.ivIcon);
+            tvName = view.findViewById(R.id.tvName);
+            tvDesc = view.findViewById(R.id.tvDesc);
         }
     }
 }
