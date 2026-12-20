@@ -18,96 +18,136 @@ import com.certwatch.net.ui.EventsFragment;
 import com.certwatch.net.ui.MonitorFragment;
 import com.certwatch.net.ui.ToolsFragment;
 import com.certwatch.net.ui.VerifyFragment;
-
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 public class MainActivity extends AppCompatActivity {
 
+    private static final String KEY_SELECTED_ITEM = "selected_navigation_item";
+
     private ActivityResultLauncher<String> notifPermission;
+
+    private MaterialToolbar toolbar;
+    private BottomNavigationView nav;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // Registrar solicitud de permisos de notificaciones.
         notifPermission = registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
                 granted -> {
-                    if (granted) {
-                        // Permiso concedido.
-                    } else {
-                        // El usuario denegó el permiso.
-                    }
+                    // La aplicación sigue funcionando aunque se deniegue.
                 }
         );
 
-        // Inicializar interfaz.
-        MaterialToolbar toolbar = findViewById(R.id.toolbar);
-        BottomNavigationView nav = findViewById(R.id.bottomNav);
+        toolbar = findViewById(R.id.toolbar);
+        nav = findViewById(R.id.bottomNav);
 
-        // Configurar navegación inferior.
+        if (toolbar == null || nav == null) {
+            finish();
+            return;
+        }
+
         nav.setOnItemSelectedListener(item -> {
 
-            Fragment fragment;
-            int id = item.getItemId();
+            Fragment fragment = crearFragment(item.getItemId());
 
-            if (id == R.id.nav_monitor) {
-                fragment = new MonitorFragment();
-            } else if (id == R.id.nav_certs) {
-                fragment = new CertsFragment();
-            } else if (id == R.id.nav_verify) {
-                fragment = new VerifyFragment();
-            } else if (id == R.id.nav_events) {
-                fragment = new EventsFragment();
-            } else {
-                fragment = new ToolsFragment();
+            if (fragment == null) {
+                return false;
             }
 
-            // Actualizar título.
+            FragmentManager fm = getSupportFragmentManager();
+
+            // No realizar transacciones después de guardar el estado.
+            if (fm.isStateSaved()) {
+                return false;
+            }
+
+            Fragment current = fm.findFragmentById(R.id.container);
+
+            if (current == null ||
+                    !current.getClass().equals(fragment.getClass())) {
+
+                fm.beginTransaction()
+                        .replace(R.id.container, fragment)
+                        .commit();
+            }
+
             toolbar.setTitle(
                     getString(R.string.app_name) + " · " + item.getTitle()
             );
 
-            // Evitar recrear el fragmento si ya está visible.
-            FragmentManager fragmentManager = getSupportFragmentManager();
-            Fragment current = fragmentManager.findFragmentById(R.id.container);
-
-            if (current != null &&
-                    current.getClass().equals(fragment.getClass())) {
-                return true;
-            }
-
-            fragmentManager.beginTransaction()
-                    .replace(R.id.container, fragment)
-                    .commit();
-
             return true;
         });
 
-        // Pantalla inicial.
-        if (savedInstanceState == null) {
-            nav.setSelectedItemId(R.id.nav_monitor);
+        int selectedItem = savedInstanceState != null
+                ? savedInstanceState.getInt(
+                        KEY_SELECTED_ITEM,
+                        R.id.nav_monitor
+                )
+                : R.id.nav_monitor;
+
+        nav.setSelectedItemId(selectedItem);
+
+        solicitarPermisosNotificaciones();
+    }
+
+    private Fragment crearFragment(int id) {
+
+        if (id == R.id.nav_monitor) {
+            return new MonitorFragment();
         }
 
-        // Solicitar permiso de notificaciones.
-        solicitarPermisosNotificaciones();
+        if (id == R.id.nav_certs) {
+            return new CertsFragment();
+        }
+
+        if (id == R.id.nav_verify) {
+            return new VerifyFragment();
+        }
+
+        if (id == R.id.nav_events) {
+            return new EventsFragment();
+        }
+
+        if (id == R.id.nav_tools) {
+            return new ToolsFragment();
+        }
+
+        return null;
     }
 
     private void solicitarPermisosNotificaciones() {
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED) {
-
-                notifPermission.launch(
-                        Manifest.permission.POST_NOTIFICATIONS
-                );
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
         }
+
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+
+        if (notifPermission != null) {
+            notifPermission.launch(
+                    Manifest.permission.POST_NOTIFICATIONS
+            );
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        if (nav != null) {
+            outState.putInt(
+                    KEY_SELECTED_ITEM,
+                    nav.getSelectedItemId()
+            );
+        }
+
+        super.onSaveInstanceState(outState);
     }
 }
