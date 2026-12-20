@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#0B5FA5</color>
+    <color name="brand_dark">#8ABEF2</color>
+    <color name="ic_launcher_background">#0B5FA5</color>
+    <color name="st_ok">#2E7D32</color>
+    <color name="st_warn">#F9A825</color>
+    <color name="st_crit">#EF6C00</color>
+    <color name="st_bad">#C62828</color>
+    <color name="st_unknown">#757575</color>
+</resources>

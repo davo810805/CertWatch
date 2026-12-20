@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CertWatch</string>
+    <string name="nav_monitor">Monitoreo</string>
+    <string name="nav_certs">Certificados</string>
+    <string name="nav_verify">Verificar</string>
+    <string name="nav_events">Eventos</string>
+    <string name="nav_tools">Redes</string>
+</resources>
