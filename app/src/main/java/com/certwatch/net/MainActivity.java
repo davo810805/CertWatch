@@ -1,56 +1,54 @@
-package com.certwatch.net;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.os.Build;
-import android.os.Bundle;
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
-import androidx.fragment.app.Fragment;
+    <!-- ACCESO A INTERNET Y RED -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-import com.certwatch.net.ui.CertsFragment;
-import com.certwatch.net.ui.EventsFragment;
-import com.certwatch.net.ui.MonitorFragment;
-import com.certwatch.net.ui.ToolsFragment;
-import com.certwatch.net.ui.VerifyFragment;
-import com.google.android.material.appbar.MaterialToolbar;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+    <!-- ACCESO A WIFI -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
-public class MainActivity extends AppCompatActivity {
+    <!-- NOTIFICACIONES -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    private final ActivityResultLauncher<String> notifPermission =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> { });
+    <!-- SERVICIOS EN SEGUNDO PLANO -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
+    <application
+        android:name=".App"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CertWatch">
 
-        final MaterialToolbar toolbar = findViewById(R.id.toolbar);
-        BottomNavigationView nav = findViewById(R.id.bottomNav);
-        nav.setOnItemSelectedListener(item -> {
-            Fragment f;
-            int id = item.getItemId();
-            if (id == R.id.nav_monitor) f = new MonitorFragment();
-            else if (id == R.id.nav_certs) f = new CertsFragment();
-            else if (id == R.id.nav_verify) f = new VerifyFragment();
-            else if (id == R.id.nav_events) f = new EventsFragment();
-            else f = new ToolsFragment();
-            toolbar.setTitle(getString(R.string.app_name) + " · " + item.getTitle());
-            getSupportFragmentManager().beginTransaction().replace(R.id.container, f).commit();
-            return true;
-        });
-        if (savedInstanceState == null) {
-            nav.setSelectedItemId(R.id.nav_monitor);
-        }
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
 
-        if (Build.VERSION.SDK_INT >= 33
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
-        }
-    }
-}
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+        </activity>
+
+        <activity
+            android:name=".ui.ToolActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".core.MonitorService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+
+</manifest>
+
