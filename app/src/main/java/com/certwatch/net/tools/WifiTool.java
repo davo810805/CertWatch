@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.Manifest;
@@ -24,176 +25,574 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/** Analizador WiFi: conexión actual, redes cercanas, canales y recomendación de canal. */
+/**
+ * Analizador WiFi:
+ * conexión actual, redes cercanas, canales y recomendación de canal.
+ */
 public class WifiTool extends NetTool {
-    @Override public String id() { return "wifi"; }
-    @Override public String title() { return "Analizador WiFi"; }
-    @Override public String shortDesc() { return "Redes, señal y canales"; }
-    @Override public int iconRes() { return R.drawable.ic_wifi; }
 
-    @Override public String help() {
-        return "Muestra la conexión actual y escanea las redes cercanas (señal, canal, banda, seguridad). "
-                + "Android exige el permiso de ubicación y tener la ubicación activada para ver los nombres de red. "
-                + "Android limita los escaneos a unos 4 cada 2 minutos.";
+    @Override
+    public String id() {
+        return "wifi";
     }
 
-    @Override public List<Field> fields() { return new ArrayList<>(); }
+    @Override
+    public String title() {
+        return "Analizador WiFi";
+    }
 
-    @Override public String[] permissions() {
+    @Override
+    public String shortDesc() {
+        return "Redes, señal y canales";
+    }
+
+    @Override
+    public int iconRes() {
+        return R.drawable.ic_wifi;
+    }
+
+    @Override
+    public String help() {
+        return "Muestra la conexión actual y escanea las redes cercanas "
+                + "(señal, canal, banda y seguridad). "
+                + "Android exige permisos de ubicación para consultar "
+                + "los resultados del escaneo y puede requerir que la "
+                + "ubicación del teléfono esté activada. "
+                + "Android limita los escaneos aproximadamente a "
+                + "4 cada 2 minutos.";
+    }
+
+    @Override
+    public List<Field> fields() {
+        return new ArrayList<>();
+    }
+
+    @Override
+    public String[] permissions() {
         if (Build.VERSION.SDK_INT >= 33) {
-            return new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.NEARBY_WIFI_DEVICES};
+            return new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.NEARBY_WIFI_DEVICES
+            };
         }
-        return new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+
+        return new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION
+        };
     }
 
-    static int channelOf(int f) {
-        if (f == 2484) return 14;
-        if (f >= 2412 && f <= 2472) return (f - 2407) / 5;
-        if (f >= 5000 && f < 5950) return (f - 5000) / 5;
-        if (f >= 5955 && f <= 7115) return (f - 5950) / 5;
+    static int channelOf(int frequency) {
+
+        if (frequency == 2484) {
+            return 14;
+        }
+
+        if (frequency >= 2412 && frequency <= 2472) {
+            return (frequency - 2407) / 5;
+        }
+
+        if (frequency >= 5000 && frequency < 5950) {
+            return (frequency - 5000) / 5;
+        }
+
+        if (frequency >= 5955 && frequency <= 7115) {
+            return (frequency - 5950) / 5;
+        }
+
         return -1;
     }
 
-    static String band(int f) {
-        if (f < 3000) return "2.4 GHz";
-        if (f < 5900) return "5 GHz";
-        return "6 GHz";
+    static String band(int frequency) {
+
+        if (frequency >= 2400 && frequency < 2500) {
+            return "2.4 GHz";
+        }
+
+        if (frequency >= 5000 && frequency < 5950) {
+            return "5 GHz";
+        }
+
+        if (frequency >= 5955 && frequency <= 7115) {
+            return "6 GHz";
+        }
+
+        return "Desconocida";
     }
 
-    static String security(String cap) {
-        if (cap == null) return "?";
-        String c = cap.toUpperCase(Locale.ROOT);
-        if (c.contains("SAE")) return c.contains("PSK") ? "WPA2/WPA3" : "WPA3";
-        if (c.contains("OWE")) return "OWE (cifrada abierta)";
-        if (c.contains("WPA2") || c.contains("RSN")) return c.contains("WPA-") ? "WPA/WPA2" : "WPA2";
-        if (c.contains("WPA")) return "WPA";
-        if (c.contains("WEP")) return "WEP (insegura)";
+    static String security(String capabilities) {
+
+        if (capabilities == null) {
+            return "?";
+        }
+
+        String c = capabilities.toUpperCase(Locale.ROOT);
+
+        if (c.contains("SAE")) {
+            return c.contains("PSK") ? "WPA2/WPA3" : "WPA3";
+        }
+
+        if (c.contains("OWE")) {
+            return "OWE (cifrada abierta)";
+        }
+
+        if (c.contains("WPA2") || c.contains("RSN")) {
+            return c.contains("WPA-") ? "WPA/WPA2" : "WPA2";
+        }
+
+        if (c.contains("WPA")) {
+            return "WPA";
+        }
+
+        if (c.contains("WEP")) {
+            return "WEP (insegura)";
+        }
+
         return "Abierta";
     }
 
     static String quality(int dbm) {
+
         if (dbm >= -50) return "Excelente";
         if (dbm >= -60) return "Muy buena";
         if (dbm >= -70) return "Buena";
         if (dbm >= -80) return "Regular";
+
         return "Débil";
     }
 
     static String bar(int dbm) {
-        int pct = Math.max(0, Math.min(100, 2 * (dbm + 100)));
-        int n = pct / 10;
+
+        int percentage = Math.max(
+                0,
+                Math.min(100, 2 * (dbm + 100))
+        );
+
+        int filled = percentage / 10;
+
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 10; i++) sb.append(i < n ? '█' : '░');
-        return sb + " " + pct + "%";
+
+        for (int i = 0; i < 10; i++) {
+            sb.append(i < filled ? '█' : '░');
+        }
+
+        return sb + " " + percentage + "%";
     }
 
-    static String ip(int v) {
-        return (v & 255) + "." + ((v >> 8) & 255) + "." + ((v >> 16) & 255) + "." + ((v >> 24) & 255);
+    static String ip(int value) {
+
+        return (value & 255)
+                + "." + ((value >> 8) & 255)
+                + "." + ((value >> 16) & 255)
+                + "." + ((value >> 24) & 255);
+    }
+
+    private boolean cancelled(Output out) {
+        return out.isCancelled()
+                || Thread.currentThread().isInterrupted();
     }
 
     @SuppressWarnings("deprecation")
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out) throws Exception {
-        final WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        if (wm == null) throw new IllegalStateException("Este dispositivo no tiene WiFi");
-        if (!wm.isWifiEnabled()) {
-            out.println("El WiFi está desactivado. Actívelo para analizar las redes.");
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
+
+        if (ctx == null || out == null) {
+            throw new IllegalArgumentException(
+                    "El contexto y la salida son obligatorios"
+            );
+        }
+
+        Context appContext = ctx.getApplicationContext();
+
+        if (appContext == null) {
+            appContext = ctx;
+        }
+
+        if (cancelled(out)) {
             return;
         }
 
-        WifiInfo wi = wm.getConnectionInfo();
-        out.println("═══ Conexión actual ═══");
-        if (wi != null && wi.getNetworkId() != -1) {
-            String ssid = String.valueOf(wi.getSSID()).replace("\"", "");
-            if (ssid.contains("unknown ssid")) ssid = "(oculto: active la ubicación y conceda el permiso)";
-            out.println("SSID:        " + ssid);
-            out.println("BSSID:       " + wi.getBSSID());
-            out.println("Señal:       " + wi.getRssi() + " dBm  " + bar(wi.getRssi()) + "  (" + quality(wi.getRssi()) + ")");
-            out.println("Velocidad:   enlace " + wi.getLinkSpeed() + " Mbps");
-            int f = wi.getFrequency();
-            if (f > 0) out.println("Frecuencia:  " + f + " MHz · " + band(f) + " · canal " + channelOf(f));
-            DhcpInfo d = wm.getDhcpInfo();
-            if (d != null) {
-                out.println("IP:          " + ip(d.ipAddress));
-                out.println("Máscara:     " + ip(d.netmask));
-                out.println("Puerta enl.: " + ip(d.gateway));
-                out.println("DNS:         " + ip(d.dns1) + (d.dns2 != 0 ? ", " + ip(d.dns2) : ""));
-                out.println("DHCP:        " + ip(d.serverAddress));
+        final WifiManager wm = (WifiManager)
+                appContext.getSystemService(Context.WIFI_SERVICE);
+
+        if (wm == null) {
+            throw new IllegalStateException(
+                    "Este dispositivo no tiene servicio WiFi"
+            );
+        }
+
+        try {
+            if (!wm.isWifiEnabled()) {
+                out.println(
+                        "El WiFi está desactivado. Actívelo para analizar las redes."
+                );
+                return;
             }
+        } catch (SecurityException e) {
+            out.println(
+                    "No hay permisos suficientes para consultar el estado WiFi."
+            );
+            return;
+        }
+
+        if (cancelled(out)) {
+            return;
+        }
+
+        // Información de la conexión actual.
+
+        out.println("═══ Conexión actual ═══");
+
+        WifiInfo wifiInfo;
+
+        try {
+            wifiInfo = wm.getConnectionInfo();
+        } catch (SecurityException e) {
+            out.println(
+                    "No se pudo consultar la conexión actual por falta de permisos."
+            );
+            wifiInfo = null;
+        }
+
+        if (wifiInfo != null && wifiInfo.getNetworkId() != -1) {
+
+            String ssid = wifiInfo.getSSID();
+
+            if (ssid == null || ssid.contains("unknown ssid")) {
+                ssid = "(oculto: compruebe los permisos y la ubicación)";
+            } else {
+                ssid = ssid.replace("\"", "");
+            }
+
+            out.println("SSID:        " + ssid);
+            out.println("BSSID:       " + wifiInfo.getBSSID());
+
+            int rssi = wifiInfo.getRssi();
+
+            out.println(
+                    "Señal:       " + rssi + " dBm  "
+                            + bar(rssi) + "  (" + quality(rssi) + ")"
+            );
+
+            out.println(
+                    "Velocidad:   enlace "
+                            + wifiInfo.getLinkSpeed() + " Mbps"
+            );
+
+            int frequency = wifiInfo.getFrequency();
+
+            if (frequency > 0) {
+                out.println(
+                        "Frecuencia:  " + frequency + " MHz · "
+                                + band(frequency) + " · canal "
+                                + channelOf(frequency)
+                );
+            }
+
+            try {
+                DhcpInfo dhcp = wm.getDhcpInfo();
+
+                if (dhcp != null) {
+                    out.println("IP:          " + ip(dhcp.ipAddress));
+                    out.println("Máscara:     " + ip(dhcp.netmask));
+                    out.println("Puerta enl.: " + ip(dhcp.gateway));
+
+                    out.println(
+                            "DNS:         " + ip(dhcp.dns1)
+                                    + (dhcp.dns2 != 0
+                                    ? ", " + ip(dhcp.dns2)
+                                    : "")
+                    );
+
+                    out.println("DHCP:        " + ip(dhcp.serverAddress));
+                }
+
+            } catch (SecurityException e) {
+                out.println(
+                        "No se pudo consultar la información DHCP."
+                );
+            }
+
         } else {
             out.println("No está conectado a ninguna red WiFi.");
         }
 
+        if (cancelled(out)) {
+            return;
+        }
+
+        // Escaneo de redes cercanas.
+
         out.println("");
         out.println("Escaneando redes cercanas…");
+
         final CountDownLatch latch = new CountDownLatch(1);
-        BroadcastReceiver r = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) { latch.countDown(); }
-        };
-        ContextCompat.registerReceiver(ctx.getApplicationContext(), r,
-                new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION), ContextCompat.RECEIVER_EXPORTED);
-        boolean started;
-        try {
-            started = wm.startScan();
-            if (started) latch.await(7, TimeUnit.SECONDS);
-        } finally {
-            try { ctx.getApplicationContext().unregisterReceiver(r); } catch (Exception ignored) {}
-        }
-        if (!started) out.println("(Android limitó el escaneo; se muestran los últimos resultados disponibles)");
 
-        List<ScanResult> list;
-        try {
-            list = new ArrayList<>(wm.getScanResults());
-        } catch (SecurityException e) {
-            out.println("Falta el permiso de ubicación para leer las redes.");
-            return;
-        }
-        if (list.isEmpty()) {
-            out.println("No se encontraron redes. Verifique que la ubicación del teléfono esté activada.");
-            return;
-        }
-        Collections.sort(list, new Comparator<ScanResult>() {
-            @Override public int compare(ScanResult a, ScanResult b) { return Integer.compare(b.level, a.level); }
-        });
-
-        out.println("");
-        out.println("═══ Redes encontradas: " + list.size() + " ═══");
-        int[] c24 = new int[15];
-        for (ScanResult s : list) {
-            int ch = channelOf(s.frequency);
-            String name = (s.SSID == null || s.SSID.isEmpty()) ? "(red oculta)" : s.SSID;
-            String width = "";
-            if (Build.VERSION.SDK_INT >= 23) {
-                switch (s.channelWidth) {
-                    case ScanResult.CHANNEL_WIDTH_20MHZ: width = "20"; break;
-                    case ScanResult.CHANNEL_WIDTH_40MHZ: width = "40"; break;
-                    case ScanResult.CHANNEL_WIDTH_80MHZ: width = "80"; break;
-                    case ScanResult.CHANNEL_WIDTH_160MHZ: width = "160"; break;
-                    case ScanResult.CHANNEL_WIDTH_80MHZ_PLUS_MHZ: width = "80+80"; break;
-                    default: break;
+        final BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent != null
+                        && WifiManager.SCAN_RESULTS_AVAILABLE_ACTION
+                        .equals(intent.getAction())) {
+                    latch.countDown();
                 }
             }
-            out.println(name);
-            out.println("  " + s.BSSID + " · " + s.level + " dBm " + bar(s.level));
-            out.println("  " + band(s.frequency) + " · canal " + ch + " (" + s.frequency + " MHz"
-                    + (width.isEmpty() ? "" : ", ancho " + width + " MHz") + ") · " + security(s.capabilities));
-            if (s.frequency < 3000 && ch >= 1 && ch <= 14) c24[ch]++;
+        };
+
+        boolean registered = false;
+        boolean started = false;
+
+        try {
+            IntentFilter filter = new IntentFilter(
+                    WifiManager.SCAN_RESULTS_AVAILABLE_ACTION
+            );
+
+            /*
+             * Se utiliza EXPORTED para recibir el broadcast del sistema
+             * que anuncia la disponibilidad de resultados WiFi.
+             * El receptor solo libera el latch; no procesa datos externos.
+             */
+            ContextCompat.registerReceiver(
+                    appContext,
+                    receiver,
+                    filter,
+                    ContextCompat.RECEIVER_EXPORTED
+            );
+
+            registered = true;
+
+            if (cancelled(out)) {
+                return;
+            }
+
+            started = wm.startScan();
+
+            if (started) {
+                long deadline = System.nanoTime()
+                        + TimeUnit.SECONDS.toNanos(7);
+
+                while (!cancelled(out)) {
+
+                    long remaining = deadline - System.nanoTime();
+
+                    if (remaining <= 0) {
+                        break;
+                    }
+
+                    if (latch.await(
+                            Math.min(
+                                    remaining,
+                                    TimeUnit.MILLISECONDS.toNanos(250)
+                            ),
+                            TimeUnit.NANOSECONDS
+                    )) {
+                        break;
+                    }
+                }
+            }
+
+        } catch (SecurityException e) {
+            out.println(
+                    "No hay permisos suficientes para iniciar el escaneo WiFi."
+            );
+            return;
+
+        } finally {
+            if (registered) {
+                try {
+                    appContext.unregisterReceiver(receiver);
+                } catch (IllegalArgumentException ignored) {
+                    // El receptor ya fue desregistrado.
+                }
+            }
         }
+
+        if (cancelled(out)) {
+            out.println("Escaneo cancelado.");
+            return;
+        }
+
+        if (!started) {
+            out.println(
+                    "(Android limitó el escaneo; se muestran los últimos resultados disponibles)"
+            );
+        }
+
+        // Recuperación de resultados.
+
+        List<ScanResult> networks;
+
+        try {
+            networks = new ArrayList<>(wm.getScanResults());
+
+        } catch (SecurityException e) {
+            out.println(
+                    "Falta el permiso de ubicación para leer las redes WiFi."
+            );
+            return;
+        }
+
+        if (cancelled(out)) {
+            return;
+        }
+
+        if (networks.isEmpty()) {
+            out.println(
+                    "No se encontraron redes. Compruebe que la ubicación "
+                            + "del teléfono esté activada."
+            );
+            return;
+        }
+
+        // Ordenar por intensidad de señal.
+
+        Collections.sort(
+                networks,
+                new Comparator<ScanResult>() {
+                    @Override
+                    public int compare(ScanResult a, ScanResult b) {
+                        return Integer.compare(b.level, a.level);
+                    }
+                }
+        );
+
+        out.println("");
+        out.println("═══ Redes encontradas: " + networks.size() + " ═══");
+
+        int[] channels24 = new int[15];
+
+        for (ScanResult scan : networks) {
+
+            if (cancelled(out)) {
+                out.println("Escaneo cancelado.");
+                return;
+            }
+
+            int channel = channelOf(scan.frequency);
+
+            String name = (scan.SSID == null || scan.SSID.isEmpty())
+                    ? "(red oculta)"
+                    : scan.SSID;
+
+            String width = "";
+
+            if (Build.VERSION.SDK_INT >= 23) {
+                switch (scan.channelWidth) {
+
+                    case ScanResult.CHANNEL_WIDTH_20MHZ:
+                        width = "20";
+                        break;
+
+                    case ScanResult.CHANNEL_WIDTH_40MHZ:
+                        width = "40";
+                        break;
+
+                    case ScanResult.CHANNEL_WIDTH_80MHZ:
+                        width = "80";
+                        break;
+
+                    case ScanResult.CHANNEL_WIDTH_160MHZ:
+                        width = "160";
+                        break;
+
+                    case ScanResult.CHANNEL_WIDTH_80MHZ_PLUS_MHZ:
+                        width = "80+80";
+                        break;
+
+                    default:
+                        break;
+                }
+            }
+
+            out.println(name);
+
+            out.println(
+                    "  " + scan.BSSID + " · "
+                            + scan.level + " dBm "
+                            + bar(scan.level)
+            );
+
+            out.println(
+                    "  " + band(scan.frequency)
+                            + " · canal " + channel
+                            + " (" + scan.frequency + " MHz"
+                            + (width.isEmpty()
+                            ? ""
+                            : ", ancho " + width + " MHz")
+                            + ") · " + security(scan.capabilities)
+            );
+
+            if (scan.frequency >= 2400
+                    && scan.frequency < 2500
+                    && channel >= 1
+                    && channel <= 14) {
+
+                channels24[channel]++;
+            }
+        }
+
+        if (cancelled(out)) {
+            return;
+        }
+
+        // Ocupación de canales de 2.4 GHz.
 
         out.println("");
         out.println("═══ Ocupación de canales 2.4 GHz ═══");
-        for (int ch = 1; ch <= 13; ch++) {
+
+        for (int channel = 1; channel <= 13; channel++) {
+
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < c24[ch]; i++) sb.append('█');
-            out.println(String.format(Locale.ROOT, "Canal %2d: %-12s %d", ch, sb, c24[ch]));
+
+            for (int i = 0; i < channels24[channel]; i++) {
+                sb.append('█');
+            }
+
+            out.println(
+                    String.format(
+                            Locale.ROOT,
+                            "Canal %2d: %-12s %d",
+                            channel,
+                            sb,
+                            channels24[channel]
+                    )
+            );
         }
-        int best = 1, bestScore = Integer.MAX_VALUE;
-        for (int ch : new int[]{1, 6, 11}) {
+
+        // Recomendación aproximada de canal.
+
+        int best = 1;
+        int bestScore = Integer.MAX_VALUE;
+
+        for (int channel : new int[]{1, 6, 11}) {
+
             int score = 0;
-            for (int o = 1; o <= 13; o++) if (Math.abs(o - ch) <= 4) score += c24[o];
-            if (score < bestScore) { bestScore = score; best = ch; }
+
+            for (int other = 1; other <= 13; other++) {
+                if (Math.abs(other - channel) <= 4) {
+                    score += channels24[other];
+                }
+            }
+
+            if (score < bestScore) {
+                bestScore = score;
+                best = channel;
+            }
         }
-        out.println("Canal recomendado (2.4 GHz): " + best + "  (interferencia estimada: " + bestScore + " redes)");
-        out.println("Consejo: use 5 GHz si su router y dispositivos lo permiten; tiene más canales y menos congestión.");
+
+        out.println(
+                "Canal recomendado (2.4 GHz): "
+                        + best
+                        + " (interferencia estimada: "
+                        + bestScore + " redes)"
+        );
+
+        out.println(
+                "Consejo: use 5 GHz si su router y dispositivos lo permiten; "
+                        + "puede ofrecer más canales y menor congestión."
+        );
     }
 }
