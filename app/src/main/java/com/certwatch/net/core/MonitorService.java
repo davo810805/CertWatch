@@ -19,6 +19,7 @@ import com.certwatch.net.data.SiteEntry;
 import com.certwatch.net.data.SiteStore;
 
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -41,7 +42,11 @@ public class MonitorService extends Service {
 
     private ExecutorService worker;
     private volatile Future<?> cycleTask;
-    private final AtomicBoolean cycleRunning = new AtomicBoolean(false);
+
+    private final AtomicBoolean cycleRunning =
+            new AtomicBoolean(false);
+
+    private volatile boolean destroyed = false;
 
     // ---------- API estática usada por la interfaz ----------
 
@@ -80,6 +85,8 @@ public class MonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+
+        destroyed = false;
         worker = Executors.newSingleThreadExecutor();
     }
 
@@ -90,6 +97,9 @@ public class MonitorService extends Service {
 
     @Override
     public void onDestroy() {
+
+        destroyed = true;
+
         cancelAlarm();
         cancelCycle();
 
@@ -221,123 +231,133 @@ public class MonitorService extends Service {
 
     private void runCycleAsync() {
 
-        if (worker == null || worker.isShutdown()) return;
+        if (destroyed || worker == null || worker.isShutdown()) {
+            return;
+        }
 
         // Evitar ciclos simultáneos o duplicados.
         if (!cycleRunning.compareAndSet(false, true)) {
             return;
         }
 
-        /*
-         * Se utiliza FutureTask para guardar la referencia de la tarea
-         * antes de permitir que el executor comience a ejecutarla.
-         */
-        final FutureTask<?>[] taskHolder = new FutureTask<?>[1];
+        final FutureTask<?>[] taskHolder =
+                new FutureTask<?>[1];
 
-        FutureTask<Void> task = new FutureTask<>(() -> {
+        FutureTask<Void> task = new FutureTask<Void>(
+                (Callable<Void>) () -> {
 
-            try {
+                    try {
 
-                if (!Prefs.STATE_RUNNING.equals(
-                        Prefs.state(MonitorService.this))) {
-                    return null;
-                }
-
-                if (Thread.currentThread().isInterrupted()) {
-                    return null;
-                }
-
-                int n = CheckRunner.runAll(
-                        MonitorService.this,
-                        true,
-                        true,
-                        true,
-                        null
-                );
-
-                if (Thread.currentThread().isInterrupted()) {
-                    return null;
-                }
-
-                Prefs.setLastRun(
-                        MonitorService.this,
-                        System.currentTimeMillis()
-                );
-
-                int alerts = 0;
-
-                List<SiteEntry> sites =
-                        SiteStore.load(MonitorService.this);
-
-                if (sites != null) {
-                    for (SiteEntry s : sites) {
+                        if (destroyed
+                                || !Prefs.STATE_RUNNING.equals(
+                                Prefs.state(MonitorService.this))) {
+                            return null;
+                        }
 
                         if (Thread.currentThread().isInterrupted()) {
                             return null;
                         }
 
-                        if (s != null
-                                && s.enabled
-                                && !SiteEntry.OK.equals(s.status)
-                                && !SiteEntry.UNKNOWN.equals(s.status)) {
-                            alerts++;
-                        }
-                    }
-                }
-
-                SiteStore.addEvent(
-                        MonitorService.this,
-                        EventItem.INFO,
-                        "Monitor",
-                        "Ciclo completado: " + n
-                                + " sitio(s), " + alerts
-                                + " con alerta"
-                );
-
-            } catch (Exception e) {
-
-                // Un error del ciclo no debe derribar el servicio.
-
-            } finally {
-
-                /*
-                 * Solo elimina su propia referencia.
-                 * Así no puede borrar accidentalmente otra tarea.
-                 */
-                if (cycleTask == taskHolder[0]) {
-                    cycleTask = null;
-                }
-
-                cycleRunning.set(false);
-
-                if (!Thread.currentThread().isInterrupted()
-                        && Prefs.STATE_RUNNING.equals(
-                        Prefs.state(MonitorService.this))) {
-
-                    try {
-
-                        scheduleNext();
-
-                        Notifier.updateForeground(
+                        int n = CheckRunner.runAll(
                                 MonitorService.this,
-                                "Última verificación "
-                                        + Fmt.time(System.currentTimeMillis())
-                                        + " · próxima "
-                                        + Fmt.time(Prefs.nextRun(
-                                        MonitorService.this))
+                                true,
+                                true,
+                                true,
+                                null
                         );
 
-                    } catch (RuntimeException ignored) {
-                        // Un error de programación no debe derribar el servicio.
+                        if (Thread.currentThread().isInterrupted()
+                                || destroyed) {
+                            return null;
+                        }
+
+                        Prefs.setLastRun(
+                                MonitorService.this,
+                                System.currentTimeMillis()
+                        );
+
+                        int alerts = 0;
+
+                        List<SiteEntry> sites =
+                                SiteStore.load(MonitorService.this);
+
+                        if (sites != null) {
+
+                            for (SiteEntry s : sites) {
+
+                                if (Thread.currentThread().isInterrupted()
+                                        || destroyed) {
+                                    return null;
+                                }
+
+                                if (s != null
+                                        && s.enabled
+                                        && !SiteEntry.OK.equals(s.status)
+                                        && !SiteEntry.UNKNOWN.equals(s.status)) {
+                                    alerts++;
+                                }
+                            }
+                        }
+
+                        SiteStore.addEvent(
+                                MonitorService.this,
+                                EventItem.INFO,
+                                "Monitor",
+                                "Ciclo completado: " + n
+                                        + " sitio(s), " + alerts
+                                        + " con alerta"
+                        );
+
+                    } catch (Exception e) {
+
+                        // Un error del ciclo no debe derribar el servicio.
+
+                    } finally {
+
+                        /*
+                         * Solo la tarea actual puede modificar
+                         * el estado de ejecución del ciclo.
+                         */
+                        boolean currentTask =
+                                cycleTask == taskHolder[0];
+
+                        if (currentTask) {
+
+                            cycleTask = null;
+                            cycleRunning.set(false);
+
+                            if (!destroyed
+                                    && !Thread.currentThread().isInterrupted()
+                                    && Prefs.STATE_RUNNING.equals(
+                                    Prefs.state(MonitorService.this))) {
+
+                                try {
+
+                                    scheduleNext();
+
+                                    Notifier.updateForeground(
+                                            MonitorService.this,
+                                            "Última verificación "
+                                                    + Fmt.time(System.currentTimeMillis())
+                                                    + " · próxima "
+                                                    + Fmt.time(Prefs.nextRun(
+                                                    MonitorService.this))
+                                    );
+
+                                } catch (RuntimeException ignored) {
+                                    // Error al programar la siguiente alarma.
+                                }
+                            }
+                        }
+
+                        if (!destroyed) {
+                            notifyUi(MonitorService.this);
+                        }
                     }
+
+                    return null;
                 }
-
-                notifyUi(MonitorService.this);
-            }
-
-            return null;
-
-        }, null);
+        );
 
         taskHolder[0] = task;
         cycleTask = task;
@@ -350,9 +370,8 @@ public class MonitorService extends Service {
 
             if (cycleTask == task) {
                 cycleTask = null;
+                cycleRunning.set(false);
             }
-
-            cycleRunning.set(false);
         }
     }
 
@@ -362,19 +381,13 @@ public class MonitorService extends Service {
 
         if (task != null) {
 
+            // Invalidar primero la referencia de la tarea anterior.
+            cycleTask = null;
+
             task.cancel(true);
 
-            if (cycleTask == task) {
-                cycleTask = null;
-            }
+            cycleRunning.set(false);
         }
-
-        /*
-         * El executor es de un solo hilo.
-         * Si una tarea estaba ejecutándose, la siguiente esperará
-         * a que termine el código anterior.
-         */
-        cycleRunning.set(false);
     }
 
     // ---------- Alarmas ----------
