@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -5,8 +6,14 @@ import android.content.Context;
 import java.util.List;
 import java.util.Map;
 
-/** Herramienta de red. Cada una declara sus campos y una función run() que escribe en Output. */
+/**
+ * Herramienta de red.
+ *
+ * Cada herramienta declara sus campos y una función run()
+ * que ejecuta la operación y escribe los resultados en Output.
+ */
 public abstract class NetTool {
+
     public abstract String id();
 
     public abstract String title();
@@ -19,22 +26,74 @@ public abstract class NetTool {
 
     public abstract List<Field> fields();
 
-    public abstract void run(Context ctx, Map<String, String> in, Output out) throws Exception;
+    public abstract void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception;
 
-    /** Permisos de runtime que necesita (vacío = ninguno). */
-    public String[] permissions() { return new String[0]; }
-
-    protected static String get(Map<String, String> in, String k) {
-        String v = in.get(k);
-        return v == null ? "" : v.trim();
+    /**
+     * Permisos de ejecución que necesita la herramienta.
+     *
+     * Las herramientas que no requieren permisos especiales
+     * pueden utilizar el valor predeterminado.
+     */
+    public String[] permissions() {
+        return new String[0];
     }
 
-    protected static int getInt(Map<String, String> in, String k, int def, int min, int max) {
+    /**
+     * Obtiene un parámetro de entrada.
+     *
+     * Devuelve una cadena vacía si el mapa, la clave
+     * o el valor no existen.
+     */
+    protected static String get(
+            Map<String, String> in,
+            String key
+    ) {
+
+        if (in == null || key == null) {
+            return "";
+        }
+
+        String value = in.get(key);
+
+        return value == null ? "" : value.trim();
+    }
+
+    /**
+     * Obtiene un entero dentro de un intervalo permitido.
+     *
+     * Si el valor no es válido, utiliza el valor predeterminado.
+     */
+    protected static int getInt(
+            Map<String, String> in,
+            String key,
+            int def,
+            int min,
+            int max
+    ) {
+
+        // Normaliza los límites si se reciben invertidos.
+        if (min > max) {
+            int temp = min;
+            min = max;
+            max = temp;
+        }
+
+        // Garantiza que el valor predeterminado esté dentro del rango.
+        int defaultValue = Math.max(min, Math.min(max, def));
+
         try {
-            int v = Integer.parseInt(get(in, k));
-            return Math.max(min, Math.min(max, v));
+
+            int value = Integer.parseInt(get(in, key));
+
+            return Math.max(min, Math.min(max, value));
+
         } catch (NumberFormatException e) {
-            return def;
+
+            return defaultValue;
         }
     }
 }
