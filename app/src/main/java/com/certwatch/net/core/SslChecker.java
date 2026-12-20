@@ -6,6 +6,7 @@ import com.certwatch.net.data.SiteEntry;
 
 import java.io.IOException;
 import java.net.IDN;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -25,7 +26,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
@@ -42,6 +42,9 @@ import javax.security.auth.x500.X500Principal;
  * Lee el certificado SSL/TLS de host:puerto, calcula los días restantes
  * y valida la cadena contra los certificados raíz del sistema y el nombre
  * del servidor.
+ *
+ * Permite inspeccionar certificados no confiables para diagnóstico.
+ * La confianza y la identidad del servidor se validan por separado.
  */
 public final class SslChecker {
 
@@ -79,9 +82,13 @@ public final class SslChecker {
 
         try {
 
-            // Capturar la cadena presentada por el servidor.
-            // La confianza se valida posteriormente con los certificados
-            // raíz del sistema Android.
+            /*
+             * TrustManager de diagnóstico.
+             *
+             * Captura el certificado presentado sin rechazarlo por falta
+             * de confianza. La validación real se realiza posteriormente
+             * con el TrustManager del sistema Android.
+             */
             X509TrustManager capture = new X509TrustManager() {
 
                 @Override
@@ -100,6 +107,7 @@ public final class SslChecker {
                     if (chain != null) {
                         captured[0] = chain.clone();
                     }
+
                     authType[0] = auth;
                 }
 
@@ -110,6 +118,7 @@ public final class SslChecker {
             };
 
             SSLContext context = SSLContext.getInstance("TLS");
+
             context.init(
                     null,
                     new TrustManager[]{capture},
@@ -118,10 +127,12 @@ public final class SslChecker {
 
             // Conexión TCP.
             raw = new Socket();
+
             raw.connect(
                     new InetSocketAddress(host, s.port),
                     timeout
             );
+
             raw.setSoTimeout(timeout);
 
             if (Thread.currentThread().isInterrupted()) return;
@@ -130,10 +141,22 @@ public final class SslChecker {
             ssl = (SSLSocket) context.getSocketFactory()
                     .createSocket(raw, host, s.port, true);
 
-            // Configurar SNI solamente para nombres DNS.
+            // Configurar SNI únicamente para nombres DNS.
             if (!isIpAddress(host)) {
+
                 try {
-                    String sniHost = IDN.toASCII(host);
+
+                    String sniHost = IDN.toASCII(
+                            host,
+                            IDN.USE_STD3_ASCII_RULES
+                    );
+
+                    if (sniHost.endsWith(".")) {
+                        sniHost = sniHost.substring(
+                                0,
+                                sniHost.length() - 1
+                        );
+                    }
 
                     SSLParameters parameters = ssl.getSSLParameters();
 
@@ -146,10 +169,17 @@ public final class SslChecker {
                     ssl.setSSLParameters(parameters);
 
                 } catch (IllegalArgumentException e) {
-                    fail(s, "Nombre de servidor SNI no válido: " + msg(e));
+
+                    fail(
+                            s,
+                            "Nombre de servidor SNI no válido: " + msg(e)
+                    );
+
                     return;
                 }
             }
+
+            if (Thread.currentThread().isInterrupted()) return;
 
             // Iniciar negociación TLS.
             ssl.startHandshake();
@@ -160,6 +190,8 @@ public final class SslChecker {
 
             X509Certificate[] chain = captured[0];
 
+            // Obtener los certificados de la sesión si el TrustManager
+            // no proporcionó la cadena.
             if (chain == null || chain.length == 0) {
 
                 Certificate[] peerCertificates =
@@ -168,6 +200,7 @@ public final class SslChecker {
                 List<X509Certificate> certificates = new ArrayList<>();
 
                 for (Certificate certificate : peerCertificates) {
+
                     if (certificate instanceof X509Certificate) {
                         certificates.add((X509Certificate) certificate);
                     }
@@ -184,58 +217,81 @@ public final class SslChecker {
 
             X509Certificate leaf = chain[0];
 
-            long now = System.currentTimeMillis();
-
-            s.hasCert = true;
-            s.notBefore = leaf.getNotBefore().getTime();
-            s.notAfter = leaf.getNotAfter().getTime();
-            s.daysLeft = (int) Math.floorDiv(s.notAfter - now, DAY);
-            s.subject = shortName(
-                    leaf.getSubjectX500Principal(),
-                    false
-            );
-            s.issuer = shortName(
-                    leaf.getIssuerX500Principal(),
-                    true
-            );
-            s.protocol = session.getProtocol();
-            s.error = "";
-
-            // Validaciones de confianza y nombre del servidor.
+            // Validaciones independientes.
             List<String> problems = new ArrayList<>();
 
             validateTrust(chain, authType[0], problems);
-            validateHostname(host, session, problems);
+            validateHostname(host, leaf, problems);
 
-            // Determinar estado del certificado.
-            if (now > s.notAfter) {
+            if (Thread.currentThread().isInterrupted()) return;
 
-                s.status = SiteEntry.EXPIRED;
-                s.error = "Venció el " + Fmt.day(s.notAfter);
+            long now = System.currentTimeMillis();
 
-            } else if (now < s.notBefore) {
+            long notBefore = leaf.getNotBefore().getTime();
+            long notAfter = leaf.getNotAfter().getTime();
 
-                s.status = SiteEntry.INVALID;
-                s.error = "Aún no es válido (desde "
-                        + Fmt.day(s.notBefore) + ")";
+            int daysLeft = (int) Math.floorDiv(
+                    notAfter - now,
+                    DAY
+            );
+
+            String subject = shortName(
+                    leaf.getSubjectX500Principal(),
+                    false
+            );
+
+            String issuer = shortName(
+                    leaf.getIssuerX500Principal(),
+                    true
+            );
+
+            String status;
+            String error = "";
+
+            // Determinar el estado del certificado.
+            if (now > notAfter) {
+
+                status = SiteEntry.EXPIRED;
+                error = "Venció el " + Fmt.day(notAfter);
+
+            } else if (now < notBefore) {
+
+                status = SiteEntry.INVALID;
+
+                error = "Aún no es válido (desde "
+                        + Fmt.day(notBefore) + ")";
 
             } else if (!problems.isEmpty()) {
 
-                s.status = SiteEntry.INVALID;
-                s.error = join(problems);
+                status = SiteEntry.INVALID;
+                error = join(problems);
 
-            } else if (s.daysLeft <= critDays) {
+            } else if (daysLeft <= critDays) {
 
-                s.status = SiteEntry.CRITICAL;
+                status = SiteEntry.CRITICAL;
 
-            } else if (s.daysLeft <= warnDays) {
+            } else if (daysLeft <= warnDays) {
 
-                s.status = SiteEntry.WARNING;
+                status = SiteEntry.WARNING;
 
             } else {
 
-                s.status = SiteEntry.OK;
+                status = SiteEntry.OK;
             }
+
+            if (Thread.currentThread().isInterrupted()) return;
+
+            // Actualizar SiteEntry únicamente después de completar
+            // la lectura y las validaciones.
+            s.hasCert = true;
+            s.notBefore = notBefore;
+            s.notAfter = notAfter;
+            s.daysLeft = daysLeft;
+            s.subject = subject;
+            s.issuer = issuer;
+            s.protocol = session.getProtocol();
+            s.status = status;
+            s.error = error;
 
             s.details = buildDetails(
                     s,
@@ -247,8 +303,11 @@ public final class SslChecker {
         } catch (SocketTimeoutException e) {
 
             if (!Thread.currentThread().isInterrupted()) {
-                fail(s, "Tiempo de espera agotado ("
-                        + (timeout / 1000) + " s)");
+                fail(
+                        s,
+                        "Tiempo de espera agotado ("
+                                + (timeout / 1000) + " s)"
+                );
             }
 
         } catch (UnknownHostException e) {
@@ -266,9 +325,14 @@ public final class SslChecker {
         } catch (IOException e) {
 
             if (!Thread.currentThread().isInterrupted()) {
-                fail(s, isPermissionError(e)
-                        ? "Permiso denegado al establecer la conexión: " + msg(e)
-                        : "No se pudo conectar: " + msg(e));
+
+                fail(
+                        s,
+                        isPermissionError(e)
+                                ? "Permiso denegado al establecer la conexión: "
+                                    + msg(e)
+                                : "No se pudo conectar: " + msg(e)
+                );
             }
 
         } catch (SecurityException e) {
@@ -297,7 +361,10 @@ public final class SslChecker {
         }
     }
 
-    /** Valida la cadena utilizando los certificados de confianza del sistema. */
+    /**
+     * Valida la cadena utilizando los certificados de confianza
+     * del sistema Android.
+     */
     private static void validateTrust(
             X509Certificate[] chain,
             String authType,
@@ -316,6 +383,7 @@ public final class SslChecker {
             X509TrustManager systemManager = null;
 
             for (TrustManager manager : factory.getTrustManagers()) {
+
                 if (manager instanceof X509TrustManager) {
                     systemManager = (X509TrustManager) manager;
                     break;
@@ -323,9 +391,11 @@ public final class SslChecker {
             }
 
             if (systemManager == null) {
+
                 problems.add(
                         "No se encontró un validador de certificados del sistema"
                 );
+
                 return;
             }
 
@@ -351,20 +421,83 @@ public final class SslChecker {
         }
     }
 
-    /** Comprueba que el certificado corresponda al nombre del servidor. */
+    /**
+     * Comprueba la identidad del servidor utilizando los SAN
+     * del certificado. No depende de la verificación de una
+     * sesión SSLSocket mediante HttpsURLConnection.
+     */
     private static void validateHostname(
             String host,
-            SSLSession session,
+            X509Certificate certificate,
             List<String> problems
     ) {
 
         try {
 
-            if (!HttpsURLConnection.getDefaultHostnameVerifier()
-                    .verify(host, session)) {
+            Collection<List<?>> sans =
+                    certificate.getSubjectAlternativeNames();
+
+            if (sans == null || sans.isEmpty()) {
 
                 problems.add(
-                        "El certificado no corresponde al nombre " + host
+                        "El certificado no contiene nombres alternativos SAN"
+                );
+
+                return;
+            }
+
+            boolean ipAddress = isIpAddress(host);
+            boolean foundRelevantSan = false;
+            boolean matched = false;
+
+            for (List<?> entry : sans) {
+
+                if (entry == null || entry.size() < 2) continue;
+
+                Object typeObject = entry.get(0);
+
+                if (!(typeObject instanceof Integer)) continue;
+
+                int type = (Integer) typeObject;
+                Object value = entry.get(1);
+
+                if (ipAddress && type == 7) {
+
+                    foundRelevantSan = true;
+
+                    if (value instanceof String
+                            && ipMatches(host, (String) value)) {
+                        matched = true;
+                        break;
+                    }
+
+                    if (value instanceof byte[]
+                            && ipMatches(host, (byte[]) value)) {
+                        matched = true;
+                        break;
+                    }
+
+                } else if (!ipAddress && type == 2
+                        && value instanceof String) {
+
+                    foundRelevantSan = true;
+
+                    if (dnsMatches(host, (String) value)) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!matched) {
+
+                problems.add(
+                        foundRelevantSan
+                                ? "El certificado no corresponde al nombre "
+                                    + host
+                                : ipAddress
+                                    ? "El certificado no contiene un SAN de tipo IP"
+                                    : "El certificado no contiene un SAN DNS"
                 );
             }
 
@@ -376,7 +509,136 @@ public final class SslChecker {
         }
     }
 
-    /** Identifica direcciones IPv4 e IPv6 para evitar enviar SNI con una IP. */
+    /** Compara un nombre DNS con un SAN DNS, admitiendo comodín de un nivel. */
+    private static boolean dnsMatches(
+            String host,
+            String certificateName
+    ) {
+
+        if (host == null || certificateName == null) return false;
+
+        try {
+
+            String normalizedHost = IDN.toASCII(
+                    host.trim(),
+                    IDN.USE_STD3_ASCII_RULES
+            ).toLowerCase(Locale.ROOT);
+
+            String normalizedCert = certificateName.trim()
+                    .toLowerCase(Locale.ROOT);
+
+            if (normalizedHost.endsWith(".")) {
+                normalizedHost = normalizedHost.substring(
+                        0,
+                        normalizedHost.length() - 1
+                );
+            }
+
+            if (normalizedCert.endsWith(".")) {
+                normalizedCert = normalizedCert.substring(
+                        0,
+                        normalizedCert.length() - 1
+                );
+            }
+
+            if (!normalizedCert.startsWith("*.")) {
+                return normalizedHost.equals(normalizedCert);
+            }
+
+            String suffix = normalizedCert.substring(2);
+
+            if (suffix.isEmpty()
+                    || suffix.indexOf('*') >= 0) {
+                return false;
+            }
+
+            int dot = normalizedHost.indexOf('.');
+
+            if (dot <= 0) return false;
+
+            String hostSuffix = normalizedHost.substring(dot + 1);
+
+            return hostSuffix.equals(suffix)
+                    && normalizedHost.substring(0, dot)
+                    .indexOf('.') < 0;
+
+        } catch (IllegalArgumentException e) {
+
+            return false;
+        }
+    }
+
+    /** Compara direcciones IP representadas como texto. */
+    private static boolean ipMatches(
+            String host,
+            String certificateIp
+    ) {
+
+        try {
+
+            byte[] hostBytes = parseIp(host);
+            byte[] certBytes = parseIp(certificateIp);
+
+            return hostBytes != null
+                    && certBytes != null
+                    && java.util.Arrays.equals(hostBytes, certBytes);
+
+        } catch (Exception e) {
+
+            return false;
+        }
+    }
+
+    /** Compara una dirección IP con el valor binario de un SAN IP. */
+    private static boolean ipMatches(
+            String host,
+            byte[] certificateIp
+    ) {
+
+        try {
+
+            byte[] hostBytes = parseIp(host);
+
+            return hostBytes != null
+                    && java.util.Arrays.equals(
+                            hostBytes,
+                            certificateIp
+                    );
+
+        } catch (Exception e) {
+
+            return false;
+        }
+    }
+
+    /**
+     * Convierte una IP literal a bytes.
+     * No realiza resolución DNS para nombres de dominio.
+     */
+    private static byte[] parseIp(String value) {
+
+        if (value == null || value.trim().isEmpty()) return null;
+
+        String host = value.trim();
+
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+
+        if (!isIpAddress(host)) return null;
+
+        // El identificador de zona IPv6 no forma parte de la identidad
+        // de la dirección incluida en el certificado.
+        int zone = host.indexOf('%');
+
+        if (zone >= 0) {
+            host = host.substring(0, zone);
+        }
+
+        return InetAddress.getByName(host).getAddress();
+    }
+
+    /** Identifica direcciones IPv4 e IPv6 sin consultar DNS. */
     private static boolean isIpAddress(String host) {
 
         if (host == null || host.isEmpty()) return false;
@@ -387,10 +649,10 @@ public final class SslChecker {
             value = value.substring(1, value.length() - 1);
         }
 
-        // Una dirección IPv6 contiene dos puntos.
-        if (value.indexOf(':') >= 0) return true;
+        if (value.indexOf(':') >= 0) {
+            return true;
+        }
 
-        // Comprobar formato IPv4 sin realizar resolución DNS.
         if (!value.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
             return false;
         }
@@ -398,10 +660,15 @@ public final class SslChecker {
         String[] parts = value.split("\\.");
 
         for (String part : parts) {
+
             try {
+
                 int number = Integer.parseInt(part);
+
                 if (number < 0 || number > 255) return false;
+
             } catch (NumberFormatException e) {
+
                 return false;
             }
         }
@@ -461,7 +728,9 @@ public final class SslChecker {
         StringBuilder sb = new StringBuilder();
 
         for (int i = 0; i < list.size(); i++) {
+
             if (i > 0) sb.append("; ");
+
             sb.append(list.get(i));
         }
 
@@ -478,6 +747,7 @@ public final class SslChecker {
         StringBuilder b = new StringBuilder();
 
         b.append("Sitio: ").append(s.displayUrl()).append('\n');
+
         b.append("Verificado: ")
                 .append(Fmt.dateTimeSec(s.lastCheck)).append('\n');
 
@@ -507,7 +777,7 @@ public final class SslChecker {
                     .append(i == 0
                             ? " (servidor)"
                             : i == chain.length - 1
-                            ? " (raíz/final)"
+                            ? " (último enviado)"
                             : " (intermedio)")
                     .append(" ━━\n");
 
@@ -578,6 +848,7 @@ public final class SslChecker {
             }
 
             try {
+
                 b.append("SHA-256: ")
                         .append(fingerprint(certificate, "SHA-256"))
                         .append('\n');
@@ -600,14 +871,19 @@ public final class SslChecker {
                 : -1;
 
         switch (value) {
+
             case 1:
                 return "email";
+
             case 2:
                 return "DNS";
+
             case 6:
                 return "URI";
+
             case 7:
                 return "IP";
+
             default:
                 return "tipo " + value;
         }
@@ -616,12 +892,14 @@ public final class SslChecker {
     private static String keyInfo(PublicKey key) {
 
         if (key instanceof RSAPublicKey) {
+
             return "RSA "
                     + ((RSAPublicKey) key).getModulus().bitLength()
                     + " bits";
         }
 
         if (key instanceof ECPublicKey) {
+
             return "EC "
                     + ((ECPublicKey) key).getParams()
                     .getCurve().getField().getFieldSize()
@@ -672,9 +950,11 @@ public final class SslChecker {
             String upper = part.toUpperCase(Locale.ROOT);
 
             if (upper.startsWith("CN=") && cn == null) {
+
                 cn = unescape(part.substring(3));
 
             } else if (upper.startsWith("O=") && org == null) {
+
                 org = unescape(part.substring(2));
             }
         }
@@ -683,6 +963,7 @@ public final class SslChecker {
 
             if (withOrg && org != null
                     && !org.isEmpty() && !org.equals(cn)) {
+
                 return cn + " (" + org + ")";
             }
 
@@ -709,23 +990,27 @@ public final class SslChecker {
             char ch = dn.charAt(i);
 
             if (escaped) {
+
                 current.append('\\').append(ch);
                 escaped = false;
                 continue;
             }
 
             if (ch == '\\') {
+
                 escaped = true;
                 continue;
             }
 
             if (ch == '"') {
+
                 quoted = !quoted;
                 current.append(ch);
                 continue;
             }
 
             if (ch == ',' && !quoted) {
+
                 output.add(current.toString().trim());
                 current.setLength(0);
                 continue;
@@ -752,9 +1037,11 @@ public final class SslChecker {
             char ch = value.charAt(i);
 
             if (ch == '\\' && i + 1 < value.length()) {
+
                 sb.append(value.charAt(++i));
 
             } else if (ch != '"') {
+
                 sb.append(ch);
             }
         }
