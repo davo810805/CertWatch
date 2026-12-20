@@ -2,15 +2,16 @@
 package com.certwatch.net.tools;
 
 import java.io.BufferedReader;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 
 /**
- * Ejecución de procesos del sistema (ping) con tiempo máximo,
+ * Ejecución de procesos del sistema con tiempo máximo,
  * control de interrupciones y liberación de recursos.
  *
+ * Compatible con Android API 24 en adelante.
  * No requiere acceso root.
  */
 final class ProcUtil {
@@ -18,6 +19,7 @@ final class ProcUtil {
     private static final int MAX_OUTPUT = 20000;
     private static final int READER_JOIN_MS = 300;
     private static final int PROCESS_STOP_MS = 250;
+    private static final int POLL_INTERVAL_MS = 25;
 
     private ProcUtil() {
     }
@@ -26,11 +28,12 @@ final class ProcUtil {
      * Ejecuta un comando y devuelve su salida.
      *
      * El código de salida queda en exit[0].
-     * Si se agota el tiempo o se interrumpe la tarea, devuelve -1.
+     * Si se agota el tiempo o se interrumpe la tarea,
+     * el código de salida permanece en -1.
      */
     static String exec(
             String[] cmd,
-            final int timeoutMs,
+            int timeoutMs,
             int[] exit
     ) throws IOException {
 
@@ -40,7 +43,6 @@ final class ProcUtil {
 
         if (cmd == null || cmd.length == 0
                 || cmd[0] == null || cmd[0].trim().isEmpty()) {
-
             throw new IOException("Comando no válido.");
         }
 
@@ -58,106 +60,94 @@ final class ProcUtil {
             return "";
         }
 
-        ProcessBuilder builder = new ProcessBuilder(cmd);
-        builder.redirectErrorStream(true);
-
-        final Process process = builder.start();
         final StringBuilder output = new StringBuilder();
+        final Object outputLock = new Object();
+        final boolean[] truncated = new boolean[1];
 
-        Thread reader = new Thread(() -> {
-
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(
-                            process.getInputStream(),
-                            StandardCharsets.UTF_8
-                    ))) {
-
-                String line;
-
-                while ((line = br.readLine()) != null) {
-
-                    synchronized (output) {
-
-                        if (output.length() < MAX_OUTPUT) {
-
-                            int remaining = MAX_OUTPUT - output.length();
-
-                            if (line.length() > remaining) {
-                                output.append(line, 0, remaining);
-                            } else {
-                                output.append(line).append('\n');
-                            }
-                        }
-                    }
-                }
-
-            } catch (IOException ignored) {
-                // El proceso puede cerrarse durante la lectura.
-            }
-
-        }, "CertWatch-ProcessReader");
-
-        reader.setDaemon(true);
-        reader.start();
+        Process process = null;
+        Thread reader = null;
 
         boolean finished = false;
         boolean interrupted = false;
         int code = -1;
 
         try {
+            process = new ProcessBuilder(cmd)
+                    .redirectErrorStream(true)
+                    .start();
 
-            finished = process.waitFor(
-                    timeoutMs,
-                    TimeUnit.MILLISECONDS
-            );
+            final Process activeProcess = process;
+
+            reader = new Thread(() -> {
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(
+                                activeProcess.getInputStream(),
+                                StandardCharsets.UTF_8))) {
+
+                    char[] buffer = new char[1024];
+                    int count;
+
+                    while ((count = br.read(buffer)) != -1) {
+                        synchronized (outputLock) {
+                            int remaining = MAX_OUTPUT - output.length();
+
+                            if (remaining > 0) {
+                                int toAppend = Math.min(count, remaining);
+                                output.append(buffer, 0, toAppend);
+                            }
+
+                            if (count > remaining) {
+                                truncated[0] = true;
+                            }
+                        }
+                    }
+
+                } catch (IOException ignored) {
+                    // El flujo puede cerrarse al terminar el proceso.
+                }
+            }, "CertWatch-ProcessReader");
+
+            reader.setDaemon(true);
+            reader.start();
+
+            closeQuietly(process.getOutputStream());
+
+            finished = waitForExit(process, timeoutMs);
 
             if (finished) {
                 code = process.exitValue();
             }
 
         } catch (InterruptedException e) {
-
             interrupted = true;
 
         } finally {
-
-            if (!finished) {
-
+            if (process != null && !finished) {
                 process.destroy();
 
-                try {
-
-                    if (!process.waitFor(
-                            PROCESS_STOP_MS,
-                            TimeUnit.MILLISECONDS
-                    )) {
-
-                        process.destroyForcibly();
-
-                        process.waitFor(
-                                PROCESS_STOP_MS,
-                                TimeUnit.MILLISECONDS
-                        );
-                    }
-
-                } catch (InterruptedException e) {
-
-                    interrupted = true;
-                    process.destroyForcibly();
+                if (!waitForStop(process, PROCESS_STOP_MS)) {
+                    // Segundo intento de terminación, sin APIs posteriores a API 24.
+                    process.destroy();
+                    waitForStop(process, PROCESS_STOP_MS);
                 }
             }
 
-            closeQuietly(process.getInputStream());
-            closeQuietly(process.getErrorStream());
-            closeQuietly(process.getOutputStream());
+            if (reader != null) {
+                try {
+                    reader.join(READER_JOIN_MS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
 
-            try {
+            if (process != null) {
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+                closeQuietly(process.getOutputStream());
+            }
 
-                reader.join(READER_JOIN_MS);
-
-            } catch (InterruptedException e) {
-
-                interrupted = true;
+            if (reader != null && reader.isAlive()) {
+                reader.interrupt();
             }
 
             if (interrupted) {
@@ -167,20 +157,85 @@ final class ProcUtil {
 
         if (finished && !interrupted
                 && exit != null && exit.length > 0) {
-
             exit[0] = code;
         }
 
-        synchronized (output) {
-            return output.toString();
+        synchronized (outputLock) {
+            String result = output.toString();
+
+            if (truncated[0]) {
+                result += "\n...[salida truncada: límite de "
+                        + MAX_OUTPUT + " caracteres]";
+            }
+
+            return result;
+        }
+    }
+
+    /**
+     * Espera la finalización del proceso mediante sondeo.
+     * Compatible con Android API 24.
+     */
+    private static boolean waitForExit(
+            Process process,
+            int timeoutMs
+    ) throws InterruptedException {
+
+        long timeoutNanos = timeoutMs * 1000000L;
+        long start = System.nanoTime();
+
+        while (true) {
+            try {
+                process.exitValue();
+                return true;
+            } catch (IllegalThreadStateException ignored) {
+                // El proceso continúa ejecutándose.
+            }
+
+            if (System.nanoTime() - start >= timeoutNanos) {
+                return false;
+            }
+
+            Thread.sleep(POLL_INTERVAL_MS);
+        }
+    }
+
+    /**
+     * Espera un tiempo limitado para comprobar si el proceso terminó.
+     */
+    private static boolean waitForStop(
+            Process process,
+            int timeoutMs
+    ) {
+
+        long timeoutNanos = timeoutMs * 1000000L;
+        long start = System.nanoTime();
+
+        while (true) {
+            try {
+                process.exitValue();
+                return true;
+            } catch (IllegalThreadStateException ignored) {
+                // Todavía está ejecutándose.
+            }
+
+            if (System.nanoTime() - start >= timeoutNanos) {
+                return false;
+            }
+
+            try {
+                Thread.sleep(POLL_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 
     /**
      * Cierra un flujo sin propagar excepciones.
      */
-    private static void closeQuietly(java.io.Closeable stream) {
-
+    private static void closeQuietly(Closeable stream) {
         if (stream == null) {
             return;
         }
@@ -206,11 +261,8 @@ final class ProcUtil {
 
         // Evita que el destino sea interpretado como una opción.
         if (host.startsWith("-")
-                || host.contains(" ")
-                || host.contains("\n")
-                || host.contains("\r")
-                || host.contains("\t")) {
-
+                || host.matches(".*\\s+.*")
+                || host.indexOf('\u0000') >= 0) {
             return false;
         }
 
@@ -219,11 +271,10 @@ final class ProcUtil {
         }
 
         int wait = Math.max(1, Math.min(waitSec, 30));
+        int timeoutMs = (wait + 2) * 1000;
+        int[] exitCode = new int[1];
 
         try {
-
-            int[] exitCode = new int[1];
-
             exec(
                     new String[]{
                             "ping",
@@ -231,14 +282,14 @@ final class ProcUtil {
                             "-W", String.valueOf(wait),
                             host
                     },
-                    (wait + 2) * 1000,
+                    timeoutMs,
                     exitCode
             );
 
-            return exitCode[0] == 0;
+            return !Thread.currentThread().isInterrupted()
+                    && exitCode[0] == 0;
 
         } catch (IOException | SecurityException e) {
-
             return false;
         }
     }
