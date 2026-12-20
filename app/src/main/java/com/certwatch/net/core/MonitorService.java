@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -64,9 +65,14 @@ public class MonitorService extends Service {
     public static void notifyUi(Context c) {
         if (c == null) return;
 
-        c.sendBroadcast(
-                new Intent(ACTION_UPDATED).setPackage(c.getPackageName())
-        );
+        try {
+            c.sendBroadcast(
+                    new Intent(ACTION_UPDATED)
+                            .setPackage(c.getPackageName())
+            );
+        } catch (RuntimeException ignored) {
+            // La actualización visual no debe afectar al servicio.
+        }
     }
 
     // ---------- Ciclo de vida ----------
@@ -84,6 +90,7 @@ public class MonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        cancelAlarm();
         cancelCycle();
 
         if (worker != null) {
@@ -221,74 +228,93 @@ public class MonitorService extends Service {
             return;
         }
 
-        try {
+        /*
+         * Se utiliza FutureTask para guardar la referencia de la tarea
+         * antes de permitir que el executor comience a ejecutarla.
+         */
+        final FutureTask<?>[] taskHolder = new FutureTask<?>[1];
 
-            cycleTask = worker.submit(() -> {
+        FutureTask<Void> task = new FutureTask<>(() -> {
 
-                try {
+            try {
 
-                    if (!Prefs.STATE_RUNNING.equals(
-                            Prefs.state(MonitorService.this))) {
-                        return;
-                    }
+                if (!Prefs.STATE_RUNNING.equals(
+                        Prefs.state(MonitorService.this))) {
+                    return null;
+                }
 
-                    if (Thread.currentThread().isInterrupted()) {
-                        return;
-                    }
+                if (Thread.currentThread().isInterrupted()) {
+                    return null;
+                }
 
-                    int n = CheckRunner.runAll(
-                            MonitorService.this,
-                            true,
-                            true,
-                            true,
-                            null
-                    );
+                int n = CheckRunner.runAll(
+                        MonitorService.this,
+                        true,
+                        true,
+                        true,
+                        null
+                );
 
-                    if (Thread.currentThread().isInterrupted()) {
-                        return;
-                    }
+                if (Thread.currentThread().isInterrupted()) {
+                    return null;
+                }
 
-                    Prefs.setLastRun(
-                            MonitorService.this,
-                            System.currentTimeMillis()
-                    );
+                Prefs.setLastRun(
+                        MonitorService.this,
+                        System.currentTimeMillis()
+                );
 
-                    int alerts = 0;
+                int alerts = 0;
 
-                    List<SiteEntry> sites =
-                            SiteStore.load(MonitorService.this);
+                List<SiteEntry> sites =
+                        SiteStore.load(MonitorService.this);
 
-                    if (sites != null) {
-                        for (SiteEntry s : sites) {
-                            if (s != null
-                                    && s.enabled
-                                    && !SiteEntry.OK.equals(s.status)
-                                    && !SiteEntry.UNKNOWN.equals(s.status)) {
-                                alerts++;
-                            }
+                if (sites != null) {
+                    for (SiteEntry s : sites) {
+
+                        if (Thread.currentThread().isInterrupted()) {
+                            return null;
+                        }
+
+                        if (s != null
+                                && s.enabled
+                                && !SiteEntry.OK.equals(s.status)
+                                && !SiteEntry.UNKNOWN.equals(s.status)) {
+                            alerts++;
                         }
                     }
+                }
 
-                    SiteStore.addEvent(
-                            MonitorService.this,
-                            EventItem.INFO,
-                            "Monitor",
-                            "Ciclo completado: " + n
-                                    + " sitio(s), " + alerts
-                                    + " con alerta"
-                    );
+                SiteStore.addEvent(
+                        MonitorService.this,
+                        EventItem.INFO,
+                        "Monitor",
+                        "Ciclo completado: " + n
+                                + " sitio(s), " + alerts
+                                + " con alerta"
+                );
 
-                } catch (Exception ignored) {
-                    // Un error del ciclo no debe derribar el servicio.
+            } catch (Exception e) {
 
-                } finally {
+                // Un error del ciclo no debe derribar el servicio.
 
-                    cycleRunning.set(false);
+            } finally {
+
+                /*
+                 * Solo elimina su propia referencia.
+                 * Así no puede borrar accidentalmente otra tarea.
+                 */
+                if (cycleTask == taskHolder[0]) {
                     cycleTask = null;
+                }
 
-                    if (!Thread.currentThread().isInterrupted()
-                            && Prefs.STATE_RUNNING.equals(
-                            Prefs.state(MonitorService.this))) {
+                cycleRunning.set(false);
+
+                if (!Thread.currentThread().isInterrupted()
+                        && Prefs.STATE_RUNNING.equals(
+                        Prefs.state(MonitorService.this))) {
+
+                    try {
 
                         scheduleNext();
 
@@ -300,16 +326,33 @@ public class MonitorService extends Service {
                                         + Fmt.time(Prefs.nextRun(
                                         MonitorService.this))
                         );
-                    }
 
-                    notifyUi(MonitorService.this);
+                    } catch (RuntimeException ignored) {
+                        // Un error de programación no debe derribar el servicio.
+                    }
                 }
-            });
+
+                notifyUi(MonitorService.this);
+            }
+
+            return null;
+
+        }, null);
+
+        taskHolder[0] = task;
+        cycleTask = task;
+
+        try {
+
+            worker.execute(task);
 
         } catch (RejectedExecutionException e) {
 
+            if (cycleTask == task) {
+                cycleTask = null;
+            }
+
             cycleRunning.set(false);
-            cycleTask = null;
         }
     }
 
@@ -317,9 +360,21 @@ public class MonitorService extends Service {
 
         Future<?> task = cycleTask;
 
-        if (task != null && !task.isDone()) {
+        if (task != null) {
+
             task.cancel(true);
+
+            if (cycleTask == task) {
+                cycleTask = null;
+            }
         }
+
+        /*
+         * El executor es de un solo hilo.
+         * Si una tarea estaba ejecutándose, la siguiente esperará
+         * a que termine el código anterior.
+         */
+        cycleRunning.set(false);
     }
 
     // ---------- Alarmas ----------
