@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -342,7 +341,7 @@ public class IpCalcTool extends NetTool {
             String[] parts,
             Map<String, String> in,
             Output out
-    ) {
+    ) throws Exception {
 
         byte[] bytes = NetUtil.ipv6Bytes(parts[0]);
 
