@@ -53,7 +53,7 @@ public abstract class NetTool {
             String key
     ) {
 
-        if (in == null || key == null) {
+        if (in == null || key == null || key.isEmpty()) {
             return "";
         }
 
@@ -65,7 +65,8 @@ public abstract class NetTool {
     /**
      * Obtiene un entero dentro de un intervalo permitido.
      *
-     * Si el valor no es válido, utiliza el valor predeterminado.
+     * Si el valor no es válido o está fuera del intervalo,
+     * utiliza el valor predeterminado.
      */
     protected static int getInt(
             Map<String, String> in,
@@ -75,21 +76,32 @@ public abstract class NetTool {
             int max
     ) {
 
-        // Normaliza los límites si se reciben invertidos.
         if (min > max) {
             int temp = min;
             min = max;
             max = temp;
         }
 
-        // Garantiza que el valor predeterminado esté dentro del rango.
-        int defaultValue = Math.max(min, Math.min(max, def));
+        int defaultValue = Math.max(
+                min,
+                Math.min(max, def)
+        );
+
+        String raw = get(in, key);
+
+        if (raw.isEmpty()) {
+            return defaultValue;
+        }
 
         try {
 
-            int value = Integer.parseInt(get(in, key));
+            int value = Integer.parseInt(raw);
 
-            return Math.max(min, Math.min(max, value));
+            if (value < min || value > max) {
+                return defaultValue;
+            }
+
+            return value;
 
         } catch (NumberFormatException e) {
 
