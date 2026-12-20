@@ -4,6 +4,7 @@ package com.certwatch.net.tools;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -18,7 +19,8 @@ final class ProcUtil {
     private static final int READER_JOIN_MS = 300;
     private static final int PROCESS_STOP_MS = 250;
 
-    private ProcUtil() {}
+    private ProcUtil() {
+    }
 
     /**
      * Ejecuta un comando y devuelve su salida.
@@ -36,13 +38,20 @@ final class ProcUtil {
             exit[0] = -1;
         }
 
-        if (cmd == null || cmd.length == 0 ||
-                cmd[0] == null || cmd[0].trim().isEmpty()) {
-            throw new IOException("Comando no válido");
+        if (cmd == null || cmd.length == 0
+                || cmd[0] == null || cmd[0].trim().isEmpty()) {
+
+            throw new IOException("Comando no válido.");
         }
 
         if (timeoutMs <= 0) {
-            throw new IOException("Tiempo máximo no válido");
+            throw new IOException("Tiempo máximo no válido.");
+        }
+
+        for (String argument : cmd) {
+            if (argument == null) {
+                throw new IOException("Argumento de comando no válido.");
+            }
         }
 
         if (Thread.currentThread().isInterrupted()) {
@@ -58,7 +67,10 @@ final class ProcUtil {
         Thread reader = new Thread(() -> {
 
             try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(process.getInputStream()))) {
+                    new InputStreamReader(
+                            process.getInputStream(),
+                            StandardCharsets.UTF_8
+                    ))) {
 
                 String line;
 
@@ -67,7 +79,14 @@ final class ProcUtil {
                     synchronized (output) {
 
                         if (output.length() < MAX_OUTPUT) {
-                            output.append(line).append('\n');
+
+                            int remaining = MAX_OUTPUT - output.length();
+
+                            if (line.length() > remaining) {
+                                output.append(line, 0, remaining);
+                            } else {
+                                output.append(line).append('\n');
+                            }
                         }
                     }
                 }
@@ -81,45 +100,24 @@ final class ProcUtil {
         reader.setDaemon(true);
         reader.start();
 
-        long start = System.nanoTime();
-        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-
-        int code = -1;
         boolean finished = false;
         boolean interrupted = false;
+        int code = -1;
 
         try {
 
-            while (System.nanoTime() - start < timeoutNanos) {
+            finished = process.waitFor(
+                    timeoutMs,
+                    TimeUnit.MILLISECONDS
+            );
 
-                try {
-                    code = process.exitValue();
-                    finished = true;
-                    break;
-
-                } catch (IllegalThreadStateException running) {
-                    // El proceso todavía está ejecutándose.
-                }
-
-                try {
-                    Thread.sleep(25);
-
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                    break;
-                }
+            if (finished) {
+                code = process.exitValue();
             }
 
-            if (!finished && !interrupted) {
+        } catch (InterruptedException e) {
 
-                try {
-                    code = process.exitValue();
-                    finished = true;
-
-                } catch (IllegalThreadStateException running) {
-                    // Se agotó el tiempo.
-                }
-            }
+            interrupted = true;
 
         } finally {
 
@@ -127,43 +125,38 @@ final class ProcUtil {
 
                 process.destroy();
 
-                long stopStart = System.nanoTime();
+                try {
 
-                while (System.nanoTime() - stopStart <
-                        TimeUnit.MILLISECONDS.toNanos(PROCESS_STOP_MS)) {
+                    if (!process.waitFor(
+                            PROCESS_STOP_MS,
+                            TimeUnit.MILLISECONDS
+                    )) {
 
-                    try {
-                        process.exitValue();
-                        break;
+                        process.destroyForcibly();
 
-                    } catch (IllegalThreadStateException running) {
-
-                        try {
-                            Thread.sleep(20);
-
-                        } catch (InterruptedException e) {
-                            interrupted = true;
-                            break;
-                        }
+                        process.waitFor(
+                                PROCESS_STOP_MS,
+                                TimeUnit.MILLISECONDS
+                        );
                     }
-                }
 
-                // Cierra el flujo para liberar el hilo lector.
-                try {
-                    process.getInputStream().close();
-                } catch (IOException ignored) {
-                }
+                } catch (InterruptedException e) {
 
-                try {
-                    process.getOutputStream().close();
-                } catch (IOException ignored) {
+                    interrupted = true;
+                    process.destroyForcibly();
                 }
             }
 
+            closeQuietly(process.getInputStream());
+            closeQuietly(process.getErrorStream());
+            closeQuietly(process.getOutputStream());
+
             try {
+
                 reader.join(READER_JOIN_MS);
 
             } catch (InterruptedException e) {
+
                 interrupted = true;
             }
 
@@ -172,13 +165,29 @@ final class ProcUtil {
             }
         }
 
-        if (finished && !interrupted &&
-                exit != null && exit.length > 0) {
+        if (finished && !interrupted
+                && exit != null && exit.length > 0) {
+
             exit[0] = code;
         }
 
         synchronized (output) {
             return output.toString();
+        }
+    }
+
+    /**
+     * Cierra un flujo sin propagar excepciones.
+     */
+    private static void closeQuietly(java.io.Closeable stream) {
+
+        if (stream == null) {
+            return;
+        }
+
+        try {
+            stream.close();
+        } catch (IOException ignored) {
         }
     }
 
@@ -196,10 +205,12 @@ final class ProcUtil {
         String host = ip.trim();
 
         // Evita que el destino sea interpretado como una opción.
-        if (host.startsWith("-") ||
-                host.contains(" ") ||
-                host.contains("\n") ||
-                host.contains("\r")) {
+        if (host.startsWith("-")
+                || host.contains(" ")
+                || host.contains("\n")
+                || host.contains("\r")
+                || host.contains("\t")) {
+
             return false;
         }
 
@@ -227,6 +238,7 @@ final class ProcUtil {
             return exitCode[0] == 0;
 
         } catch (IOException | SecurityException e) {
+
             return false;
         }
     }
