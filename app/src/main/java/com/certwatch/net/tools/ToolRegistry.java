@@ -3,7 +3,10 @@ package com.certwatch.net.tools;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Lista ordenada de todas las herramientas de red disponibles.
@@ -29,6 +32,34 @@ public final class ToolRegistry {
         tools.add(new NmapTool());
         tools.add(new ConvertTool());
         tools.add(new WhoisTool());
+
+        // Comprobar identificadores y evitar duplicados.
+        Set<String> ids = new HashSet<>();
+
+        for (NetTool tool : tools) {
+
+            if (tool == null) {
+                throw new IllegalStateException(
+                        "El registro contiene una herramienta nula."
+                );
+            }
+
+            String id = tool.id();
+
+            if (id == null || id.trim().isEmpty()) {
+                throw new IllegalStateException(
+                        "Una herramienta tiene un identificador vacío."
+                );
+            }
+
+            id = id.trim().toLowerCase(Locale.ROOT);
+
+            if (!ids.add(id)) {
+                throw new IllegalStateException(
+                        "Identificador de herramienta duplicado: " + id
+                );
+            }
+        }
 
         ALL = Collections.unmodifiableList(tools);
     }
@@ -57,9 +88,13 @@ public final class ToolRegistry {
             return null;
         }
 
+        String searchId = id.trim().toLowerCase(Locale.ROOT);
+
         for (NetTool tool : ALL) {
 
-            if (tool != null && id.equals(tool.id())) {
+            if (tool.id().trim().toLowerCase(Locale.ROOT)
+                    .equals(searchId)) {
+
                 return tool;
             }
         }
