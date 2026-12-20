@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -12,79 +13,421 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Geolocalización de una IP o dominio mediante APIs públicas HTTPS (ipwho.is, con respaldo ipapi.co). */
+/**
+ * Geolocalización de una IP o dominio mediante APIs públicas HTTPS.
+ * Proveedor principal: ipwho.is.
+ * Proveedor alternativo: ipapi.co.
+ */
 public class IpGeoTool extends NetTool {
-    @Override public String id() { return "ipgeo"; }
-    @Override public String title() { return "Geolocalizar IP"; }
-    @Override public String shortDesc() { return "País, ciudad, ISP, ASN"; }
-    @Override public int iconRes() { return R.drawable.ic_location; }
 
-    @Override public String help() {
-        return "Escriba una IP o un dominio. Déjelo vacío para consultar su IP pública. "
-                + "La ubicación es aproximada (depende del proveedor) y requiere Internet.";
+    private static final int TIMEOUT_MS = 10000;
+
+    @Override
+    public String id() {
+        return "ipgeo";
     }
 
-    @Override public List<Field> fields() {
+    @Override
+    public String title() {
+        return "Geolocalizar IP";
+    }
+
+    @Override
+    public String shortDesc() {
+        return "País, ciudad, ISP, ASN";
+    }
+
+    @Override
+    public int iconRes() {
+        return R.drawable.ic_location;
+    }
+
+    @Override
+    public String help() {
+        return "Escriba una IP o un dominio. Déjelo vacío para consultar "
+                + "su IP pública. La ubicación es aproximada, depende del "
+                + "proveedor y requiere conexión a Internet.";
+    }
+
+    @Override
+    public List<Field> fields() {
         List<Field> f = new ArrayList<>();
-        f.add(Field.text("target", "IP o dominio (vacío = mi IP pública)", ""));
+
+        f.add(Field.text(
+                "target",
+                "IP o dominio (vacío = mi IP pública)",
+                ""
+        ));
+
         return f;
     }
 
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out) throws Exception {
-        String t = NetUtil.hostOf(get(in, "target"));
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
+
+        String target = get(in, "target");
+
+        if (target == null) {
+            target = "";
+        }
+
+        target = target.trim();
+
         String ip = "";
-        if (!t.isEmpty()) {
-            if (NetUtil.isIp(t)) ip = t;
-            else {
-                InetAddress a = InetAddress.getByName(t);
-                ip = a.getHostAddress();
-                out.println("Dominio " + t + " → " + ip);
+
+        // Resolver el dominio o utilizar directamente la IP.
+        if (!target.isEmpty()) {
+
+            String host = NetUtil.hostOf(target);
+
+            if (host == null || host.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Introduzca una dirección IP o un dominio válido."
+                );
+            }
+
+            host = host.trim();
+
+            if (NetUtil.isIp(host)) {
+
+                ip = host;
+
+            } else {
+
+                try {
+                    InetAddress address = InetAddress.getByName(host);
+
+                    ip = address.getHostAddress();
+
+                    if (ip == null || ip.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "No se pudo obtener una dirección IP del dominio."
+                        );
+                    }
+
+                    out.println("Dominio: " + host);
+                    out.println("IP resuelta: " + ip);
+
+                } catch (Exception e) {
+
+                    if (e instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    }
+
+                    throw new IllegalArgumentException(
+                            "No se pudo resolver el dominio: " + host,
+                            e
+                    );
+                }
             }
         }
-        out.println("Consultando…");
+
+        out.println("");
+        out.println("Consultando servicio de geolocalización...");
+        out.println("Ubicación aproximada; no identifica una dirección física exacta.");
+        out.println("");
+
+        // =====================================================
+        // Primer proveedor: ipwho.is
+        // =====================================================
+
         try {
-            JSONObject j = new JSONObject(Http.get("https://ipwho.is/" + ip, 10000));
-            if (!j.optBoolean("success", false)) throw new Exception(j.optString("message", "sin datos"));
-            row(out, "IP", j.optString("ip"));
-            row(out, "Tipo", j.optString("type"));
-            row(out, "Continente", j.optString("continent"));
-            row(out, "País", j.optString("country") + " (" + j.optString("country_code") + ")");
-            row(out, "Región", j.optString("region"));
-            row(out, "Ciudad", j.optString("city"));
-            row(out, "Código postal", j.optString("postal"));
-            double lat = j.optDouble("latitude"), lon = j.optDouble("longitude");
-            row(out, "Coordenadas", lat + ", " + lon);
-            JSONObject c = j.optJSONObject("connection");
-            if (c != null) {
-                row(out, "ASN", "AS" + c.optString("asn"));
-                row(out, "Organización", c.optString("org"));
-                row(out, "ISP", c.optString("isp"));
-                row(out, "Dominio", c.optString("domain"));
+
+            String url = "https://ipwho.is/" + ip;
+
+            JSONObject json = new JSONObject(
+                    Http.get(url, TIMEOUT_MS)
+            );
+
+            if (!json.optBoolean("success", false)) {
+
+                throw new Exception(
+                        clean(json.optString(
+                                "message",
+                                "El servicio no devolvió información."
+                        ))
+                );
             }
-            JSONObject tz = j.optJSONObject("timezone");
-            if (tz != null) row(out, "Zona horaria", tz.optString("id") + " (UTC" + tz.optString("utc") + ")");
-            out.println("");
-            out.println(String.format(Locale.ROOT, "Mapa: https://www.openstreetmap.org/?mlat=%f&mlon=%f#map=11/%f/%f", lat, lon, lat, lon));
+
+            showIpWho(json, out);
+
             return;
+
         } catch (Exception first) {
-            out.println("(ipwho.is no respondió: " + first.getMessage() + "; probando ipapi.co)");
+
+            // No convertir una cancelación en un fallo normal.
+            if (first instanceof InterruptedException
+                    || Thread.currentThread().isInterrupted()) {
+
+                Thread.currentThread().interrupt();
+                throw first;
+            }
+
+            out.println(
+                    "ipwho.is no respondió correctamente. "
+                            + "Se intentará utilizar ipapi.co."
+            );
+
+            out.println("");
         }
-        JSONObject j = new JSONObject(Http.get("https://ipapi.co/" + (ip.isEmpty() ? "" : ip + "/") + "json/", 10000));
-        if (j.has("error")) throw new Exception(j.optString("reason", "sin datos"));
-        row(out, "IP", j.optString("ip"));
-        row(out, "País", j.optString("country_name") + " (" + j.optString("country_code") + ")");
-        row(out, "Región", j.optString("region"));
-        row(out, "Ciudad", j.optString("city"));
-        row(out, "Código postal", j.optString("postal"));
-        row(out, "Coordenadas", j.optString("latitude") + ", " + j.optString("longitude"));
-        row(out, "ASN", j.optString("asn"));
-        row(out, "Organización", j.optString("org"));
-        row(out, "Zona horaria", j.optString("timezone"));
+
+        // =====================================================
+        // Segundo proveedor: ipapi.co
+        // =====================================================
+
+        try {
+
+            String url = "https://ipapi.co/"
+                    + (ip.isEmpty() ? "" : ip + "/")
+                    + "json/";
+
+            JSONObject json = new JSONObject(
+                    Http.get(url, TIMEOUT_MS)
+            );
+
+            if (json.optBoolean("error", false)) {
+
+                throw new Exception(
+                        clean(json.optString(
+                                "reason",
+                                "El servicio no devolvió información."
+                        ))
+                );
+            }
+
+            showIpApi(json, out);
+
+        } catch (Exception second) {
+
+            if (second instanceof InterruptedException
+                    || Thread.currentThread().isInterrupted()) {
+
+                Thread.currentThread().interrupt();
+                throw second;
+            }
+
+            throw new Exception(
+                    "No fue posible obtener la geolocalización. "
+                            + "Los dos proveedores fallaron. "
+                            + "Compruebe la conexión a Internet e inténtelo nuevamente. "
+                            + "Detalle: " + clean(second.getMessage()),
+                    second
+            );
+        }
     }
 
-    private static void row(Output o, String k, String v) {
-        if (v == null || v.isEmpty() || v.equals("null")) return;
-        o.println(String.format(Locale.ROOT, "%-15s %s", k + ":", v));
+    // =========================================================
+    // Resultado de ipwho.is
+    // =========================================================
+
+    private static void showIpWho(
+            JSONObject json,
+            Output out
+    ) {
+
+        out.println("═══ GEOLOCALIZACIÓN IP ═══");
+
+        row(out, "Proveedor", "ipwho.is");
+        row(out, "IP", json.optString("ip"));
+        row(out, "Tipo", json.optString("type"));
+
+        row(out, "Continente", json.optString("continent"));
+
+        String country = json.optString("country");
+        String countryCode = json.optString("country_code");
+
+        row(
+                out,
+                "País",
+                country + (
+                        countryCode.isEmpty()
+                                ? ""
+                                : " (" + countryCode + ")"
+                )
+        );
+
+        row(out, "Región", json.optString("region"));
+        row(out, "Ciudad", json.optString("city"));
+        row(out, "Código postal", json.optString("postal"));
+
+        double latitude = json.optDouble("latitude", Double.NaN);
+        double longitude = json.optDouble("longitude", Double.NaN);
+
+        showCoordinates(latitude, longitude, out);
+
+        JSONObject connection = json.optJSONObject("connection");
+
+        if (connection != null) {
+
+            String asn = connection.optString("asn");
+
+            if (!asn.isEmpty() && !asn.equals("null")) {
+
+                if (!asn.toUpperCase(Locale.ROOT).startsWith("AS")) {
+                    asn = "AS" + asn;
+                }
+
+                row(out, "ASN", asn);
+            }
+
+            row(out, "Organización", connection.optString("org"));
+            row(out, "ISP", connection.optString("isp"));
+            row(out, "Dominio", connection.optString("domain"));
+        }
+
+        JSONObject timezone = json.optJSONObject("timezone");
+
+        if (timezone != null) {
+
+            String zone = timezone.optString("id");
+            String utc = timezone.optString("utc");
+
+            String value = zone;
+
+            if (!utc.isEmpty() && !utc.equals("null")) {
+                value += " (UTC" + utc + ")";
+            }
+
+            row(out, "Zona horaria", value);
+        }
+
+        out.println("");
+    }
+
+    // =========================================================
+    // Resultado de ipapi.co
+    // =========================================================
+
+    private static void showIpApi(
+            JSONObject json,
+            Output out
+    ) {
+
+        out.println("═══ GEOLOCALIZACIÓN IP ═══");
+
+        row(out, "Proveedor", "ipapi.co");
+        row(out, "IP", json.optString("ip"));
+
+        String country = json.optString("country_name");
+        String countryCode = json.optString("country_code");
+
+        row(
+                out,
+                "País",
+                country + (
+                        countryCode.isEmpty()
+                                ? ""
+                                : " (" + countryCode + ")"
+                )
+        );
+
+        row(out, "Región", json.optString("region"));
+        row(out, "Ciudad", json.optString("city"));
+        row(out, "Código postal", json.optString("postal"));
+
+        double latitude = json.optDouble("latitude", Double.NaN);
+        double longitude = json.optDouble("longitude", Double.NaN);
+
+        showCoordinates(latitude, longitude, out);
+
+        row(out, "ASN", json.optString("asn"));
+        row(out, "Organización", json.optString("org"));
+        row(out, "Zona horaria", json.optString("timezone"));
+
+        out.println("");
+    }
+
+    // =========================================================
+    // Coordenadas y mapa
+    // =========================================================
+
+    private static void showCoordinates(
+            double latitude,
+            double longitude,
+            Output out
+    ) {
+
+        boolean valid = !Double.isNaN(latitude)
+                && !Double.isNaN(longitude)
+                && !Double.isInfinite(latitude)
+                && !Double.isInfinite(longitude)
+                && latitude >= -90
+                && latitude <= 90
+                && longitude >= -180
+                && longitude <= 180;
+
+        if (!valid) {
+            row(out, "Coordenadas", "No disponibles");
+            return;
+        }
+
+        row(
+                out,
+                "Coordenadas",
+                String.format(
+                        Locale.ROOT,
+                        "%.6f, %.6f",
+                        latitude,
+                        longitude
+                )
+        );
+
+        out.println("");
+
+        out.println(
+                String.format(
+                        Locale.ROOT,
+                        "Mapa: https://www.openstreetmap.org/"
+                                + "?mlat=%f&mlon=%f#map=11/%f/%f",
+                        latitude,
+                        longitude,
+                        latitude,
+                        longitude
+                )
+        );
+    }
+
+    // =========================================================
+    // Utilidades
+    // =========================================================
+
+    private static void row(
+            Output out,
+            String key,
+            String value
+    ) {
+
+        if (value == null) {
+            return;
+        }
+
+        value = value.trim();
+
+        if (value.isEmpty() || value.equalsIgnoreCase("null")) {
+            return;
+        }
+
+        out.println(
+                String.format(
+                        Locale.ROOT,
+                        "%-18s %s",
+                        key + ":",
+                        value
+                )
+        );
+    }
+
+    private static String clean(String value) {
+
+        if (value == null || value.trim().isEmpty()) {
+            return "Error desconocido";
+        }
+
+        return value.trim();
     }
 }
