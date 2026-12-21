@@ -3,16 +3,27 @@ package com.certwatch.net.core;
 
 import com.certwatch.net.data.ServiceEntry;
 
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 
 /**
  * Comprobación de servicios TCP y UDP.
- * UDP sin respuesta se considera inconcluso.
+ *
+ * TCP:
+ * - UP si se establece la conexión.
+ * - DOWN si la conexión falla.
+ *
+ * UDP:
+ * - UP si se recibe una respuesta.
+ * - INCONCLUSIVE si no se recibe respuesta o se produce un error.
+ *
+ * La ausencia de respuesta UDP nunca confirma que el servicio esté caído.
  */
 public final class ServiceProbe {
 
@@ -31,7 +42,10 @@ public final class ServiceProbe {
             );
         }
 
-        int timeout = Math.max(1000, Math.min(30000, timeoutMs));
+        int timeout = Math.max(
+                1000,
+                Math.min(30000, timeoutMs)
+        );
 
         if (ServiceEntry.TCP.equals(entry.protocol)) {
             return checkTcp(entry, timeout, start);
@@ -48,6 +62,9 @@ public final class ServiceProbe {
         );
     }
 
+    /**
+     * Comprueba una conexión TCP.
+     */
     private static Result checkTcp(
             ServiceEntry entry,
             int timeout,
@@ -56,7 +73,10 @@ public final class ServiceProbe {
         try (Socket socket = new Socket()) {
 
             socket.connect(
-                    new InetSocketAddress(entry.host, entry.port),
+                    new InetSocketAddress(
+                            entry.host,
+                            entry.port
+                    ),
                     timeout
             );
 
@@ -76,6 +96,13 @@ public final class ServiceProbe {
         }
     }
 
+    /**
+     * Comprueba un servicio UDP.
+     *
+     * Se envía un datagrama vacío como sondeo genérico.
+     * Algunos servicios UDP requieren mensajes específicos,
+     * por lo que la ausencia de respuesta es inconclusa.
+     */
     private static Result checkUdp(
             ServiceEntry entry,
             int timeout,
@@ -85,7 +112,8 @@ public final class ServiceProbe {
 
             socket.setSoTimeout(timeout);
 
-            InetAddress address = InetAddress.getByName(entry.host);
+            InetAddress address =
+                    InetAddress.getByName(entry.host);
 
             byte[] payload = new byte[0];
 
@@ -121,6 +149,22 @@ public final class ServiceProbe {
                     "UDP sin respuesta; no se puede confirmar caída"
             );
 
+        } catch (UnknownHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host: " + safeMessage(ex)
+            );
+
+        } catch (IOException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error UDP: " + safeMessage(ex)
+            );
+
         } catch (Exception ex) {
 
             return new Result(
@@ -146,6 +190,9 @@ public final class ServiceProbe {
         return message;
     }
 
+    /**
+     * Resultado de una comprobación.
+     */
     public static final class Result {
 
         public final int status;
