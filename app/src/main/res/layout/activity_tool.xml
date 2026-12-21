@@ -16,7 +16,6 @@
         app:navigationIconTint="?attr/colorOnPrimary" />
 
     <ScrollView
-        android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -97,20 +96,32 @@
 
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/tvOut"
+            <!-- Área de resultados con desplazamiento independiente -->
+            <ScrollView
+                android:id="@+id/scroll"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="320dp"
                 android:layout_marginTop="8dp"
-                android:minHeight="220dp"
                 android:background="?attr/colorSurfaceVariant"
+                android:fillViewport="true"
                 android:padding="12dp"
-                android:textColor="?attr/colorOnSurface"
-                android:textSize="13sp"
-                android:textIsSelectable="true"
-                android:fontFamily="monospace"
-                android:text="Los resultados aparecerán aquí." />
+                android:scrollbars="vertical"
+                android:fadeScrollbars="false">
+
+                <TextView
+                    android:id="@+id/tvOut"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="13sp"
+                    android:textIsSelectable="true"
+                    android:fontFamily="monospace"
+                    android:text="Los resultados aparecerán aquí." />
+
+            </ScrollView>
 
         </LinearLayout>
+
     </ScrollView>
+
 </LinearLayout>
