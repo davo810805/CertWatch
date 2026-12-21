@@ -1,11 +1,13 @@
+
 package com.certwatch.net.ui;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -16,176 +18,1177 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import com.certwatch.net.R;
 import com.certwatch.net.core.ServiceMonitorService;
 import com.certwatch.net.core.ServiceProbe;
+import com.certwatch.net.data.EventItem;
 import com.certwatch.net.data.ServiceEntry;
 import com.certwatch.net.data.ServiceStore;
-import com.certwatch.net.data.EventItem;
 import com.certwatch.net.data.SiteStore;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.text.DateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
-/** Módulo Servicios: configuración, monitoreo, estadísticas e historial local. */
+/**
+ * Módulo de servicios TCP/UDP.
+ * Incluye configuración, monitoreo, estadísticas e historial.
+ */
 public class ServicesFragment extends Fragment {
+
     private LinearLayout content;
     private String section = "HOME";
+
+    private final Handler mainHandler =
+            new Handler(Looper.getMainLooper());
+
+    private boolean receiverRegistered = false;
+
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { if (isAdded()) showSection(); }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (isAdded()) {
+                showSection();
+            }
+        }
     };
 
-    @Nullable @Override public View onCreateView(@NonNull android.view.LayoutInflater inflater,
-            @Nullable ViewGroup parent, @Nullable Bundle state) {
+    @Nullable
+    @Override
+    public View onCreateView(
+            @NonNull android.view.LayoutInflater inflater,
+            @Nullable ViewGroup parent,
+            @Nullable Bundle state) {
+
         ScrollView scroll = new ScrollView(requireContext());
+
         content = new LinearLayout(requireContext());
         content.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14); content.setPadding(pad, pad, pad, pad);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+
+        int padding = dp(14);
+        content.setPadding(padding, padding, padding, padding);
+
+        scroll.addView(
+                content,
+                new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
         showSection();
+
         return scroll;
     }
-    @Override public void onStart() {
+
+    @Override
+    public void onStart() {
         super.onStart();
-        ContextCompat.registerReceiver(requireContext(), receiver, new IntentFilter(ServiceMonitorService.ACTION_UPDATED), ContextCompat.RECEIVER_NOT_EXPORTED);
+
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                    requireContext(),
+                    receiver,
+                    new IntentFilter(
+                            ServiceMonitorService.ACTION_UPDATED
+                    ),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+            );
+
+            receiverRegistered = true;
+        }
+
         showSection();
     }
-    @Override public void onStop() { super.onStop(); try { requireContext().unregisterReceiver(receiver); } catch (Exception ignored) { } }
+
+    @Override
+    public void onStop() {
+        if (receiverRegistered) {
+            try {
+                requireContext().unregisterReceiver(receiver);
+            } catch (Exception ignored) {
+            }
+
+            receiverRegistered = false;
+        }
+
+        super.onStop();
+    }
 
     private void showSection() {
-        if (content == null || !isAdded()) return;
+
+        if (content == null || !isAdded()) {
+            return;
+        }
+
         content.removeAllViews();
-        if ("HOME".equals(section)) showHome();
-        else if ("CONFIG".equals(section)) showConfig();
-        else if ("MONITOR".equals(section)) showMonitor();
-        else if ("STATS".equals(section)) showStats();
-        else if ("EVENTS".equals(section)) showEvents();
+
+        if ("HOME".equals(section)) {
+            showHome();
+
+        } else if ("CONFIG".equals(section)) {
+            showConfig();
+
+        } else if ("MONITOR".equals(section)) {
+            showMonitor();
+
+        } else if ("STATS".equals(section)) {
+            showStats();
+
+        } else if ("EVENTS".equals(section)) {
+            showEvents();
+        }
     }
+
+    // ---------------------------------------------------------
+    // INICIO
+    // ---------------------------------------------------------
+
     private void showHome() {
-        heading("Servicios", "Supervisión de puertos y servicios TCP/UDP");
-        List<ServiceEntry> entries = ServiceStore.load(requireContext());
-        int up = 0, down = 0;
-        for (ServiceEntry e : entries) { if (e.status == ServiceEntry.UP) up++; if (e.status == ServiceEntry.DOWN) down++; }
-        card("Resumen actual", entries.size() + " servicios · " + up + " arriba · " + down + " caídos");
-        action("Configuración de servicio", "Agregar, editar y administrar servicios", "CONFIG", android.R.drawable.ic_menu_preferences);
-        action("Monitoreo de servicios", "Ver estado, bombillo y tiempo de respuesta", "MONITOR", android.R.drawable.ic_menu_view);
-        action("Estadísticas", "Disponibilidad, verificaciones y fallos", "STATS", android.R.drawable.ic_menu_sort_by_size);
-        action("Eventos y alertas", "Historial de comprobaciones", "EVENTS", android.R.drawable.ic_menu_recent_history);
-        TextView state = text("Monitoreo automático: " + stateLabel(ServiceStore.state(requireContext())), 14, true);
-        content.addView(state);
-        buttons(new String[]{"Iniciar", "Pausar", "Detener"}, new Runnable[]{
-                () -> { if (ServiceStore.load(requireContext()).isEmpty()) { toast("Agrega al menos un servicio"); return; } ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_START); toast("Monitoreo iniciado"); },
-                () -> { ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_PAUSE); toast("Monitoreo pausado"); },
-                () -> { ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_STOP); toast("Monitoreo detenido"); }
-        });
+
+        heading(
+                "Servicios",
+                "Supervisión de puertos y servicios TCP/UDP"
+        );
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int uncertain = 0;
+
+        for (ServiceEntry entry : entries) {
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+            } else {
+                uncertain++;
+            }
+        }
+
+        card(
+                "Resumen actual",
+                entries.size() + " servicios configurados\n"
+                        + up + " arriba · "
+                        + down + " caídos · "
+                        + uncertain + " sin confirmar"
+        );
+
+        action(
+                "Configuración de servicio",
+                "Agregar, editar y administrar servicios",
+                "CONFIG"
+        );
+
+        action(
+                "Monitoreo de servicios",
+                "Consultar estados y tiempos de respuesta",
+                "MONITOR"
+        );
+
+        action(
+                "Estadísticas",
+                "Disponibilidad, verificaciones y fallos",
+                "STATS"
+        );
+
+        action(
+                "Eventos y alertas",
+                "Historial de cambios de estado",
+                "EVENTS"
+        );
+
+        card(
+                "Monitoreo automático",
+                stateLabel(ServiceStore.state(requireContext()))
+        );
+
+        buttons(
+                new String[]{"Iniciar", "Pausar", "Detener"},
+                new Runnable[]{
+                        this::startMonitoring,
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_PAUSE
+                            );
+                            toast("Monitoreo pausado");
+                        },
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_STOP
+                            );
+                            toast("Monitoreo detenido");
+                        }
+                }
+        );
     }
+
+    private void startMonitoring() {
+
+        if (ServiceStore.load(requireContext()).isEmpty()) {
+            toast("Agrega al menos un servicio");
+            return;
+        }
+
+        ServiceMonitorService.send(
+                requireContext(),
+                ServiceMonitorService.ACTION_START
+        );
+
+        toast("Monitoreo iniciado");
+    }
+
+    // ---------------------------------------------------------
+    // CONFIGURACIÓN
+    // ---------------------------------------------------------
+
     private void showConfig() {
-        toolbarBack("Configuración de servicio", "HOME");
-        MaterialButton add = button("＋ Agregar servicio"); add.setOnClickListener(v -> editService(null)); content.addView(add);
-        MaterialButton interval = button("Intervalo de verificación: " + ServiceStore.intervalSeconds(requireContext()) + " segundos");
-        interval.setOnClickListener(v -> chooseInterval()); content.addView(interval);
-        for (ServiceEntry e : ServiceStore.load(requireContext())) {
-            MaterialCardView c = cardView(); LinearLayout box = vertical(); box.setPadding(dp(12), dp(10), dp(12), dp(10));
-            box.addView(text(e.name, 16, true)); box.addView(text(e.host + ":" + e.port + " · " + e.protocol, 13, false));
-            buttonsInto(box, new String[]{"Editar", "Eliminar"}, new Runnable[]{() -> editService(e), () -> new MaterialAlertDialogBuilder(requireContext()).setTitle("Eliminar servicio").setMessage("¿Eliminar " + e.name + "?").setNegativeButton("Cancelar", null).setPositiveButton("Eliminar", (d,w) -> { List<ServiceEntry> all = ServiceStore.load(requireContext()); removeById(all, e.id); ServiceStore.save(requireContext(), all); showSection(); }).show()});
-            c.addView(box); content.addView(c);
+
+        toolbarBack("Configuración de servicios", "HOME");
+
+        MaterialButton add = button("＋ Agregar servicio");
+
+        add.setOnClickListener(v -> editService(null));
+
+        content.addView(add);
+
+        MaterialButton interval = button(
+                "Intervalo de verificación: "
+                        + ServiceStore.intervalSeconds(requireContext())
+                        + " segundos"
+        );
+
+        interval.setOnClickListener(v -> chooseInterval());
+
+        content.addView(interval);
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        for (ServiceEntry entry : entries) {
+
+            MaterialCardView card = cardView();
+
+            LinearLayout box = vertical();
+            box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+            box.addView(text(entry.name, 16, true));
+
+            box.addView(
+                    text(
+                            entry.host + ":" + entry.port
+                                    + " · " + entry.protocol,
+                            13,
+                            false
+                    )
+            );
+
+            buttonsInto(
+                    box,
+                    new String[]{"Editar", "Eliminar"},
+                    new Runnable[]{
+                            () -> editService(entry),
+                            () -> confirmDelete(entry)
+                    }
+            );
+
+            card.addView(box);
+            content.addView(card);
         }
-        if (ServiceStore.load(requireContext()).isEmpty()) content.addView(text("Todavía no hay servicios configurados.", 14, false));
+
+        if (entries.isEmpty()) {
+            content.addView(
+                    text(
+                            "Todavía no hay servicios configurados.",
+                            14,
+                            false
+                    )
+            );
+        }
     }
+
+    private void confirmDelete(ServiceEntry entry) {
+
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Eliminar servicio")
+                .setMessage(
+                        "¿Deseas eliminar el servicio "
+                                + entry.name + "?"
+                )
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Eliminar", (dialog, which) -> {
+
+                    boolean removed = ServiceStore.remove(
+                            requireContext(),
+                            entry.id
+                    );
+
+                    if (removed) {
+                        toast("Servicio eliminado");
+                    } else {
+                        toast("No se pudo eliminar el servicio");
+                    }
+
+                    showSection();
+                })
+                .show();
+    }
+
+    private void editService(@Nullable ServiceEntry old) {
+
+        Context context = requireContext();
+
+        LinearLayout form = vertical();
+        form.setPadding(dp(8), dp(4), dp(8), 0);
+
+        EditText name = input(
+                context,
+                "Nombre del servicio",
+                InputType.TYPE_CLASS_TEXT
+        );
+
+        EditText host = input(
+                context,
+                "Dirección IP o nombre DNS",
+                InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_VARIATION_URI
+        );
+
+        EditText port = input(
+                context,
+                "Puerto (1-65535)",
+                InputType.TYPE_CLASS_NUMBER
+        );
+
+        Spinner protocol = new Spinner(context);
+
+        protocol.setAdapter(
+                new ArrayAdapter<>(
+                        context,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        new String[]{"TCP", "UDP"}
+                )
+        );
+
+        if (old != null) {
+            name.setText(old.name);
+            host.setText(old.host);
+            port.setText(String.valueOf(old.port));
+
+            protocol.setSelection(
+                    ServiceEntry.UDP.equals(old.protocol) ? 1 : 0
+            );
+        }
+
+        form.addView(name);
+        form.addView(host);
+        form.addView(port);
+        form.addView(text("Protocolo", 13, true));
+        form.addView(protocol);
+
+        new MaterialAlertDialogBuilder(context)
+                .setTitle(
+                        old == null
+                                ? "Agregar servicio"
+                                : "Editar servicio"
+                )
+                .setView(form)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Guardar", (dialog, which) -> {
+
+                    String serviceName =
+                            name.getText().toString().trim();
+
+                    String serviceHost =
+                            host.getText().toString().trim();
+
+                    String portText =
+                            port.getText().toString().trim();
+
+                    int portNumber;
+
+                    try {
+                        portNumber = Integer.parseInt(portText);
+                    } catch (Exception ex) {
+                        toast("Puerto inválido");
+                        return;
+                    }
+
+                    if (serviceName.isEmpty()
+                            || serviceHost.isEmpty()
+                            || portNumber < 1
+                            || portNumber > 65535) {
+
+                        toast(
+                                "Completa nombre, dirección y un puerto válido"
+                        );
+                        return;
+                    }
+
+                    String selectedProtocol =
+                            protocol.getSelectedItem().toString();
+
+                    ServiceEntry entry;
+
+                    if (old == null) {
+
+                        entry = new ServiceEntry(
+                                UUID.randomUUID().toString(),
+                                serviceName,
+                                serviceHost,
+                                portNumber,
+                                selectedProtocol
+                        );
+
+                        boolean added = ServiceStore.add(
+                                context,
+                                entry
+                        );
+
+                        if (!added) {
+                            toast(
+                                    "Ese servicio ya existe o los datos no son válidos"
+                            );
+                            return;
+                        }
+
+                        toast("Servicio agregado");
+
+                    } else {
+
+                        entry = new ServiceEntry(
+                                old.id,
+                                serviceName,
+                                serviceHost,
+                                portNumber,
+                                selectedProtocol
+                        );
+
+                        boolean updated = ServiceStore.update(
+                                context,
+                                entry
+                        );
+
+                        if (!updated) {
+                            toast(
+                                    "No se pudo actualizar. Comprueba que no exista otro servicio igual."
+                            );
+                            return;
+                        }
+
+                        toast("Servicio actualizado");
+                    }
+
+                    showSection();
+                })
+                .show();
+    }
+
+    private void chooseInterval() {
+
+        String[] values = {
+                "15 segundos",
+                "30 segundos",
+                "60 segundos",
+                "2 minutos",
+                "5 minutos",
+                "10 minutos",
+                "30 minutos",
+                "60 minutos"
+        };
+
+        int[] seconds = {
+                15, 30, 60, 120, 300, 600, 1800, 3600
+        };
+
+        int current = ServiceStore.intervalSeconds(
+                requireContext()
+        );
+
+        int selected = 2;
+
+        for (int i = 0; i < seconds.length; i++) {
+            if (seconds[i] == current) {
+                selected = i;
+                break;
+            }
+        }
+
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Intervalo de verificación")
+                .setSingleChoiceItems(
+                        values,
+                        selected,
+                        (dialog, which) -> {
+
+                            ServiceStore.setIntervalSeconds(
+                                    requireContext(),
+                                    seconds[which]
+                            );
+
+                            if ("RUNNING".equals(
+                                    ServiceStore.state(requireContext())
+                            )) {
+                                ServiceMonitorService.send(
+                                        requireContext(),
+                                        ServiceMonitorService.ACTION_INTERVAL_CHANGED
+                                );
+                            }
+
+                            dialog.dismiss();
+                            showSection();
+                        }
+                )
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------
+    // MONITOREO
+    // ---------------------------------------------------------
+
     private void showMonitor() {
+
         toolbarBack("Monitoreo de servicios", "HOME");
-        List<ServiceEntry> all = ServiceStore.load(requireContext());
-        int up=0, down=0, uncertain=0;
-        for (ServiceEntry e:all) { if(e.status==ServiceEntry.UP)up++; else if(e.status==ServiceEntry.DOWN)down++; else uncertain++; }
-        card("Estado general", "🟢 " + up + " arriba     🔴 " + down + " caídos     ⚪ " + uncertain + " sin confirmar");
-        buttons(new String[]{"Verificar ahora", "Iniciar", "Pausar", "Detener"}, new Runnable[]{this::checkAll,
-                () -> { ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_START); toast("Monitoreo iniciado"); },
-                () -> ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_PAUSE),
-                () -> ServiceMonitorService.send(requireContext(), ServiceMonitorService.ACTION_STOP)});
-        for (ServiceEntry e:all) {
-            MaterialCardView c=cardView(); LinearLayout row=horizontal(); row.setPadding(dp(12),dp(10),dp(12),dp(10));
-            TextView lamp=text(lamp(e.status),24,true); lamp.setTextColor(statusColor(e.status)); row.addView(lamp);
-            LinearLayout info=vertical(); info.setPadding(dp(10),0,0,0); info.addView(text(e.name,15,true));
-            info.addView(text(e.host+":"+e.port+" · "+e.protocol,13,false));
-            String latency=e.responseMs>=0?e.responseMs+" ms":"—";
-            info.addView(text(statusText(e.status)+" · "+latency,13,true));
-            info.addView(text(e.lastCheck>0?"Última comprobación: "+DateFormat.getDateTimeInstance().format(new Date(e.lastCheck)):"Sin comprobar",11,false));
-            row.addView(info,new LinearLayout.LayoutParams(0,-2,1)); c.addView(row); content.addView(c);
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int uncertain = 0;
+
+        for (ServiceEntry entry : entries) {
+
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+
+            } else {
+                uncertain++;
+            }
         }
-        if(all.isEmpty()) content.addView(text("Configura servicios para comenzar el monitoreo.",14,false));
+
+        card(
+                "Estado general",
+                "🟢 " + up + " arriba\n"
+                        + "🔴 " + down + " caídos\n"
+                        + "⚪ " + uncertain + " sin confirmar\n\n"
+                        + "Monitoreo: "
+                        + stateLabel(ServiceStore.state(requireContext()))
+        );
+
+        buttons(
+                new String[]{"Verificar ahora", "Iniciar"},
+                new Runnable[]{
+                        this::checkAll,
+                        this::startMonitoring
+                }
+        );
+
+        buttons(
+                new String[]{"Pausar", "Detener"},
+                new Runnable[]{
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_PAUSE
+                            );
+                            toast("Monitoreo pausado");
+                        },
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_STOP
+                            );
+                            toast("Monitoreo detenido");
+                        }
+                }
+        );
+
+        for (ServiceEntry entry : entries) {
+
+            MaterialCardView card = cardView();
+
+            LinearLayout row = horizontal();
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+            TextView lamp = text(
+                    lamp(entry.status),
+                    26,
+                    true
+            );
+
+            lamp.setTextColor(statusColor(entry.status));
+
+            row.addView(lamp);
+
+            LinearLayout info = vertical();
+            info.setPadding(dp(10), 0, 0, 0);
+
+            info.addView(text(entry.name, 15, true));
+
+            info.addView(
+                    text(
+                            entry.host + ":" + entry.port
+                                    + " · " + entry.protocol,
+                            13,
+                            false
+                    )
+            );
+
+            String latency = entry.responseMs >= 0
+                    ? entry.responseMs + " ms"
+                    : "—";
+
+            info.addView(
+                    text(
+                            statusText(entry.status) + " · " + latency,
+                            13,
+                            true
+                    )
+            );
+
+            info.addView(
+                    text(
+                            entry.lastCheck > 0
+                                    ? "Última comprobación: "
+                                    + DateFormat.getDateTimeInstance()
+                                    .format(new Date(entry.lastCheck))
+                                    : "Sin comprobar",
+                            11,
+                            false
+                    )
+            );
+
+            row.addView(
+                    info,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    )
+            );
+
+            card.addView(row);
+            content.addView(card);
+        }
+
+        if (entries.isEmpty()) {
+            content.addView(
+                    text(
+                            "Configura servicios para comenzar el monitoreo.",
+                            14,
+                            false
+                    )
+            );
+        }
     }
-    private void showStats() {
-        toolbarBack("Estadísticas", "HOME");
-        List<ServiceEntry> all=ServiceStore.load(requireContext()); int up=0,down=0,unknown=0,checks=0,failures=0;
-        for(ServiceEntry e:all){if(e.status==ServiceEntry.UP)up++;else if(e.status==ServiceEntry.DOWN)down++;else unknown++;checks+=e.checks;failures+=e.failures;}
-        int percent=all.isEmpty()?0:(up*100/all.size());
-        card("Disponibilidad actual", percent+"%\nServicios configurados: "+all.size()+"\nArriba: "+up+" · Caídos: "+down+" · Sin confirmar: "+unknown);
-        card("Actividad", "Comprobaciones realizadas: "+checks+"\nFallos detectados: "+failures);
-        for(ServiceEntry e:all) card(e.name, "Comprobaciones: "+e.checks+" · Fallos: "+e.failures);
-    }
-    private void showEvents() {
-        toolbarBack("Eventos de servicios", "HOME");
-        List<EventItem> events=SiteStore.events(requireContext());
-        int shown=0;
-        for(int i=events.size()-1;i>=0;i--){EventItem e=events.get(i);if(e.site!=null && e.site.startsWith("Servicio:")){card(DateFormat.getDateTimeInstance().format(new Date(e.time))+" · "+e.site,e.message);shown++;}}
-        if(shown==0) content.addView(text("Todavía no hay cambios de estado registrados. Inicia el monitoreo para comenzar.",14,false));
-    }
+
+    /**
+     * Comprobación manual disponible cuando el monitoreo automático
+     * está detenido o pausado.
+     */
     private void checkAll() {
-        Context context=requireContext();
-        List<ServiceEntry> all=ServiceStore.load(context);
-        if(all.isEmpty()){toast("No hay servicios configurados");return;}
-        toast("Comprobando servicios…");
+
+        Context context = requireContext()
+                .getApplicationContext();
+
+        String state = ServiceStore.state(context);
+
+        if ("RUNNING".equals(state)) {
+            toast(
+                    "El monitoreo automático ya está ejecutándose"
+            );
+            return;
+        }
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(context);
+
+        if (entries.isEmpty()) {
+            toast("No hay servicios configurados");
+            return;
+        }
+
+        toast("Comprobando servicios...");
+
         new Thread(() -> {
-            for(ServiceEntry e:all){int previous=e.status;ServiceProbe.Result r=ServiceProbe.check(e,5000);e.status=r.status;e.responseMs=r.elapsed;e.lastCheck=System.currentTimeMillis();e.checks++;if(r.status==ServiceEntry.DOWN)e.failures++;
-                if(previous!=r.status && r.status!=ServiceEntry.INCONCLUSIVE){SiteStore.addEvent(context,r.status==ServiceEntry.DOWN?EventItem.CRIT:EventItem.OK,"Servicio: "+e.name,e.host+":"+e.port+" "+e.protocol+" · "+statusText(r.status));}}
-            ServiceStore.save(context,all);
-            if(isAdded()) requireActivity().runOnUiThread(this::showSection);
+
+            for (ServiceEntry entry : entries) {
+
+                int previousStatus = entry.status;
+
+                ServiceProbe.Result result =
+                        ServiceProbe.check(entry, 5000);
+
+                entry.status = result.status;
+                entry.responseMs = result.elapsed;
+                entry.lastCheck = System.currentTimeMillis();
+                entry.checks++;
+
+                if (result.status == ServiceEntry.DOWN) {
+                    entry.failures++;
+                }
+
+                boolean saved = ServiceStore.updateResult(
+                        context,
+                        entry
+                );
+
+                if (saved && previousStatus != result.status) {
+
+                    if (result.status == ServiceEntry.INCONCLUSIVE
+                            && previousStatus == ServiceEntry.UNKNOWN) {
+                        continue;
+                    }
+
+                    String level;
+
+                    if (result.status == ServiceEntry.DOWN) {
+                        level = EventItem.CRIT;
+
+                    } else if (result.status == ServiceEntry.UP) {
+                        level = EventItem.OK;
+
+                    } else {
+                        level = EventItem.WARN;
+                    }
+
+                    String message =
+                            "Cambio de estado: "
+                                    + statusText(previousStatus)
+                                    + " → "
+                                    + statusText(result.status)
+                                    + " · "
+                                    + entry.host + ":" + entry.port
+                                    + " " + entry.protocol
+                                    + " · " + result.detail;
+
+                    SiteStore.addEvent(
+                            context,
+                            level,
+                            "Servicio: " + entry.name,
+                            message
+                    );
+                }
+            }
+
+            mainHandler.post(() -> {
+
+                if (isAdded()) {
+                    toast("Comprobación finalizada");
+                    showSection();
+                }
+            });
+
         }).start();
     }
-    private void editService(@Nullable ServiceEntry old) {
-        Context c=requireContext(); LinearLayout form=vertical(); form.setPadding(dp(8),dp(4),dp(8),0);
-        EditText name=input(c,"Nombre del servicio",InputType.TYPE_CLASS_TEXT); EditText host=input(c,"Dirección IP o nombre DNS",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        EditText port=input(c,"Puerto (1-65535)",InputType.TYPE_CLASS_NUMBER); Spinner protocol=new Spinner(c);
-        protocol.setAdapter(new ArrayAdapter<>(c,android.R.layout.simple_spinner_dropdown_item,new String[]{"TCP","UDP"}));
-        if(old!=null){name.setText(old.name);host.setText(old.host);port.setText(String.valueOf(old.port));protocol.setSelection(ServiceEntry.UDP.equals(old.protocol)?1:0);}
-        form.addView(name);form.addView(host);form.addView(port);form.addView(text("Protocolo",13,true));form.addView(protocol);
-        new MaterialAlertDialogBuilder(c).setTitle(old==null?"Agregar servicio":"Editar servicio").setView(form)
-                .setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(d,w)->{
-                    String n=name.getText().toString().trim(),h=host.getText().toString().trim(),p=port.getText().toString().trim();
-                    int number; try{number=Integer.parseInt(p);}catch(Exception ex){toast("Puerto inválido");return;}
-                    if(n.isEmpty()||h.isEmpty()||number<1||number>65535){toast("Completa nombre, dirección y un puerto válido");return;}
-                    List<ServiceEntry> list=ServiceStore.load(c); ServiceEntry e=old==null?new ServiceEntry(UUID.randomUUID().toString(),n,h,number,protocol.getSelectedItem().toString()):old;
-                    e.name=n;e.host=h;e.port=number;e.protocol=protocol.getSelectedItem().toString();
-                    if(old==null)list.add(e); ServiceStore.save(c,list); showSection();
-                }).show();
+
+    // ---------------------------------------------------------
+    // ESTADÍSTICAS
+    // ---------------------------------------------------------
+
+    private void showStats() {
+
+        toolbarBack("Estadísticas", "HOME");
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int unknown = 0;
+        int checks = 0;
+        int failures = 0;
+
+        for (ServiceEntry entry : entries) {
+
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+
+            } else {
+                unknown++;
+            }
+
+            checks += entry.checks;
+            failures += entry.failures;
+        }
+
+        int confirmed = up + down;
+
+        String availability = confirmed > 0
+                ? (up * 100 / confirmed) + "%"
+                : "—";
+
+        card(
+                "Disponibilidad confirmada",
+                availability
+                        + "\nServicios configurados: " + entries.size()
+                        + "\nArriba: " + up
+                        + " · Caídos: " + down
+                        + "\nSin confirmar: " + unknown
+        );
+
+        card(
+                "Actividad general",
+                "Comprobaciones realizadas: " + checks
+                        + "\nFallos detectados: " + failures
+        );
+
+        for (ServiceEntry entry : entries) {
+
+            card(
+                    entry.name,
+                    "Dirección: " + entry.host + ":" + entry.port
+                            + "\nProtocolo: " + entry.protocol
+                            + "\nComprobaciones: " + entry.checks
+                            + "\nFallos: " + entry.failures
+                            + "\nEstado: " + statusText(entry.status)
+            );
+        }
     }
-    private void chooseInterval(){String[] values={"15 segundos","30 segundos","60 segundos","2 minutos","5 minutos","10 minutos","30 minutos","60 minutos"};int[] seconds={15,30,60,120,300,600,1800,3600};new MaterialAlertDialogBuilder(requireContext()).setTitle("Intervalo de verificación").setSingleChoiceItems(values,-1,(d,w)->{ServiceStore.setIntervalSeconds(requireContext(),seconds[w]);d.dismiss();showSection();}).setNegativeButton("Cancelar",null).show();}
-    private void heading(String title,String sub){content.addView(text(title,22,true));content.addView(text(sub,13,false));}
-    private void toolbarBack(String title,String target){MaterialButton b=button("‹  "+title);b.setOnClickListener(v->{section=target;showSection();});content.addView(b);}
-    private void action(String title,String desc,String target,int icon){MaterialCardView c=cardView();LinearLayout l=vertical();l.setPadding(dp(14),dp(12),dp(14),dp(12));TextView t=text(title+"   ›",17,true);l.addView(t);l.addView(text(desc,12,false));c.addView(l);c.setOnClickListener(v->{section=target;showSection();});content.addView(c);}
-    private void card(String title,String body){MaterialCardView c=cardView();LinearLayout l=vertical();l.setPadding(dp(14),dp(12),dp(14),dp(12));l.addView(text(title,16,true));l.addView(text(body,14,false));c.addView(l);content.addView(c);}
-    private MaterialCardView cardView(){MaterialCardView c=new MaterialCardView(requireContext());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);c.setLayoutParams(p);c.setRadius(dp(12));c.setCardElevation(dp(2));return c;}
-    private void buttons(String[] labels,Runnable[] actions){LinearLayout row=horizontal();for(int i=0;i<labels.length;i++){final Runnable r=actions[i];MaterialButton b=button(labels[i]);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(2),dp(4),dp(2),dp(8));row.addView(b,p);b.setOnClickListener(v->r.run());}content.addView(row);}
-    private void buttonsInto(LinearLayout parent,String[] labels,Runnable[] actions){LinearLayout row=horizontal();for(int i=0;i<labels.length;i++){final Runnable action=actions[i];MaterialButton b=button(labels[i]);row.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setOnClickListener(v->action.run());}parent.addView(row);}
-    private MaterialButton button(String label){MaterialButton b=new MaterialButton(requireContext());b.setText(label);return b;}
-    private LinearLayout vertical(){LinearLayout l=new LinearLayout(requireContext());l.setOrientation(LinearLayout.VERTICAL);return l;}
-    private LinearLayout horizontal(){LinearLayout l=new LinearLayout(requireContext());l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
-    private TextView text(String value,int size,boolean bold){TextView t=new TextView(requireContext());t.setText(value);t.setTextSize(size);if(bold)t.setTypeface(null,1);t.setPadding(0,dp(3),0,dp(3));return t;}
-    private EditText input(Context c,String hint,int type){EditText e=new EditText(c);e.setSingleLine(true);e.setHint(hint);e.setInputType(type);return e;}
-    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
-    private int statusColor(int s){return ContextCompat.getColor(requireContext(),s==ServiceEntry.UP?R.color.st_ok:s==ServiceEntry.DOWN?R.color.st_bad:s==ServiceEntry.INCONCLUSIVE?R.color.st_warn:R.color.st_unknown);}
-    private String lamp(int s){return s==ServiceEntry.UP?"●":s==ServiceEntry.DOWN?"●":"○";}
-    private String statusText(int s){return s==ServiceEntry.UP?"ARRIBA":s==ServiceEntry.DOWN?"CAÍDO":s==ServiceEntry.INCONCLUSIVE?"SIN RESPUESTA / NO CONCLUYENTE":"SIN COMPROBAR";}
-    private String stateLabel(String s){return "RUNNING".equals(s)?"En ejecución":"PAUSED".equals(s)?"Pausado":"Detenido";}
-    private void toast(String s){android.widget.Toast.makeText(requireContext(),s,android.widget.Toast.LENGTH_SHORT).show();}
-    private void removeById(List<ServiceEntry> list,String id){for(int i=list.size()-1;i>=0;i--)if(list.get(i).id.equals(id))list.remove(i);}
+
+    // ---------------------------------------------------------
+    // EVENTOS
+    // ---------------------------------------------------------
+
+    private void showEvents() {
+
+        toolbarBack("Eventos de servicios", "HOME");
+
+        List<EventItem> events =
+                SiteStore.events(requireContext());
+
+        int shown = 0;
+
+        for (int i = events.size() - 1; i >= 0; i--) {
+
+            EventItem event = events.get(i);
+
+            if (event.site != null
+                    && event.site.startsWith("Servicio:")) {
+
+                card(
+                        DateFormat.getDateTimeInstance().format(
+                                new Date(event.time)
+                        ) + " · " + event.site,
+                        event.message
+                );
+
+                shown++;
+            }
+        }
+
+        if (shown == 0) {
+            content.addView(
+                    text(
+                            "Todavía no hay cambios de estado registrados. "
+                                    + "Inicia el monitoreo para comenzar.",
+                            14,
+                            false
+                    )
+            );
+        }
+    }
+
+    // ---------------------------------------------------------
+    // COMPONENTES DE INTERFAZ
+    // ---------------------------------------------------------
+
+    private void heading(String title, String subtitle) {
+
+        content.addView(text(title, 22, true));
+        content.addView(text(subtitle, 13, false));
+    }
+
+    private void toolbarBack(String title, String target) {
+
+        MaterialButton back = button("‹  " + title);
+
+        back.setOnClickListener(v -> {
+            section = target;
+            showSection();
+        });
+
+        content.addView(back);
+    }
+
+    private void action(
+            String title,
+            String description,
+            String target) {
+
+        MaterialCardView card = cardView();
+
+        LinearLayout box = vertical();
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        box.addView(text(title + "   ›", 17, true));
+        box.addView(text(description, 12, false));
+
+        card.addView(box);
+
+        card.setOnClickListener(v -> {
+            section = target;
+            showSection();
+        });
+
+        content.addView(card);
+    }
+
+    private void card(String title, String body) {
+
+        MaterialCardView card = cardView();
+
+        LinearLayout box = vertical();
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        box.addView(text(title, 16, true));
+        box.addView(text(body, 14, false));
+
+        card.addView(box);
+        content.addView(card);
+    }
+
+    private MaterialCardView cardView() {
+
+        MaterialCardView card =
+                new MaterialCardView(requireContext());
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        params.bottomMargin = dp(10);
+
+        card.setLayoutParams(params);
+        card.setRadius(dp(12));
+        card.setCardElevation(dp(2));
+
+        return card;
+    }
+
+    private void buttons(
+            String[] labels,
+            Runnable[] actions) {
+
+        LinearLayout row = horizontal();
+
+        for (int i = 0; i < labels.length; i++) {
+
+            final Runnable action = actions[i];
+
+            MaterialButton button = button(labels[i]);
+
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    );
+
+            params.setMargins(dp(2), dp(4), dp(2), dp(8));
+
+            row.addView(button, params);
+
+            button.setOnClickListener(v -> action.run());
+        }
+
+        content.addView(row);
+    }
+
+    private void buttonsInto(
+            LinearLayout parent,
+            String[] labels,
+            Runnable[] actions) {
+
+        LinearLayout row = horizontal();
+
+        for (int i = 0; i < labels.length; i++) {
+
+            final Runnable action = actions[i];
+
+            MaterialButton button = button(labels[i]);
+
+            row.addView(
+                    button,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    )
+            );
+
+            button.setOnClickListener(v -> action.run());
+        }
+
+        parent.addView(row);
+    }
+
+    private MaterialButton button(String label) {
+
+        MaterialButton button =
+                new MaterialButton(requireContext());
+
+        button.setText(label);
+
+        return button;
+    }
+
+    private LinearLayout vertical() {
+
+        LinearLayout layout =
+                new LinearLayout(requireContext());
+
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        return layout;
+    }
+
+    private LinearLayout horizontal() {
+
+        LinearLayout layout =
+                new LinearLayout(requireContext());
+
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+
+        return layout;
+    }
+
+    private TextView text(
+            String value,
+            int size,
+            boolean bold) {
+
+        TextView view =
+                new TextView(requireContext());
+
+        view.setText(value);
+        view.setTextSize(size);
+
+        if (bold) {
+            view.setTypeface(null, 1);
+        }
+
+        view.setPadding(0, dp(3), 0, dp(3));
+
+        return view;
+    }
+
+    private EditText input(
+            Context context,
+            String hint,
+            int inputType) {
+
+        EditText edit = new EditText(context);
+
+        edit.setSingleLine(true);
+        edit.setHint(hint);
+        edit.setInputType(inputType);
+
+        return edit;
+    }
+
+    // ---------------------------------------------------------
+    // ESTADOS Y UTILIDADES
+    // ---------------------------------------------------------
+
+    private int dp(int value) {
+
+        return (int) (
+                value * getResources()
+                        .getDisplayMetrics().density + 0.5f
+        );
+    }
+
+    private int statusColor(int status) {
+
+        int color;
+
+        if (status == ServiceEntry.UP) {
+            color = R.color.st_ok;
+
+        } else if (status == ServiceEntry.DOWN) {
+            color = R.color.st_bad;
+
+        } else if (status == ServiceEntry.INCONCLUSIVE) {
+            color = R.color.st_warn;
+
+        } else {
+            color = R.color.st_unknown;
+        }
+
+        return ContextCompat.getColor(requireContext(), color);
+    }
+
+    private String lamp(int status) {
+        return status == ServiceEntry.UNKNOWN ? "○" : "●";
+    }
+
+    private String statusText(int status) {
+
+        if (status == ServiceEntry.UP) {
+            return "ARRIBA";
+        }
+
+        if (status == ServiceEntry.DOWN) {
+            return "CAÍDO";
+        }
+
+        if (status == ServiceEntry.INCONCLUSIVE) {
+            return "INCONCLUSO";
+        }
+
+        return "SIN COMPROBAR";
+    }
+
+    private String stateLabel(String state) {
+
+        if ("RUNNING".equals(state)) {
+            return "En ejecución";
+        }
+
+        if ("PAUSED".equals(state)) {
+            return "Pausado";
+        }
+
+        return "Detenido";
+    }
+
+    private void toast(String message) {
+
+        if (!isAdded()) {
+            return;
+        }
+
+        Toast.makeText(
+                requireContext(),
+                message,
+                Toast.LENGTH_SHORT
+        ).show();
+    }
 }
