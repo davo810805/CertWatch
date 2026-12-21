@@ -27,7 +27,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-/** Monitoreo periódico independiente del monitoreo SSL. */
+/**
+ * Monitoreo periódico independiente del monitoreo SSL.
+ */
 public class ServiceMonitorService extends Service {
 
     public static final String ACTION_START =
@@ -48,7 +50,8 @@ public class ServiceMonitorService extends Service {
     private static final String CHANNEL = "service_monitor";
     private static final int NOTIFICATION_ID = 7312;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
@@ -73,15 +76,20 @@ public class ServiceMonitorService extends Service {
             final long currentGeneration = generation;
 
             try {
+
                 executor.execute(() ->
                         performChecks(currentGeneration));
 
             } catch (RejectedExecutionException ex) {
+
                 checking = false;
             }
         }
     };
 
+    /**
+     * Envía una acción al servicio.
+     */
     public static void send(Context context, String action) {
 
         Intent intent = new Intent(
@@ -97,6 +105,7 @@ public class ServiceMonitorService extends Service {
             context.startForegroundService(intent);
 
         } else {
+
             context.startService(intent);
         }
     }
@@ -125,12 +134,15 @@ public class ServiceMonitorService extends Service {
         } else if (ACTION_INTERVAL_CHANGED.equals(action)) {
 
             if (running) {
+
                 handler.removeCallbacks(cycle);
 
                 if (!checking) {
                     handler.post(cycle);
                 }
+
             } else {
+
                 stopSelf();
             }
 
@@ -155,6 +167,9 @@ public class ServiceMonitorService extends Service {
         return START_NOT_STICKY;
     }
 
+    /**
+     * Pausa o detiene el monitoreo automático.
+     */
     private void stopMonitoring(String newState) {
 
         synchronized (stateLock) {
@@ -167,11 +182,15 @@ public class ServiceMonitorService extends Service {
         ServiceStore.setState(this, newState);
 
         stopForegroundCompat();
+
         sendUpdateBroadcast();
 
         stopSelf();
     }
 
+    /**
+     * Ejecuta las comprobaciones fuera del hilo principal.
+     */
     private void performChecks(long token) {
 
         try {
@@ -182,6 +201,7 @@ public class ServiceMonitorService extends Service {
             for (ServiceEntry entry : entries) {
 
                 synchronized (stateLock) {
+
                     if (!running || token != generation) {
                         break;
                     }
@@ -213,6 +233,7 @@ public class ServiceMonitorService extends Service {
                     );
 
                     if (saved) {
+
                         registerTransition(
                                 entry,
                                 previousStatus,
@@ -223,12 +244,15 @@ public class ServiceMonitorService extends Service {
             }
 
         } catch (Exception ignored) {
-            // Se mantiene el servicio preparado para el siguiente ciclo.
+            // El servicio permanece preparado para el siguiente ciclo.
         }
 
         handler.post(() -> finishCycle(token));
     }
 
+    /**
+     * Registra cambios de estado en el historial compartido.
+     */
     private void registerTransition(
             ServiceEntry entry,
             int previousStatus,
@@ -246,12 +270,15 @@ public class ServiceMonitorService extends Service {
         String level;
 
         if (result.status == ServiceEntry.DOWN) {
+
             level = EventItem.CRIT;
 
         } else if (result.status == ServiceEntry.UP) {
+
             level = EventItem.OK;
 
         } else {
+
             level = EventItem.WARN;
         }
 
@@ -283,6 +310,9 @@ public class ServiceMonitorService extends Service {
         );
     }
 
+    /**
+     * Convierte los estados internos en textos.
+     */
     private String statusLabel(int status) {
 
         if (status == ServiceEntry.UP) {
@@ -300,30 +330,36 @@ public class ServiceMonitorService extends Service {
         return "DESCONOCIDO";
     }
 
-    
-private void finishCycle(long token) {
+    /**
+     * Finaliza el ciclo y programa el siguiente.
+     */
+    private void finishCycle(long token) {
 
-    checking = false;
+        checking = false;
 
-    if (!running) {
-        return;
+        if (!running) {
+            return;
+        }
+
+        if (token != generation) {
+
+            handler.removeCallbacks(cycle);
+            handler.post(cycle);
+
+            return;
+        }
+
+        sendUpdateBroadcast();
+
+        handler.postDelayed(
+                cycle,
+                ServiceStore.intervalSeconds(this) * 1000L
+        );
     }
 
-    if (token != generation) {
-        handler.removeCallbacks(cycle);
-        handler.post(cycle);
-        return;
-    }
-
-    sendUpdateBroadcast();
-
-    handler.postDelayed(
-            cycle,
-            ServiceStore.intervalSeconds(this) * 1000L
-    );
-}    
-    }
-
+    /**
+     * Actualiza las pantallas que muestran los estados y eventos.
+     */
     private void sendUpdateBroadcast() {
 
         Intent serviceUpdate = new Intent(ACTION_UPDATED);
@@ -337,6 +373,9 @@ private void finishCycle(long token) {
         sendBroadcast(generalUpdate);
     }
 
+    /**
+     * Crea el canal de notificaciones.
+     */
     private void createChannel() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -357,6 +396,9 @@ private void finishCycle(long token) {
         }
     }
 
+    /**
+     * Construye la notificación permanente del monitor.
+     */
     private Notification buildNotification() {
 
         Intent open = new Intent(this, MainActivity.class);
@@ -380,11 +422,17 @@ private void finishCycle(long token) {
                 .build();
     }
 
+    /**
+     * Compatibilidad con distintas versiones de Android.
+     */
     private void stopForegroundCompat() {
 
         if (Build.VERSION.SDK_INT >= 24) {
+
             stopForeground(STOP_FOREGROUND_REMOVE);
+
         } else {
+
             stopForeground(true);
         }
     }
@@ -398,6 +446,7 @@ private void finishCycle(long token) {
         }
 
         handler.removeCallbacks(cycle);
+
         executor.shutdownNow();
 
         super.onDestroy();
