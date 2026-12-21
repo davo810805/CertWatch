@@ -3,30 +3,43 @@
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
-    android:viewportHeight="48">
+    android:viewportHeight="48"
+    android:tint="?attr/colorControlNormal">
 
+    <!-- Contorno del sobre -->
     <path
-        android:fillColor="#1565C0"
-        android:pathData="M6,10 L42,10 Q44,10 44,12 L44,34 Q44,37 41,37 L7,37 Q4,37 4,34 L4,12 Q4,10 6,10 Z"/>
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7,12 H41 Q43,12 43,14 V34 Q43,36 41,36 H7 Q5,36 5,34 V14 Q5,12 7,12 Z"/>
 
+    <!-- Pliegue del sobre -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M6,13 L24,27 L42,13 L42,17 L24,31 L6,17 Z"/>
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6,14 L24,28 L42,14"/>
 
+    <!-- Escudo Relay -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M7,34 L17,24 L20,26 L9,35 Z"/>
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,3 L45,7 V16 Q45,24 34,30 Q23,24 23,16 V7 Z"/>
 
+    <!-- Marca de verificación -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M41,34 L31,24 L28,26 L39,35 Z"/>
-
-    <path
-        android:fillColor="#2E7D32"
-        android:pathData="M34,3 L45,7 L45,17 Q45,25 34,30 Q23,25 23,17 L23,7 Z"/>
-
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31,16 L33,18 L38,12 L40,14 L33,22 L29,18 Z"/>
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M29,16 L33,20 L40,12"/>
 
 </vector>
