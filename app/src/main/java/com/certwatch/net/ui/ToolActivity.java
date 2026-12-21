@@ -8,10 +8,17 @@ import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -20,6 +27,7 @@ import androidx.core.content.ContextCompat;
 
 import com.certwatch.net.R;
 import com.certwatch.net.core.Bg;
+import com.certwatch.net.tools.DnsblChecker;
 import com.certwatch.net.tools.Field;
 import com.certwatch.net.tools.NetTool;
 import com.certwatch.net.tools.Output;
@@ -46,11 +54,13 @@ import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Pantalla genérica de herramientas.
+ * Pantalla genérica de herramientas de CertWatch.
  *
- * Construye el formulario, solicita permisos,
- * ejecuta las operaciones en segundo plano
- * y muestra los resultados progresivamente.
+ * Incluye integración especial de Correo / Relay:
+ * - Pestaña de diagnóstico de correo.
+ * - Pestaña independiente de listas negras.
+ *
+ * Mantiene el funcionamiento de las demás herramientas.
  */
 public class ToolActivity extends AppCompatActivity {
 
@@ -68,18 +78,39 @@ public class ToolActivity extends AppCompatActivity {
     private View progress;
     private MaterialButton btnRun;
 
+    private boolean running;
     private volatile boolean cancelled;
     private volatile boolean uiDestroyed;
 
     private volatile Thread workerThread;
 
-    private boolean running;
-
     private final StringBuilder pending = new StringBuilder();
-
     private boolean flushScheduled;
 
     private String exportText;
+
+    private boolean emailTool;
+    private boolean blacklistRunning;
+
+    private LinearLayout mailTabs;
+    private View panelMail;
+    private View panelBlacklist;
+
+    private MaterialButton tabMail;
+    private MaterialButton tabBlacklist;
+
+    private LinearLayout blacklistForm;
+    private LinearLayout blacklistResults;
+
+    private TextView tvBlacklistSummary;
+    private View blacklistProgress;
+    private MaterialButton btnBlacklistRun;
+
+    private EditText blacklistTarget;
+    private EditText blacklistResolver;
+    private EditText blacklistTimeout;
+
+    private String blacklistResultText = "";
 
     private final Runnable flushRunnable = this::flush;
 
@@ -116,8 +147,15 @@ public class ToolActivity extends AppCompatActivity {
         toolbar.setNavigationIcon(R.drawable.ic_back);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        ((TextView) findViewById(R.id.tvDesc))
-                .setText(tool.help());
+        emailTool = "emailrelay".equalsIgnoreCase(tool.id());
+
+        initializeMailTabs();
+
+        TextView description = findViewById(R.id.tvDesc);
+
+        if (description != null) {
+            description.setText(tool.help());
+        }
 
         tvOut = findViewById(R.id.tvOut);
         scroll = findViewById(R.id.scroll);
@@ -126,12 +164,15 @@ public class ToolActivity extends AppCompatActivity {
 
         LinearLayout form = findViewById(R.id.form);
 
-        List<Field> fields = tool.fields();
+        if (form != null) {
 
-        if (fields != null) {
-            for (Field field : fields) {
-                if (field != null) {
-                    form.addView(buildField(field));
+            List<Field> fields = tool.fields();
+
+            if (fields != null) {
+                for (Field field : fields) {
+                    if (field != null) {
+                        form.addView(buildField(field));
+                    }
                 }
             }
         }
@@ -152,24 +193,788 @@ public class ToolActivity extends AppCompatActivity {
                 exportResult(getCurrentResult())
         );
 
-        findViewById(R.id.btnClear).setOnClickListener(v -> {
-            tvOut.setText("");
+        findViewById(R.id.btnClear).setOnClickListener(v ->
+                clearMailResult()
+        );
 
-            synchronized (pending) {
-                pending.setLength(0);
-                flushScheduled = false;
+        if (tvOut != null) {
+            tvOut.setTextIsSelectable(false);
+            tvOut.setOnClickListener(v -> showFullResult());
+        }
+
+        if (scroll != null) {
+            scroll.setOnClickListener(v -> showFullResult());
+        }
+
+        if (emailTool) {
+            initializeBlacklistPanel();
+        }
+    }
+
+    // ---------------------------------------------------------
+    // PESTAÑAS CORREO / LISTAS NEGRAS
+    // ---------------------------------------------------------
+
+    private void initializeMailTabs() {
+
+        mailTabs = findViewById(R.id.mailTabs);
+        panelMail = findViewById(R.id.panelMail);
+        panelBlacklist = findViewById(R.id.panelBlacklist);
+
+        tabMail = findViewById(R.id.tabMail);
+        tabBlacklist = findViewById(R.id.tabBlacklist);
+
+        if (!emailTool) {
+
+            if (mailTabs != null) {
+                mailTabs.setVisibility(View.GONE);
             }
 
-            Bg.MAIN.removeCallbacks(flushRunnable);
-        });
+            if (panelBlacklist != null) {
+                panelBlacklist.setVisibility(View.GONE);
+            }
 
-        // El resultado se abre al tocar su área.
-        // La selección de texto se reserva para la ventana completa.
-        tvOut.setTextIsSelectable(false);
+            if (panelMail != null) {
+                panelMail.setVisibility(View.VISIBLE);
+            }
 
-        scroll.setOnClickListener(v -> showFullResult());
-        tvOut.setOnClickListener(v -> showFullResult());
+            return;
+        }
+
+        if (mailTabs != null) {
+            mailTabs.setVisibility(View.VISIBLE);
+        }
+
+        if (tabMail != null) {
+            tabMail.setOnClickListener(v -> showMailTab(false));
+        }
+
+        if (tabBlacklist != null) {
+            tabBlacklist.setOnClickListener(v -> showMailTab(true));
+        }
+
+        showMailTab(false);
     }
+
+    private void showMailTab(boolean blacklist) {
+
+        if (!emailTool) {
+            return;
+        }
+
+        if (panelMail != null) {
+            panelMail.setVisibility(
+                    blacklist ? View.GONE : View.VISIBLE
+            );
+        }
+
+        if (panelBlacklist != null) {
+            panelBlacklist.setVisibility(
+                    blacklist ? View.VISIBLE : View.GONE
+            );
+        }
+
+        updateTabStyle(tabMail, !blacklist);
+        updateTabStyle(tabBlacklist, blacklist);
+    }
+
+    private void updateTabStyle(
+            MaterialButton button,
+            boolean selected
+    ) {
+
+        if (button == null) {
+            return;
+        }
+
+        button.setEnabled(!selected);
+        button.setAlpha(selected ? 1f : 0.72f);
+
+        if (selected) {
+            button.setStrokeWidth(0);
+        } else {
+            button.setStrokeWidth(Ui.dp(this, 1));
+        }
+    }
+
+    // ---------------------------------------------------------
+    // FORMULARIO DE LISTAS NEGRAS
+    // ---------------------------------------------------------
+
+    private void initializeBlacklistPanel() {
+
+        blacklistForm = findViewById(R.id.blacklistForm);
+        blacklistProgress = findViewById(R.id.blacklistProgress);
+        tvBlacklistSummary = findViewById(R.id.tvBlacklistSummary);
+        blacklistResults = findViewById(R.id.blacklistResults);
+        btnBlacklistRun = findViewById(R.id.btnBlacklistRun);
+
+        if (blacklistForm == null
+                || blacklistProgress == null
+                || tvBlacklistSummary == null
+                || blacklistResults == null
+                || btnBlacklistRun == null) {
+            return;
+        }
+
+        blacklistTarget = addBlacklistField(
+                "IP o dominio",
+                "Ejemplo: 8.8.8.8 o ejemplo.com",
+                InputType.TYPE_CLASS_TEXT
+        );
+
+        blacklistResolver = addBlacklistField(
+                "Servidor DNS",
+                "8.8.8.8",
+                InputType.TYPE_CLASS_TEXT
+        );
+
+        blacklistResolver.setText("8.8.8.8");
+
+        blacklistTimeout = addBlacklistField(
+                "Tiempo de espera (ms)",
+                "5000",
+                InputType.TYPE_CLASS_NUMBER
+        );
+
+        blacklistTimeout.setText("5000");
+
+        btnBlacklistRun.setOnClickListener(v ->
+                runBlacklistCheck()
+        );
+
+        addBlacklistActions();
+
+        tvBlacklistSummary.setText(
+                "Introduce una dirección IP o un dominio para comenzar."
+        );
+
+        blacklistProgress.setVisibility(View.GONE);
+    }
+
+    private EditText addBlacklistField(
+            String label,
+            String hint,
+            int inputType
+    ) {
+
+        TextInputLayout layout = new TextInputLayout(
+                this,
+                null,
+                com.google.android.material.R.attr.textInputOutlinedStyle
+        );
+
+        layout.setHint(label);
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        params.topMargin = Ui.dp(this, 8);
+
+        layout.setLayoutParams(params);
+
+        TextInputEditText edit = new TextInputEditText(
+                layout.getContext()
+        );
+
+        edit.setInputType(inputType);
+        edit.setSingleLine(true);
+        edit.setHint(hint);
+
+        layout.addView(edit);
+        blacklistForm.addView(layout);
+
+        return edit;
+    }
+
+    private void addBlacklistActions() {
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        params.topMargin = Ui.dp(this, 10);
+
+        actions.setLayoutParams(params);
+
+        MaterialButton copy = new MaterialButton(this);
+        copy.setText("Copiar");
+        copy.setIconResource(R.drawable.ic_copy);
+
+        MaterialButton export = new MaterialButton(this);
+        export.setText("Exportar");
+        export.setIconResource(R.drawable.ic_export);
+
+        MaterialButton clear = new MaterialButton(this);
+        clear.setText("Limpiar");
+        clear.setIconResource(R.drawable.ic_clear);
+
+        actions.addView(
+                copy,
+                new LinearLayout.LayoutParams(
+                        0,
+                        Ui.dp(this, 48),
+                        1
+                )
+        );
+
+        actions.addView(
+                export,
+                new LinearLayout.LayoutParams(
+                        0,
+                        Ui.dp(this, 48),
+                        1
+                )
+        );
+
+        actions.addView(
+                clear,
+                new LinearLayout.LayoutParams(
+                        0,
+                        Ui.dp(this, 48),
+                        1
+                )
+        );
+
+        blacklistForm.addView(actions);
+
+        copy.setOnClickListener(v ->
+                copyResult(blacklistResultText)
+        );
+
+        export.setOnClickListener(v ->
+                exportResult(blacklistResultText)
+        );
+
+        clear.setOnClickListener(v -> clearBlacklistResult());
+    }
+
+    private void runBlacklistCheck() {
+
+        if (blacklistRunning || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        String target = getText(blacklistTarget);
+        String resolver = getText(blacklistResolver);
+        String timeoutText = getText(blacklistTimeout);
+
+        if (target.isEmpty()) {
+            blacklistTarget.setError("Introduce una IP o dominio");
+            return;
+        }
+
+        if (resolver.isEmpty()) {
+            resolver = "8.8.8.8";
+        }
+
+        int timeout = 5000;
+
+        try {
+
+            if (!timeoutText.isEmpty()) {
+                timeout = Integer.parseInt(timeoutText);
+            }
+
+            if (timeout < 1000 || timeout > 30000) {
+                blacklistTimeout.setError(
+                        "Usa un valor entre 1000 y 30000 ms"
+                );
+                return;
+            }
+
+        } catch (NumberFormatException e) {
+
+            blacklistTimeout.setError("Tiempo de espera no válido");
+            return;
+        }
+
+        final String finalTarget = target;
+        final String finalResolver = resolver;
+        final int finalTimeout = timeout;
+
+        blacklistRunning = true;
+
+        btnBlacklistRun.setEnabled(false);
+        btnBlacklistRun.setText("Comprobando...");
+
+        blacklistProgress.setVisibility(View.VISIBLE);
+
+        tvBlacklistSummary.setText(
+                "Consultando las listas negras..."
+        );
+
+        blacklistResults.removeAllViews();
+        blacklistResultText = "";
+
+        try {
+
+            Bg.IO.execute(() -> {
+
+                DnsblChecker.Result result = null;
+                Exception error = null;
+
+                try {
+
+                    result = DnsblChecker.check(
+                            finalTarget,
+                            finalResolver,
+                            finalTimeout
+                    );
+
+                } catch (Exception e) {
+                    error = e;
+                }
+
+                final DnsblChecker.Result finalResult = result;
+                final Exception finalError = error;
+
+                Bg.MAIN.post(() -> {
+
+                    if (uiDestroyed ||
+                            isFinishing() ||
+                            isDestroyed()) {
+                        return;
+                    }
+
+                    blacklistRunning = false;
+
+                    btnBlacklistRun.setEnabled(true);
+                    btnBlacklistRun.setText("Comprobar listas negras");
+
+                    blacklistProgress.setVisibility(View.GONE);
+
+                    if (finalError != null) {
+
+                        String message = finalError.getMessage();
+
+                        if (message == null || message.trim().isEmpty()) {
+                            message = finalError.getClass().getSimpleName();
+                        }
+
+                        blacklistResultText =
+                                "COMPROBACIÓN DE LISTAS NEGRAS\n\n"
+                                        + "Objetivo: " + finalTarget + "\n"
+                                        + "Error: " + message + "\n\n"
+                                        + "No se pudo completar la comprobación. "
+                                        + "No debe interpretarse como un resultado limpio.";
+
+                        tvBlacklistSummary.setText(
+                                "No concluyente: no se pudo completar la consulta."
+                        );
+
+                        addBlacklistMessage(
+                                message,
+                                StatusColor.YELLOW
+                        );
+
+                        return;
+                    }
+
+                    if (finalResult == null) {
+                        return;
+                    }
+
+                    blacklistResultText = finalResult.toText();
+
+                    showBlacklistResult(finalResult);
+                });
+            });
+
+        } catch (RejectedExecutionException e) {
+
+            blacklistRunning = false;
+
+            btnBlacklistRun.setEnabled(true);
+            btnBlacklistRun.setText("Comprobar listas negras");
+
+            blacklistProgress.setVisibility(View.GONE);
+
+            Ui.toast(
+                    this,
+                    "No se pudo iniciar la comprobación."
+            );
+        }
+    }
+
+    private String getText(EditText edit) {
+
+        if (edit == null || edit.getText() == null) {
+            return "";
+        }
+
+        return edit.getText().toString().trim();
+    }
+
+    // ---------------------------------------------------------
+    // PRESENTACIÓN DE RESULTADOS
+    // ---------------------------------------------------------
+
+    private void showBlacklistResult(DnsblChecker.Result result) {
+
+        blacklistResults.removeAllViews();
+
+        String summary =
+                "IP comprobadas: " + result.addresses.size()
+                        + "   |   En lista negra: " + result.listed
+                        + "   |   Sin listado: " + result.notListed
+                        + "   |   No concluyentes: " + result.inconclusive;
+
+        tvBlacklistSummary.setText(summary);
+
+        for (DnsblChecker.Entry entry : result.entries) {
+
+            StatusColor color;
+
+            if (entry.status == DnsblChecker.Status.LISTED) {
+                color = StatusColor.RED;
+            } else if (entry.status == DnsblChecker.Status.NOT_LISTED) {
+                color = StatusColor.GREEN;
+            } else {
+                color = StatusColor.YELLOW;
+            }
+
+            addBlacklistEntry(entry, color);
+        }
+
+        if (result.entries.isEmpty()) {
+
+            addBlacklistMessage(
+                    "No se obtuvieron resultados.",
+                    StatusColor.YELLOW
+            );
+        }
+    }
+
+    private enum StatusColor {
+        RED,
+        GREEN,
+        YELLOW
+    }
+
+    private void addBlacklistEntry(
+            DnsblChecker.Entry entry,
+            StatusColor status
+    ) {
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+
+        card.setPadding(
+                Ui.dp(this, 12),
+                Ui.dp(this, 10),
+                Ui.dp(this, 12),
+                Ui.dp(this, 10)
+        );
+
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0x00000000);
+        background.setCornerRadius(Ui.dp(this, 10));
+        background.setStroke(
+                Ui.dp(this, 1),
+                0x33000000
+        );
+
+        card.setBackground(background);
+
+        LinearLayout.LayoutParams cardParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        cardParams.bottomMargin = Ui.dp(this, 8);
+
+        card.setLayoutParams(cardParams);
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        BulbView bulb = new BulbView(this, status);
+
+        heading.addView(
+                bulb,
+                new LinearLayout.LayoutParams(
+                        Ui.dp(this, 30),
+                        Ui.dp(this, 36)
+                )
+        );
+
+        TextView provider = new TextView(this);
+        provider.setText(entry.provider);
+        provider.setTextSize(15);
+        provider.setTypeface(null, android.graphics.Typeface.BOLD);
+
+        LinearLayout.LayoutParams providerParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+
+        providerParams.leftMargin = Ui.dp(this, 8);
+
+        heading.addView(provider, providerParams);
+
+        TextView state = new TextView(this);
+
+        if (status == StatusColor.RED) {
+            state.setText("En lista negra");
+        } else if (status == StatusColor.GREEN) {
+            state.setText("No en lista negra");
+        } else {
+            state.setText("No concluyente");
+        }
+
+        int color = getStatusColor(status);
+
+        state.setTextColor(color);
+        state.setTextSize(11);
+        state.setPadding(
+                Ui.dp(this, 9),
+                Ui.dp(this, 5),
+                Ui.dp(this, 9),
+                Ui.dp(this, 5)
+        );
+
+        GradientDrawable badge = new GradientDrawable();
+        badge.setColor(0x00000000);
+        badge.setCornerRadius(Ui.dp(this, 16));
+        badge.setStroke(Ui.dp(this, 1), color);
+
+        state.setBackground(badge);
+
+        heading.addView(state);
+
+        card.addView(heading);
+
+        addDetail(card, "IP comprobada: " + entry.ip);
+        addDetail(card, "Lista: " + entry.zone);
+
+        if (entry.response != null && !entry.response.isEmpty()) {
+            addDetail(card, "Respuesta: " + entry.response);
+        }
+
+        if (entry.detail != null && !entry.detail.isEmpty()) {
+            addDetail(card, entry.detail);
+        }
+
+        blacklistResults.addView(card);
+    }
+
+    private void addBlacklistMessage(
+            String message,
+            StatusColor status
+    ) {
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        card.setPadding(
+                Ui.dp(this, 12),
+                Ui.dp(this, 12),
+                Ui.dp(this, 12),
+                Ui.dp(this, 12)
+        );
+
+        BulbView bulb = new BulbView(this, status);
+
+        card.addView(
+                bulb,
+                new LinearLayout.LayoutParams(
+                        Ui.dp(this, 30),
+                        Ui.dp(this, 36)
+                )
+        );
+
+        TextView text = new TextView(this);
+        text.setText(message);
+        text.setTextSize(13);
+
+        LinearLayout.LayoutParams textParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+
+        textParams.leftMargin = Ui.dp(this, 8);
+
+        card.addView(text, textParams);
+
+        blacklistResults.addView(card);
+    }
+
+    private void addDetail(
+            LinearLayout parent,
+            String value
+    ) {
+
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(12);
+        text.setPadding(
+                Ui.dp(this, 38),
+                Ui.dp(this, 3),
+                0,
+                Ui.dp(this, 2)
+        );
+
+        parent.addView(text);
+    }
+
+    private int getStatusColor(StatusColor status) {
+
+        if (status == StatusColor.RED) {
+            return 0xFFD32F2F;
+        }
+
+        if (status == StatusColor.GREEN) {
+            return 0xFF2E9D50;
+        }
+
+        return 0xFFE5A000;
+    }
+
+    /**
+     * Dibuja una bombilla real mediante Canvas.
+     * La silueta se mantiene igual para los tres estados.
+     */
+    private class BulbView extends View {
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final StatusColor status;
+
+        BulbView(
+                android.content.Context context,
+                StatusColor status
+        ) {
+            super(context);
+            this.status = status;
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            float cx = getWidth() / 2f;
+            float top = Ui.dp(getContext(), 2);
+
+            float bulbWidth = Ui.dp(getContext(), 19);
+            float bulbHeight = Ui.dp(getContext(), 21);
+
+            int color = getStatusColor(status);
+
+            Path shape = new Path();
+
+            RectF oval = new RectF(
+                    cx - bulbWidth / 2f,
+                    top,
+                    cx + bulbWidth / 2f,
+                    top + bulbHeight
+            );
+
+            shape.addOval(oval, Path.Direction.CW);
+
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShadowLayer(
+                    Ui.dp(getContext(), 3),
+                    0,
+                    Ui.dp(getContext(), 1),
+                    color
+            );
+
+            canvas.drawPath(shape, paint);
+            paint.clearShadowLayer();
+
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Ui.dp(getContext(), 2.5f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+
+            float baseTop = top + bulbHeight - Ui.dp(getContext(), 1);
+
+            canvas.drawLine(
+                    cx - Ui.dp(getContext(), 5),
+                    baseTop,
+                    cx - Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 5),
+                    paint
+            );
+
+            canvas.drawLine(
+                    cx + Ui.dp(getContext(), 5),
+                    baseTop,
+                    cx + Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 5),
+                    paint
+            );
+
+            paint.setStrokeWidth(Ui.dp(getContext(), 2));
+
+            canvas.drawLine(
+                    cx - Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 5),
+                    cx + Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 5),
+                    paint
+            );
+
+            canvas.drawLine(
+                    cx - Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 8),
+                    cx + Ui.dp(getContext(), 3),
+                    baseTop + Ui.dp(getContext(), 8),
+                    paint
+            );
+
+            paint.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void clearBlacklistResult() {
+
+        if (blacklistRunning) {
+            Ui.toast(this, "Espera a que termine la comprobación");
+            return;
+        }
+
+        blacklistResults.removeAllViews();
+
+        blacklistResultText = "";
+
+        tvBlacklistSummary.setText(
+                "Introduce una dirección IP o un dominio para comenzar."
+        );
+    }
+
+    private void clearMailResult() {
+
+        tvOut.setText("");
+
+        synchronized (pending) {
+            pending.setLength(0);
+            flushScheduled = false;
+        }
+
+        Bg.MAIN.removeCallbacks(flushRunnable);
+    }
+
+    // ---------------------------------------------------------
+    // FORMULARIO GENERAL
+    // ---------------------------------------------------------
 
     private View buildField(Field field) {
 
@@ -292,6 +1097,10 @@ public class ToolActivity extends AppCompatActivity {
 
         return values;
     }
+
+    // ---------------------------------------------------------
+    // PERMISOS Y EJECUCIÓN GENERAL
+    // ---------------------------------------------------------
 
     private void requestAndRun() {
 
@@ -529,6 +1338,10 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
+    // ---------------------------------------------------------
+    // SALIDA PROGRESIVA
+    // ---------------------------------------------------------
+
     private void append(String text) {
 
         if (uiDestroyed || text == null || text.isEmpty()) {
@@ -574,7 +1387,6 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        // No recortamos el resultado: conservamos toda la salida.
         tvOut.append(chunk);
 
         scroll.post(() -> {
@@ -588,10 +1400,6 @@ public class ToolActivity extends AppCompatActivity {
         });
     }
 
-    /**
-     * Obtiene tanto el texto ya mostrado como el que
-     * todavía está esperando a ser actualizado en pantalla.
-     */
     private String getCurrentResult() {
 
         String visible = tvOut.getText().toString();
@@ -610,6 +1418,10 @@ public class ToolActivity extends AppCompatActivity {
         return visible;
     }
 
+    // ---------------------------------------------------------
+    // COPIAR Y MOSTRAR RESULTADOS
+    // ---------------------------------------------------------
+
     private void copyResult(String text) {
 
         if (text == null || text.isEmpty()) {
@@ -620,10 +1432,6 @@ public class ToolActivity extends AppCompatActivity {
         Ui.copy(this, tool.title(), text);
     }
 
-    /**
-     * Muestra el resultado completo en una ventana independiente
-     * con desplazamiento vertical y texto seleccionable.
-     */
     private void showFullResult() {
 
         String result = getCurrentResult();
@@ -643,7 +1451,7 @@ public class ToolActivity extends AppCompatActivity {
         fullText.setTextColor(
                 getColor(com.google.android.material.R.color.material_on_surface_emphasis_medium)
         );
-        fullText.setFontFeatureSettings("monospace");
+        fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
         fullText.setTextIsSelectable(true);
         fullText.setPadding(
                 Ui.dp(this, 16),
@@ -688,10 +1496,10 @@ public class ToolActivity extends AppCompatActivity {
                 .show();
     }
 
-    /**
-     * Abre el selector de Android para guardar el resultado
-     * como archivo de texto, sin solicitar permisos generales.
-     */
+    // ---------------------------------------------------------
+    // EXPORTACIÓN
+    // ---------------------------------------------------------
+
     private void exportResult(String text) {
 
         if (text == null || text.isEmpty()) {
@@ -761,6 +1569,10 @@ public class ToolActivity extends AppCompatActivity {
             );
         }
     }
+
+    // ---------------------------------------------------------
+    // DESTRUCCIÓN
+    // ---------------------------------------------------------
 
     @Override
     protected void onDestroy() {
