@@ -17,13 +17,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import java.util.concurrent.atomic.AtomicReference;
-
 /**
  * Escáner de puertos TCP mediante conexiones completas.
  *
  * Utiliza un número limitado de trabajadores para evitar
  * acumular miles de tareas en memoria.
+ *
+ * Escanear únicamente equipos propios o con autorización.
  */
 public class PortScanTool extends NetTool {
 
@@ -60,49 +60,77 @@ public class PortScanTool extends NetTool {
     @Override
     public List<Field> fields() {
 
-        List<Field> f = new ArrayList<>();
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.text("host", "Host o IP", ""));
-        f.add(Field.text("ports", "Puertos", "1-1024"));
-        f.add(Field.number("timeout", "Timeout por puerto (ms)", "800"));
-        f.add(Field.number("threads", "Hilos paralelos (1-64)", "32"));
+        fields.add(Field.text("host", "Host o IP", ""));
+        fields.add(Field.text("ports", "Puertos", "1-1024"));
+        fields.add(Field.number("timeout", "Timeout por puerto (ms)", "800"));
+        fields.add(Field.number("threads", "Hilos paralelos (1-64)", "32"));
 
-        return f;
+        return fields;
     }
 
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out)
-            throws Exception {
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
 
         String host = NetUtil.hostOf(get(in, "host"));
 
         if (host.isEmpty()) {
-            throw new IllegalArgumentException("Ingrese un host o IP");
+            throw new IllegalArgumentException(
+                    "Ingrese un host o IP."
+            );
         }
 
-        final int[] ports = PortSpec.parse(get(in, "ports"));
+        final int[] ports = PortSpec.parse(
+                get(in, "ports")
+        );
 
         if (ports == null || ports.length == 0) {
-            throw new IllegalArgumentException("No hay puertos válidos para escanear");
+            throw new IllegalArgumentException(
+                    "No hay puertos válidos para escanear."
+            );
         }
 
-        final int timeout = getInt(in, "timeout", 800, 100, 10000);
+        final int timeout = getInt(
+                in,
+                "timeout",
+                800,
+                100,
+                10000
+        );
 
-        final int requestedThreads = getInt(in, "threads", 32, 1, 300);
+        final int requestedThreads = getInt(
+                in,
+                "threads",
+                32,
+                1,
+                300
+        );
 
-        final int threads = Math.min(requestedThreads, MAX_THREADS);
+        final int threads = Math.min(
+                requestedThreads,
+                MAX_THREADS
+        );
 
         if (out.isCancelled()) {
             return;
         }
 
-        final InetAddress addr = InetAddress.getByName(host);
+        final InetAddress address =
+                InetAddress.getByName(host);
 
         if (out.isCancelled()) {
             return;
         }
 
-        out.println("Objetivo: " + host + " (" + addr.getHostAddress() + ")");
+        out.println(
+                "Objetivo: " + host
+                        + " (" + address.getHostAddress() + ")"
+        );
 
         out.println(
                 "Puertos: " + PortSpec.describe(ports)
@@ -111,27 +139,36 @@ public class PortScanTool extends NetTool {
         );
 
         if (requestedThreads > MAX_THREADS) {
-            out.println("Se limitaron los hilos a " + MAX_THREADS
-                    + " para proteger los recursos del dispositivo.");
+            out.println(
+                    "Se limitaron los hilos a " + MAX_THREADS
+                            + " para proteger los recursos del dispositivo."
+            );
         }
 
         final ConcurrentLinkedQueue<Integer> open =
                 new ConcurrentLinkedQueue<>();
 
-        final AtomicInteger nextIndex = new AtomicInteger(0);
-        final AtomicInteger done = new AtomicInteger(0);
-        final AtomicInteger closed = new AtomicInteger(0);
-        final AtomicInteger filtered = new AtomicInteger(0);
-        final AtomicInteger errors = new AtomicInteger(0);
+        final AtomicInteger nextIndex =
+                new AtomicInteger(0);
+
+        final AtomicInteger done =
+                new AtomicInteger(0);
+
+        final AtomicInteger closed =
+                new AtomicInteger(0);
+
+        final AtomicInteger filtered =
+                new AtomicInteger(0);
+
+        final AtomicInteger errors =
+                new AtomicInteger(0);
 
         final Object outputLock = new Object();
 
-        final AtomicReference<RuntimeException> fatalError =
-                new AtomicReference<>();
-
         final long startTime = System.nanoTime();
 
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        ExecutorService pool =
+                Executors.newFixedThreadPool(threads);
 
         try {
 
@@ -158,7 +195,7 @@ public class PortScanTool extends NetTool {
                             }
 
                             int result = Probe.tcp(
-                                    addr,
+                                    address,
                                     port,
                                     timeout,
                                     null
@@ -185,11 +222,13 @@ public class PortScanTool extends NetTool {
                                 filtered.incrementAndGet();
                             }
 
-                            done.incrementAndGet();
-
                         } catch (RuntimeException e) {
 
                             errors.incrementAndGet();
+
+                        } finally {
+
+                            done.incrementAndGet();
                         }
                     }
                 });
@@ -199,7 +238,10 @@ public class PortScanTool extends NetTool {
 
             long lastReport = System.nanoTime();
 
-            while (!pool.awaitTermination(300, TimeUnit.MILLISECONDS)) {
+            while (!pool.awaitTermination(
+                    300,
+                    TimeUnit.MILLISECONDS
+            )) {
 
                 if (out.isCancelled()) {
 
@@ -210,13 +252,17 @@ public class PortScanTool extends NetTool {
                 long now = System.nanoTime();
 
                 if (ports.length > 500
-                        && now - lastReport >= TimeUnit.SECONDS.toNanos(3)) {
+                        && now - lastReport
+                        >= TimeUnit.SECONDS.toNanos(3)) {
 
-                    out.println(
-                            "  … " + done.get()
-                                    + "/" + ports.length
-                                    + " puertos probados"
-                    );
+                    synchronized (outputLock) {
+
+                        out.println(
+                                "  … " + done.get()
+                                        + "/" + ports.length
+                                        + " puertos procesados"
+                        );
+                    }
 
                     lastReport = now;
                 }
@@ -229,19 +275,25 @@ public class PortScanTool extends NetTool {
             }
 
             try {
-                if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
-                    out.println("Aviso: algunos trabajos todavía están finalizando.");
+
+                if (!pool.awaitTermination(
+                        2,
+                        TimeUnit.SECONDS
+                )) {
+
+                    out.println(
+                            "Aviso: algunos trabajos todavía están finalizando."
+                    );
                 }
+
             } catch (InterruptedException e) {
+
                 pool.shutdownNow();
+
                 Thread.currentThread().interrupt();
+
+                throw e;
             }
-        }
-
-        RuntimeException fatal = fatalError.get();
-
-        if (fatal != null) {
-            throw fatal;
         }
 
         List<Integer> sorted = new ArrayList<>(open);
@@ -250,19 +302,23 @@ public class PortScanTool extends NetTool {
 
         long elapsed = System.nanoTime() - startTime;
 
-        double seconds = elapsed / 1_000_000_000.0;
+        double seconds =
+                elapsed / 1_000_000_000.0;
 
         out.println("");
         out.println("═══ Resumen ═══");
 
         out.println(
-                "Probados: " + done.get()
+                "Procesados: " + done.get()
                         + " · abiertos: " + sorted.size()
                         + " · cerrados: " + closed.get()
                         + " · filtrados/sin respuesta: " + filtered.get()
                         + " · errores: " + errors.get()
-                        + " · " + String.format(Locale.ROOT, "%.2f", seconds)
-                        + " s"
+                        + " · " + String.format(
+                                Locale.ROOT,
+                                "%.2f",
+                                seconds
+                        ) + " s"
         );
 
         for (int port : sorted) {
@@ -278,15 +334,28 @@ public class PortScanTool extends NetTool {
         }
 
         if (sorted.isEmpty()) {
-            out.println("No se encontraron puertos abiertos.");
+            out.println(
+                    "No se encontraron puertos abiertos."
+            );
         }
 
         if (out.isCancelled()) {
-            out.println("Escaneo cancelado por el usuario.");
+
+            out.println(
+                    "Escaneo cancelado por el usuario."
+            );
+
         } else if (done.get() < ports.length) {
-            out.println("Escaneo incompleto: algunos puertos no llegaron a probarse.");
+
+            out.println(
+                    "Escaneo incompleto: algunos puertos no llegaron a probarse."
+            );
+
         } else {
-            out.println("Escaneo finalizado.");
+
+            out.println(
+                    "Escaneo finalizado."
+            );
         }
     }
 }
