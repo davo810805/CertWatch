@@ -9,6 +9,12 @@ package com.certwatch.net.tools;
  */
 public interface Output {
 
+    enum Status {
+        LISTED,
+        NOT_LISTED,
+        NOT_VERIFIED
+    }
+
     /**
      * Escribe texto sin añadir un salto de línea.
      */
@@ -20,11 +26,20 @@ public interface Output {
     void println(String s);
 
     /**
+     * Muestra un estado especial.
+     *
+     * La implementación de la interfaz puede representar
+     * visualmente cada estado mediante una bombilla de color.
+     * La implementación predeterminada mantiene compatibilidad
+     * con las herramientas que solo muestran texto.
+     */
+    default void status(String label, Status status) {
+        println(label);
+    }
+
+    /**
      * Indica si la operación ha sido cancelada
      * o si el hilo de ejecución ha sido interrumpido.
-     *
-     * Las herramientas deben consultar este método
-     * periódicamente durante operaciones largas.
      */
     boolean isCancelled();
 }
