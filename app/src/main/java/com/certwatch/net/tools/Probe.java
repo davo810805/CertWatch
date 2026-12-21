@@ -1,4 +1,4 @@
-```java
+
 package com.certwatch.net.tools;
 
 import java.io.IOException;
@@ -222,4 +222,3 @@ final class Probe {
         return false;
     }
 }
-```
