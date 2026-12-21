@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.content.BroadcastReceiver;
@@ -54,6 +53,7 @@ public class ServicesFragment extends Fragment {
             new Handler(Looper.getMainLooper());
 
     private boolean receiverRegistered = false;
+    private boolean manualChecking = false;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -239,6 +239,11 @@ public class ServicesFragment extends Fragment {
     }
 
     private void startMonitoring() {
+
+        if (manualChecking) {
+            toast("Espera a que termine la comprobación manual");
+            return;
+        }
 
         if (ServiceStore.load(requireContext()).isEmpty()) {
             toast("Agrega al menos un servicio");
@@ -708,96 +713,119 @@ public class ServicesFragment extends Fragment {
      */
     private void checkAll() {
 
-        Context context = requireContext()
-                .getApplicationContext();
+        Context context = requireContext().getApplicationContext();
+
+        if (manualChecking) {
+            toast("Ya hay una comprobación manual en ejecución");
+            return;
+        }
 
         String state = ServiceStore.state(context);
 
         if ("RUNNING".equals(state)) {
-            toast(
-                    "El monitoreo automático ya está ejecutándose"
-            );
+            toast("El monitoreo automático ya está ejecutándose");
             return;
         }
 
-        List<ServiceEntry> entries =
-                ServiceStore.load(context);
+        List<ServiceEntry> entries = ServiceStore.load(context);
 
         if (entries.isEmpty()) {
             toast("No hay servicios configurados");
             return;
         }
 
+        manualChecking = true;
         toast("Comprobando servicios...");
 
         new Thread(() -> {
 
-            for (ServiceEntry entry : entries) {
+            try {
 
-                int previousStatus = entry.status;
+                for (ServiceEntry entry : entries) {
 
-                ServiceProbe.Result result =
-                        ServiceProbe.check(entry, 5000);
+                    int previousStatus = entry.status;
 
-                entry.status = result.status;
-                entry.responseMs = result.elapsed;
-                entry.lastCheck = System.currentTimeMillis();
-                entry.checks++;
+                    ServiceProbe.Result result =
+                            ServiceProbe.check(entry, 5000);
 
-                if (result.status == ServiceEntry.DOWN) {
-                    entry.failures++;
-                }
-
-                boolean saved = ServiceStore.updateResult(
-                        context,
-                        entry
-                );
-
-                if (saved && previousStatus != result.status) {
-
-                    if (result.status == ServiceEntry.INCONCLUSIVE
-                            && previousStatus == ServiceEntry.UNKNOWN) {
-                        continue;
-                    }
-
-                    String level;
+                    entry.status = result.status;
+                    entry.responseMs = result.elapsed;
+                    entry.lastCheck = System.currentTimeMillis();
+                    entry.checks++;
 
                     if (result.status == ServiceEntry.DOWN) {
-                        level = EventItem.CRIT;
-
-                    } else if (result.status == ServiceEntry.UP) {
-                        level = EventItem.OK;
-
-                    } else {
-                        level = EventItem.WARN;
+                        entry.failures++;
                     }
 
-                    String message =
-                            "Cambio de estado: "
+                    boolean saved = ServiceStore.updateResult(
+                            context,
+                            entry
+                    );
+
+                    if (saved && previousStatus != result.status) {
+
+                        if (result.status == ServiceEntry.INCONCLUSIVE
+                                && previousStatus == ServiceEntry.UNKNOWN) {
+                            continue;
+                        }
+
+                        String level;
+
+                        if (result.status == ServiceEntry.DOWN) {
+                            level = EventItem.CRIT;
+
+                        } else if (result.status == ServiceEntry.UP) {
+                            level = EventItem.OK;
+
+                        } else {
+                            level = EventItem.WARN;
+                        }
+
+                        String message;
+
+                        if (previousStatus == ServiceEntry.UNKNOWN) {
+                            message = "Estado inicial: "
+                                    + statusText(result.status);
+                        } else {
+                            message = "Cambio de estado: "
                                     + statusText(previousStatus)
                                     + " → "
-                                    + statusText(result.status)
-                                    + " · "
-                                    + entry.host + ":" + entry.port
-                                    + " " + entry.protocol
-                                    + " · " + result.detail;
+                                    + statusText(result.status);
+                        }
 
-                    SiteStore.addEvent(
-                            context,
-                            level,
-                            "Servicio: " + entry.name,
-                            message
+                        message += " · "
+                                + entry.host + ":" + entry.port
+                                + " " + entry.protocol
+                                + " · " + result.detail;
+
+                        SiteStore.addEvent(
+                                context,
+                                level,
+                                "Servicio: " + entry.name,
+                                message
+                        );
+                    }
+                }
+
+            } finally {
+
+                mainHandler.post(() -> {
+
+                    manualChecking = false;
+
+                    // Actualiza las pantallas aunque el usuario haya cambiado de pestaña.
+                    Intent update = new Intent(
+                            ServiceMonitorService.ACTION_UPDATED
                     );
-                }
+                    update.setPackage(context.getPackageName());
+                    context.sendBroadcast(update);
+
+                    if (isAdded()) {
+                        toast("Comprobación finalizada");
+                        showSection();
+                    }
+                });
             }
-
-            mainHandler.post(() -> {
-
-                if (isAdded()) {
-                    toast("Comprobación finalizada");
-                    showSection();
-                }
-            });
 
         }).start();
     }
