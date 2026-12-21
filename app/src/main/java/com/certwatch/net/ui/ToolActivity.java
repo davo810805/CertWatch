@@ -1,4 +1,3 @@
-```java
 package com.certwatch.net.ui;
 
 import android.content.pm.PackageManager;
@@ -599,5 +598,4 @@ public class ToolActivity extends AppCompatActivity {
 
         super.onDestroy();
     }
-}
-```
+}`
