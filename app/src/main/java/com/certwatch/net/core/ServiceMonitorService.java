@@ -300,22 +300,28 @@ public class ServiceMonitorService extends Service {
         return "DESCONOCIDO";
     }
 
-    private void finishCycle(long token) {
+    
+private void finishCycle(long token) {
 
-        if (token != generation) {
-            return;
-        }
+    checking = false;
 
-        checking = false;
+    if (!running) {
+        return;
+    }
 
-        sendUpdateBroadcast();
+    if (token != generation) {
+        handler.removeCallbacks(cycle);
+        handler.post(cycle);
+        return;
+    }
 
-        if (running) {
-            handler.postDelayed(
-                    cycle,
-                    ServiceStore.intervalSeconds(this) * 1000L
-            );
-        }
+    sendUpdateBroadcast();
+
+    handler.postDelayed(
+            cycle,
+            ServiceStore.intervalSeconds(this) * 1000L
+    );
+}    
     }
 
     private void sendUpdateBroadcast() {
