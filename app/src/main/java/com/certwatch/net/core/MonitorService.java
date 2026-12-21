@@ -648,7 +648,7 @@ public class MonitorService extends Service {
 
             SiteStore.addEvent(
                     this,
-                    EventItem.WARNING,
+                    EventItem.WARN,
                     "Monitor",
                     "No se pudo programar la próxima verificación"
             );
