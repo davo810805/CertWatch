@@ -10,9 +10,14 @@ import org.json.JSONObject;
 import java.net.InetAddress;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Geolocalización de una IP o dominio mediante APIs públicas HTTPS.
@@ -85,7 +90,10 @@ public class IpGeoTool extends NetTool {
 
         String ip = "";
 
-        // Resolver el dominio o utilizar directamente la IP.
+        // =====================================================
+        // Resolver dominio o utilizar directamente la IP
+        // =====================================================
+
         if (!target.isEmpty()) {
 
             String host = NetUtil.hostOf(target);
@@ -100,29 +108,31 @@ public class IpGeoTool extends NetTool {
 
             if (NetUtil.isIp(host)) {
 
-                ip = host;
+                /*
+                 * Los proveedores externos no necesitan ni suelen
+                 * aceptar identificadores de interfaz IPv6.
+                 *
+                 * Se conserva la dirección numérica, eliminando
+                 * únicamente la zona.
+                 */
+                ip = NetUtil.stripZone(host);
 
             } else {
 
                 try {
 
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedException(
-                                "Operación cancelada."
-                        );
-                    }
+                    checkCancelled();
 
-                    InetAddress address = InetAddress.getByName(host);
+                    InetAddress address = resolveWithTimeout(host);
 
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedException(
-                                "Operación cancelada."
-                        );
-                    }
+                    checkCancelled();
 
                     ip = address.getHostAddress();
 
-                    if (ip == null || ip.isEmpty()
+                    ip = NetUtil.stripZone(ip);
+
+                    if (ip == null
+                            || ip.isEmpty()
                             || !NetUtil.isIp(ip)) {
 
                         throw new IllegalArgumentException(
@@ -141,17 +151,16 @@ public class IpGeoTool extends NetTool {
                 } catch (Exception e) {
 
                     throw new IllegalArgumentException(
-                            "No se pudo resolver el dominio: " + host
-                                    + ". " + clean(e.getMessage()),
+                            "No se pudo resolver el dominio: "
+                                    + host + ". "
+                                    + clean(e.getMessage()),
                             e
                     );
                 }
             }
         }
 
-        if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Operación cancelada.");
-        }
+        checkCancelled();
 
         out.println("");
         out.println("Consultando servicio de geolocalización...");
@@ -174,6 +183,8 @@ public class IpGeoTool extends NetTool {
                     Http.get(url, TIMEOUT_MS)
             );
 
+            checkCancelled();
+
             if (!json.optBoolean("success", false)) {
 
                 throw new Exception(
@@ -184,13 +195,12 @@ public class IpGeoTool extends NetTool {
                 );
             }
 
-            showIpWho(json, out);
+            showIpWho(json, ip, out);
 
             return;
 
         } catch (Exception first) {
 
-            // No convertir una cancelación en un fallo normal.
             if (first instanceof InterruptedException
                     || Thread.currentThread().isInterrupted()) {
 
@@ -222,6 +232,8 @@ public class IpGeoTool extends NetTool {
                     Http.get(url, TIMEOUT_MS)
             );
 
+            checkCancelled();
+
             if (json.optBoolean("error", false)) {
 
                 throw new Exception(
@@ -232,7 +244,7 @@ public class IpGeoTool extends NetTool {
                 );
             }
 
-            showIpApi(json, out);
+            showIpApi(json, ip, out);
 
         } catch (Exception second) {
 
@@ -254,10 +266,84 @@ public class IpGeoTool extends NetTool {
     }
 
     // =========================================================
+    // Cancelación
+    // =========================================================
+
+    private static void checkCancelled()
+            throws InterruptedException {
+
+        if (Thread.currentThread().isInterrupted()) {
+
+            throw new InterruptedException(
+                    "Operación cancelada."
+            );
+        }
+    }
+
+    // =========================================================
+    // Resolución DNS con límite de tiempo
+    // =========================================================
+
+    private static InetAddress resolveWithTimeout(String host)
+            throws Exception {
+
+        FutureTask<InetAddress> task =
+                new FutureTask<>(() -> InetAddress.getByName(host));
+
+        Thread resolver = new Thread(
+                task,
+                "IpGeo-DNS"
+        );
+
+        resolver.setDaemon(true);
+        resolver.start();
+
+        try {
+
+            return task.get(
+                    TIMEOUT_MS,
+                    TimeUnit.MILLISECONDS
+            );
+
+        } catch (TimeoutException e) {
+
+            task.cancel(true);
+
+            throw new Exception(
+                    "La resolución DNS superó el límite de "
+                            + (TIMEOUT_MS / 1000) + " segundos.",
+                    e
+            );
+
+        } catch (InterruptedException e) {
+
+            task.cancel(true);
+
+            Thread.currentThread().interrupt();
+
+            throw e;
+
+        } catch (ExecutionException e) {
+
+            Throwable cause = e.getCause();
+
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+
+            throw new Exception(
+                    "Error durante la resolución DNS.",
+                    cause
+            );
+        }
+    }
+
+    // =========================================================
     // Codificación segura del parámetro de la URL
     // =========================================================
 
-    private static String encodePath(String value) throws Exception {
+    private static String encodePath(String value)
+            throws Exception {
 
         if (value == null || value.isEmpty()) {
             return "";
@@ -272,12 +358,13 @@ public class IpGeoTool extends NetTool {
 
     private static void showIpWho(
             JSONObject json,
+            String expectedIp,
             Output out
     ) throws Exception {
 
-        String returnedIp = json.optString("ip", "");
+        String returnedIp = json.optString("ip", "").trim();
 
-        validateReturnedIp(returnedIp);
+        validateReturnedIp(returnedIp, expectedIp);
 
         out.println("═══ GEOLOCALIZACIÓN IP ═══");
 
@@ -348,12 +435,13 @@ public class IpGeoTool extends NetTool {
 
     private static void showIpApi(
             JSONObject json,
+            String expectedIp,
             Output out
     ) throws Exception {
 
-        String returnedIp = json.optString("ip", "");
+        String returnedIp = json.optString("ip", "").trim();
 
-        validateReturnedIp(returnedIp);
+        validateReturnedIp(returnedIp, expectedIp);
 
         out.println("═══ GEOLOCALIZACIÓN IP ═══");
 
@@ -398,16 +486,94 @@ public class IpGeoTool extends NetTool {
     // Validación de la IP devuelta por los proveedores
     // =========================================================
 
-    private static void validateReturnedIp(String ip)
-            throws Exception {
+    private static void validateReturnedIp(
+            String returnedIp,
+            String expectedIp
+    ) throws Exception {
 
-        if (ip == null || ip.trim().isEmpty()
-                || !NetUtil.isIp(ip.trim())) {
+        if (returnedIp == null
+                || returnedIp.trim().isEmpty()
+                || !NetUtil.isIp(returnedIp.trim())) {
 
             throw new Exception(
                     "El proveedor devolvió una dirección IP no válida."
             );
         }
+
+        if (expectedIp == null || expectedIp.isEmpty()) {
+            return;
+        }
+
+        if (!sameIp(returnedIp.trim(), expectedIp.trim())) {
+
+            throw new Exception(
+                    "El proveedor devolvió una IP diferente "
+                            + "de la dirección solicitada."
+            );
+        }
+    }
+
+    /**
+     * Compara direcciones IP numéricas.
+     *
+     * Ignora la zona IPv6 porque no forma parte de la dirección
+     * utilizada por los proveedores externos.
+     *
+     * Normaliza IPv4 como IPv4-mapped IPv6 para permitir
+     * comparaciones equivalentes.
+     */
+    private static boolean sameIp(
+            String first,
+            String second
+    ) {
+
+        try {
+
+            byte[] a = normalizedAddress(first);
+            byte[] b = normalizedAddress(second);
+
+            return Arrays.equals(a, b);
+
+        } catch (Exception e) {
+
+            return false;
+        }
+    }
+
+    private static byte[] normalizedAddress(String value)
+            throws Exception {
+
+        InetAddress address = InetAddress.getByName(
+                NetUtil.stripZone(value)
+        );
+
+        byte[] bytes = address.getAddress();
+
+        if (bytes.length == 16) {
+            return bytes;
+        }
+
+        if (bytes.length == 4) {
+
+            byte[] mapped = new byte[16];
+
+            mapped[10] = (byte) 0xFF;
+            mapped[11] = (byte) 0xFF;
+
+            System.arraycopy(
+                    bytes,
+                    0,
+                    mapped,
+                    12,
+                    4
+            );
+
+            return mapped;
+        }
+
+        throw new IllegalArgumentException(
+                "Familia de dirección IP no reconocida."
+        );
     }
 
     // =========================================================
