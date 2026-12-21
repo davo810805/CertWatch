@@ -598,4 +598,4 @@ public class ToolActivity extends AppCompatActivity {
 
         super.onDestroy();
     }
-}`
+}
