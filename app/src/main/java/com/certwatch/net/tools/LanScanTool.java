@@ -7,6 +7,7 @@ import com.certwatch.net.R;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -27,8 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Escáner de red local IPv4.
  *
  * Detecta equipos activos mediante ping y sondeo TCP.
- * También intenta identificar nombres, puertos comunes
- * y direcciones MAC cuando Android lo permite.
+ * También intenta obtener direcciones MAC cuando Android
+ * permite consultar la tabla ARP.
+ *
+ * Escanear únicamente redes propias o con autorización.
  */
 public class LanScanTool extends NetTool {
 
@@ -69,12 +72,25 @@ public class LanScanTool extends NetTool {
     @Override
     public List<Field> fields() {
 
-        List<Field> f = new ArrayList<>();
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.text("range", "Rango CIDR (vacío = automático)", ""));
-        f.add(Field.number("timeout", "Timeout de sondeo TCP (ms)", "400"));
+        fields.add(
+                Field.text(
+                        "range",
+                        "Rango CIDR (vacío = automático)",
+                        ""
+                )
+        );
 
-        return f;
+        fields.add(
+                Field.number(
+                        "timeout",
+                        "Timeout de sondeo TCP (ms)",
+                        "400"
+                )
+        );
+
+        return fields;
     }
 
     /**
@@ -87,33 +103,46 @@ public class LanScanTool extends NetTool {
         int bestScore = -1;
 
         List<NetworkInterface> interfaces =
-                Collections.list(NetworkInterface.getNetworkInterfaces());
+                Collections.list(
+                        NetworkInterface.getNetworkInterfaces()
+                );
 
-        for (NetworkInterface ni : interfaces) {
+        for (NetworkInterface networkInterface : interfaces) {
 
-            if (!ni.isUp() || ni.isLoopback()) {
+            if (!networkInterface.isUp()
+                    || networkInterface.isLoopback()) {
                 continue;
             }
 
-            String name = ni.getName().toLowerCase(Locale.ROOT);
+            String name = networkInterface
+                    .getName()
+                    .toLowerCase(Locale.ROOT);
 
-            for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+            for (InterfaceAddress interfaceAddress
+                    : networkInterface.getInterfaceAddresses()) {
 
-                InetAddress address = ia.getAddress();
+                InetAddress address = interfaceAddress.getAddress();
 
                 if (!(address instanceof Inet4Address)
                         || !address.isSiteLocalAddress()) {
                     continue;
                 }
 
-                int prefix = ia.getNetworkPrefixLength();
+                int prefix = interfaceAddress.getNetworkPrefixLength();
 
                 if (prefix < 0 || prefix > 32) {
                     continue;
                 }
 
-                int score = name.startsWith("wlan") ? 3
-                        : name.startsWith("eth") ? 2 : 1;
+                int score;
+
+                if (name.startsWith("wlan")) {
+                    score = 3;
+                } else if (name.startsWith("eth")) {
+                    score = 2;
+                } else {
+                    score = 1;
+                }
 
                 if (score > bestScore) {
 
@@ -136,7 +165,10 @@ public class LanScanTool extends NetTool {
             );
         }
 
-        return new long[]{bestIp, bestPrefix};
+        return new long[]{
+                bestIp,
+                bestPrefix
+        };
     }
 
     @Override
@@ -172,7 +204,8 @@ public class LanScanTool extends NetTool {
 
             String[] parts = range.trim().split("/", -1);
 
-            if (parts.length > 2 || !NetUtil.isIpv4(parts[0].trim())) {
+            if (parts.length > 2
+                    || !NetUtil.isIpv4(parts[0].trim())) {
 
                 throw new IllegalArgumentException(
                         "Rango no válido. Use CIDR IPv4, "
@@ -180,7 +213,9 @@ public class LanScanTool extends NetTool {
                 );
             }
 
-            ip = NetUtil.ipv4ToLong(parts[0].trim());
+            ip = NetUtil.ipv4ToLong(
+                    parts[0].trim()
+            );
 
             try {
 
@@ -207,7 +242,7 @@ public class LanScanTool extends NetTool {
             return;
         }
 
-        // Limitar redes grandes para evitar escaneos excesivos.
+        // Limitar redes grandes a un máximo de 1022 hosts.
         if (prefix < 22) {
 
             out.println(
@@ -227,13 +262,18 @@ public class LanScanTool extends NetTool {
 
         long broadcast = network | (~mask & 0xFFFFFFFFL);
 
-        long first = prefix >= 31 ? network : network + 1;
+        long first = prefix >= 31
+                ? network
+                : network + 1;
 
-        long last = prefix >= 31 ? broadcast : broadcast - 1;
+        long last = prefix >= 31
+                ? broadcast
+                : broadcast - 1;
 
         final int total = (int) (last - first + 1);
 
         if (total <= 0) {
+
             throw new IllegalArgumentException(
                     "El rango de direcciones no es válido."
             );
@@ -254,21 +294,26 @@ public class LanScanTool extends NetTool {
         final Map<String, String> hosts =
                 new ConcurrentHashMap<>();
 
-        final AtomicInteger done = new AtomicInteger(0);
+        final AtomicInteger done =
+                new AtomicInteger(0);
 
-        final AtomicInteger next = new AtomicInteger(0);
+        final AtomicInteger next =
+                new AtomicInteger(0);
 
         final long startTime = System.nanoTime();
 
+        final int workerCount = Math.min(
+                MAX_THREADS,
+                total
+        );
+
         final ExecutorService pool =
-                Executors.newFixedThreadPool(
-                        Math.min(MAX_THREADS, total)
-                );
+                Executors.newFixedThreadPool(workerCount);
 
         try {
 
             // Crear únicamente los trabajadores necesarios.
-            for (int i = 0; i < Math.min(MAX_THREADS, total); i++) {
+            for (int i = 0; i < workerCount; i++) {
 
                 pool.execute(() -> {
 
@@ -283,72 +328,57 @@ public class LanScanTool extends NetTool {
 
                         long current = first + index;
 
-                        String address = NetUtil.longToIpv4(current);
+                        String address =
+                                NetUtil.longToIpv4(current);
 
                         try {
 
-                            if (out.isCancelled()) {
+                            if (out.isCancelled()
+                                    || Thread.currentThread().isInterrupted()) {
                                 break;
                             }
 
-                            if (Probe.alive(address, timeout)) {
+                            if (!Probe.alive(address, timeout)) {
+                                continue;
+                            }
 
-                                String hostname = "-";
+                            if (out.isCancelled()
+                                    || Thread.currentThread().isInterrupted()) {
+                                break;
+                            }
 
-                                try {
+                            List<Integer> openPorts =
+                                    new ArrayList<>();
 
-                                    InetAddress resolved =
-                                            InetAddress.getByName(address);
+                            InetAddress target =
+                                    InetAddress.getByName(address);
 
-                                    String canonical =
-                                            resolved.getCanonicalHostName();
+                            for (int port : COMMON_PORTS) {
 
-                                    if (canonical != null
-                                            && !canonical.equals(address)) {
-
-                                        hostname = canonical;
-                                    }
-
-                                } catch (Exception ignored) {
-                                    // El nombre inverso no está disponible.
-                                }
-
-                                if (out.isCancelled()) {
+                                if (out.isCancelled()
+                                        || Thread.currentThread().isInterrupted()) {
                                     break;
                                 }
 
-                                List<Integer> openPorts =
-                                        new ArrayList<>();
+                                int result = Probe.tcp(
+                                        target,
+                                        port,
+                                        Math.min(timeout, 300),
+                                        null
+                                );
 
-                                InetAddress target =
-                                        InetAddress.getByName(address);
-
-                                for (int port : COMMON_PORTS) {
-
-                                    if (out.isCancelled()
-                                            || Thread.currentThread().isInterrupted()) {
-                                        break;
-                                    }
-
-                                    int result = Probe.tcp(
-                                            target,
-                                            port,
-                                            Math.min(timeout, 300),
-                                            null
-                                    );
-
-                                    if (result == Probe.OPEN) {
-                                        openPorts.add(port);
-                                    }
+                                if (result == Probe.OPEN) {
+                                    openPorts.add(port);
                                 }
+                            }
 
-                                if (!out.isCancelled()) {
+                            if (!out.isCancelled()
+                                    && !Thread.currentThread().isInterrupted()) {
 
-                                    hosts.put(
-                                            address,
-                                            hostname + "|" + openPorts
-                                    );
-                                }
+                                hosts.put(
+                                        address,
+                                        "-|" + openPorts
+                                );
                             }
 
                         } catch (Exception ignored) {
@@ -379,13 +409,16 @@ public class LanScanTool extends NetTool {
                     break;
                 }
 
-                int percent = done.get() * 100 / Math.max(1, total);
+                int percent =
+                        done.get() * 100 / Math.max(1, total);
 
                 if (percent >= lastPercent + 25) {
 
                     lastPercent = (percent / 25) * 25;
 
-                    out.println("  … " + percent + "%");
+                    out.println(
+                            "  … " + percent + "%"
+                    );
                 }
             }
 
@@ -397,9 +430,13 @@ public class LanScanTool extends NetTool {
 
                 try {
 
-                    if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
-                        out.println(
-                                "Aviso: algunos trabajos todavía están finalizando."
+                    if (!pool.awaitTermination(
+                            5,
+                            TimeUnit.SECONDS
+                    )) {
+
+                        throw new IOException(
+                                "No se pudieron detener todos los trabajadores del escaneo."
                         );
                     }
 
@@ -408,6 +445,8 @@ public class LanScanTool extends NetTool {
                     pool.shutdownNow();
 
                     Thread.currentThread().interrupt();
+
+                    throw e;
                 }
             }
         }
@@ -418,7 +457,9 @@ public class LanScanTool extends NetTool {
                 ? Collections.emptyMap()
                 : readArp();
 
-        List<String> ips = new ArrayList<>(hosts.keySet());
+        List<String> ips = new ArrayList<>(
+                hosts.keySet()
+        );
 
         Collections.sort(
                 ips,
@@ -449,13 +490,16 @@ public class LanScanTool extends NetTool {
             String[] details = value.split("\\|", 2);
 
             String hostname = details.length > 0
-                    ? details[0] : "-";
+                    ? details[0]
+                    : "-";
 
             String ports = details.length > 1
-                    ? details[1] : "[]";
+                    ? details[1]
+                    : "[]";
 
             String mac = arp.containsKey(host)
-                    ? arp.get(host) : "-";
+                    ? arp.get(host)
+                    : "-";
 
             boolean me = own >= 0
                     && NetUtil.longToIpv4(own).equals(host);
@@ -512,7 +556,7 @@ public class LanScanTool extends NetTool {
             );
         }
 
-        if (arp.isEmpty()) {
+        if (arp.isEmpty() && !cancelled) {
 
             out.println(
                     "\nNota: Android no permite leer la tabla ARP "
@@ -538,15 +582,21 @@ public class LanScanTool extends NetTool {
 
         if (out.isCancelled()) {
 
-            out.println("Escaneo cancelado por el usuario.");
+            out.println(
+                    "Escaneo cancelado por el usuario."
+            );
 
         } else if (done.get() < total) {
 
-            out.println("Escaneo incompleto.");
+            out.println(
+                    "Escaneo incompleto."
+            );
 
         } else {
 
-            out.println("Escaneo finalizado.");
+            out.println(
+                    "Escaneo finalizado."
+            );
         }
     }
 
@@ -573,11 +623,15 @@ public class LanScanTool extends NetTool {
                 if (parts.length >= 4
                         && !parts[3].equals("00:00:00:00:00:00")) {
 
-                    result.put(parts[0], parts[3]);
+                    result.put(
+                            parts[0],
+                            parts[3]
+                    );
                 }
             }
 
         } catch (Exception ignored) {
+
             // Android puede restringir el acceso a la tabla ARP.
         }
 
