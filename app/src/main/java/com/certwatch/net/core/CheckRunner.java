@@ -24,15 +24,21 @@ public final class CheckRunner {
 
     private static final long RENOTIFY_MS = 24L * 60 * 60 * 1000;
 
-    private CheckRunner() {}
+    private CheckRunner() {
+    }
 
     public interface Progress {
         void onProgress(int done, int total);
     }
 
     /** Verifica todos los sitios activos. */
-    public static int runAll(Context ctx, boolean http, boolean ssl,
-                             boolean notify, Progress p) {
+    public static int runAll(
+            Context ctx,
+            boolean http,
+            boolean ssl,
+            boolean notify,
+            Progress p
+    ) {
 
         if (ctx == null) return 0;
 
@@ -50,8 +56,12 @@ public final class CheckRunner {
         return run(ctx, targets, http, ssl, notify, p);
     }
 
-    public static int runOne(Context ctx, String id,
-                             boolean http, boolean ssl) {
+    public static int runOne(
+            Context ctx,
+            String id,
+            boolean http,
+            boolean ssl
+    ) {
 
         if (ctx == null || id == null || id.trim().isEmpty()) {
             return 0;
@@ -67,12 +77,14 @@ public final class CheckRunner {
         return run(ctx, targets, http, ssl, false, null);
     }
 
-    private static int run(final Context ctx,
-                           List<SiteEntry> targets,
-                           final boolean http,
-                           final boolean ssl,
-                           final boolean notify,
-                           final Progress p) {
+    private static int run(
+            final Context ctx,
+            List<SiteEntry> targets,
+            final boolean http,
+            final boolean ssl,
+            final boolean notify,
+            final Progress p
+    ) {
 
         if (ctx == null || targets == null || targets.isEmpty()) {
             return 0;
@@ -152,12 +164,14 @@ public final class CheckRunner {
                             return;
                         }
 
+                        // Guarda los resultados de la comprobación.
                         SiteStore.applyResult(app, s);
 
                         if (Thread.currentThread().isInterrupted()) {
                             return;
                         }
 
+                        // Registra los cambios de estado.
                         logChanges(
                                 app,
                                 s,
@@ -170,7 +184,16 @@ public final class CheckRunner {
                         if (ssl && notify
                                 && !Thread.currentThread().isInterrupted()) {
 
-                            maybeNotify(app, s, prevStatus);
+                            /*
+                             * Si se envía una notificación, se actualiza
+                             * lastNotify y se vuelve a guardar el sitio.
+                             */
+                            boolean notificationSent =
+                                    maybeNotify(app, s, prevStatus);
+
+                            if (notificationSent) {
+                                SiteStore.applyResult(app, s);
+                            }
                         }
 
                     } catch (Exception e) {
@@ -258,7 +281,11 @@ public final class CheckRunner {
         }
     }
 
-    private static void reportProgress(Progress p, int done, int total) {
+    private static void reportProgress(
+            Progress p,
+            int done,
+            int total
+    ) {
 
         if (p == null) return;
 
@@ -278,27 +305,44 @@ public final class CheckRunner {
                 || SiteEntry.ERROR.equals(status);
     }
 
-    private static void maybeNotify(Context c,
-                                    SiteEntry s,
-                                    String prevStatus) {
+    /**
+     * Envía una notificación si el estado es de alerta.
+     *
+     * Devuelve true cuando se envía y actualiza lastNotify.
+     */
+    private static boolean maybeNotify(
+            Context c,
+            SiteEntry s,
+            String prevStatus
+    ) {
 
-        if (s == null || !isAlert(s.status)) return;
+        if (s == null || !isAlert(s.status)) {
+            return false;
+        }
 
         long now = System.currentTimeMillis();
+
         boolean changed = !same(s.status, prevStatus);
 
         if (changed || now - s.lastNotify >= RENOTIFY_MS) {
+
             Notifier.alert(c, s);
             s.lastNotify = now;
+
+            return true;
         }
+
+        return false;
     }
 
-    private static void logChanges(Context c,
-                                   SiteEntry s,
-                                   String prevStatus,
-                                   String prevReach,
-                                   boolean ssl,
-                                   boolean http) {
+    private static void logChanges(
+            Context c,
+            SiteEntry s,
+            String prevStatus,
+            String prevReach,
+            boolean ssl,
+            boolean http
+    ) {
 
         if (s == null) return;
 
@@ -350,7 +394,12 @@ public final class CheckRunner {
                     break;
             }
 
-            SiteStore.addEvent(c, level, s.displayUrl(), msg);
+            SiteStore.addEvent(
+                    c,
+                    level,
+                    s.displayUrl(),
+                    msg
+            );
         }
 
         if (http && !same(reach, prevReach)
