@@ -11,6 +11,9 @@ import java.util.regex.Pattern;
 
 /**
  * Utilidades de direcciones IP compartidas por varias herramientas.
+ *
+ * Incluye validación, extracción de hosts, conversiones IPv4/IPv6,
+ * clasificación de direcciones y resolución de nombres.
  */
 final class NetUtil {
 
@@ -23,6 +26,10 @@ final class NetUtil {
 
     static final Pattern IPV6_CHARS = Pattern.compile(
             "^[0-9a-fA-F:.]+(%[\\w.-]+)?$"
+    );
+
+    private static final Pattern IPV6_ZONE = Pattern.compile(
+            "^[\\w.-]+$"
     );
 
     // =========================================================
@@ -44,6 +51,7 @@ final class NetUtil {
         for (int i = 1; i <= 4; i++) {
 
             try {
+
                 int value = Integer.parseInt(matcher.group(i));
 
                 if (value < 0 || value > 255) {
@@ -51,6 +59,7 @@ final class NetUtil {
                 }
 
             } catch (NumberFormatException e) {
+
                 return false;
             }
         }
@@ -58,47 +67,92 @@ final class NetUtil {
         return true;
     }
 
+    /**
+     * Valida una dirección IPv6.
+     *
+     * También admite direcciones IPv4-mapped IPv6, por ejemplo:
+     * ::ffff:192.0.2.1
+     *
+     * La dirección se valida como literal numérico; no se utiliza
+     * una resolución DNS de nombres de dominio.
+     */
     static boolean isIpv6(String s) {
 
         if (s == null || s.isEmpty()) {
             return false;
         }
 
+        if (!IPV6_CHARS.matcher(s).matches()) {
+            return false;
+        }
+
         int colons = 0;
 
         for (int i = 0; i < s.length(); i++) {
+
             if (s.charAt(i) == ':') {
                 colons++;
             }
         }
 
-        if (colons < 2 || !IPV6_CHARS.matcher(s).matches()) {
+        if (colons < 2) {
+            return false;
+        }
+
+        // Validar identificador de zona.
+        int percent = s.indexOf('%');
+
+        if (percent >= 0) {
+
+            if (percent != s.lastIndexOf('%')) {
+                return false;
+            }
+
+            String zone = s.substring(percent + 1);
+
+            if (zone.isEmpty()
+                    || !IPV6_ZONE.matcher(zone).matches()) {
+
+                return false;
+            }
+        }
+
+        String address = stripZone(s);
+
+        if (address.isEmpty()) {
             return false;
         }
 
         try {
 
-            String address = stripZone(s);
+            InetAddress parsed = InetAddress.getByName(address);
 
-            if (address.isEmpty()) {
-                return false;
-            }
+            /*
+             * Android/Java puede representar una IPv4-mapped IPv6
+             * como Inet4Address. Por eso también aceptamos cuatro
+             * bytes cuando la entrada contiene sintaxis IPv6.
+             */
+            byte[] bytes = parsed.getAddress();
 
-            return InetAddress.getByName(address)
-                    instanceof Inet6Address;
+            return parsed instanceof Inet6Address
+                    || bytes.length == 4;
 
         } catch (Exception e) {
+
             return false;
         }
     }
 
     static boolean isIp(String s) {
+
         return isIpv4(s) || isIpv6(s);
     }
 
     /**
      * Elimina el identificador de zona de una dirección IPv6.
-     * Ejemplo: fe80::1%wlan0 -> fe80::1
+     *
+     * Ejemplo:
+     * fe80::1%wlan0 -> fe80::1
      */
     static String stripZone(String s) {
 
@@ -106,9 +160,11 @@ final class NetUtil {
             return "";
         }
 
-        int i = s.indexOf('%');
+        int index = s.indexOf('%');
 
-        return i >= 0 ? s.substring(0, i) : s;
+        return index >= 0
+                ? s.substring(0, index)
+                : s;
     }
 
     // =========================================================
@@ -116,10 +172,13 @@ final class NetUtil {
     // =========================================================
 
     /**
-     * Quita esquema, usuario, ruta y puerto de una URL
-     * o de una entrada host:puerto.
+     * Extrae un host desde:
      *
-     * También admite direcciones IPv6 entre corchetes.
+     * https://example.com:443/ruta
+     * example.com:443
+     * 192.168.1.1
+     * [2001:db8::1]:443
+     * 2001:db8::1
      */
     static String hostOf(String input) {
 
@@ -136,9 +195,11 @@ final class NetUtil {
         String lower = s.toLowerCase(Locale.ROOT);
 
         if (lower.startsWith("https://")) {
+
             s = s.substring(8);
 
         } else if (lower.startsWith("http://")) {
+
             s = s.substring(7);
 
         } else {
@@ -150,7 +211,7 @@ final class NetUtil {
             }
         }
 
-        // Elimina ruta, consulta y fragmento.
+        // Eliminar ruta, consulta y fragmento.
         int end = s.length();
 
         for (char separator : new char[]{'/', '?', '#'}) {
@@ -164,7 +225,7 @@ final class NetUtil {
 
         s = s.substring(0, end);
 
-        // Elimina credenciales.
+        // Eliminar credenciales.
         int at = s.lastIndexOf('@');
 
         if (at >= 0) {
@@ -175,7 +236,7 @@ final class NetUtil {
             return "";
         }
 
-        // IPv6 entre corchetes: [2001:db8::1]:443
+        // IPv6 entre corchetes.
         if (s.startsWith("[")) {
 
             int close = s.indexOf(']');
@@ -185,14 +246,25 @@ final class NetUtil {
             }
 
             String address = s.substring(1, close);
+
             String remainder = s.substring(close + 1);
 
-            if (!remainder.isEmpty()
-                    && !remainder.matches(":\\d+")) {
-                return "";
+            if (!remainder.isEmpty()) {
+
+                if (!remainder.startsWith(":")) {
+                    return "";
+                }
+
+                String port = remainder.substring(1);
+
+                if (!validPort(port)) {
+                    return "";
+                }
             }
 
-            return isIpv6(address) ? address : "";
+            return isIpv6(address)
+                    ? address
+                    : "";
         }
 
         // IPv6 sin corchetes.
@@ -207,12 +279,37 @@ final class NetUtil {
 
             String port = s.substring(colon + 1);
 
-            if (port.matches("\\d+")) {
+            if (validPort(port)) {
                 s = s.substring(0, colon);
             }
         }
 
         return s.trim();
+    }
+
+    /**
+     * Comprueba que un puerto esté entre 1 y 65535.
+     */
+    private static boolean validPort(String value) {
+
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+
+        if (!value.matches("\\d{1,5}")) {
+            return false;
+        }
+
+        try {
+
+            int port = Integer.parseInt(value);
+
+            return port >= 1 && port <= 65535;
+
+        } catch (NumberFormatException e) {
+
+            return false;
+        }
     }
 
     // =========================================================
@@ -222,6 +319,7 @@ final class NetUtil {
     static long ipv4ToLong(String ip) {
 
         if (!isIpv4(ip)) {
+
             throw new IllegalArgumentException(
                     "Dirección IPv4 no válida: " + ip
             );
@@ -232,10 +330,12 @@ final class NetUtil {
         long value = 0;
 
         for (String part : parts) {
-            value = (value << 8) | Integer.parseInt(part);
+
+            value = (value << 8)
+                    | Integer.parseInt(part);
         }
 
-        return value;
+        return value & 0xFFFFFFFFL;
     }
 
     static String longToIpv4(long value) {
@@ -266,23 +366,32 @@ final class NetUtil {
     // Conversión IPv6
     // =========================================================
 
+    /**
+     * Convierte una dirección IPv6 a 16 bytes.
+     *
+     * Para direcciones IPv4-mapped IPv6 que Android represente
+     * internamente como IPv4, construye la representación
+     * equivalente de 16 bytes.
+     */
     static byte[] ipv6Bytes(String s) throws Exception {
 
         if (!isIpv6(s)) {
+
             throw new IllegalArgumentException(
                     "Dirección IPv6 no válida: " + s
             );
         }
 
-        InetAddress address = InetAddress.getByName(stripZone(s));
+        InetAddress address =
+                InetAddress.getByName(stripZone(s));
 
         byte[] bytes = address.getAddress();
 
         if (bytes.length == 4) {
 
-            // Conversión IPv4-mapped a 16 bytes.
             byte[] result = new byte[16];
 
+            // Prefijo IPv4-mapped IPv6: ::ffff:0:0/96
             result[10] = (byte) 0xFF;
             result[11] = (byte) 0xFF;
 
@@ -298,6 +407,7 @@ final class NetUtil {
         }
 
         if (bytes.length != 16) {
+
             throw new IllegalArgumentException(
                     "Longitud IPv6 incorrecta."
             );
@@ -306,9 +416,13 @@ final class NetUtil {
         return bytes;
     }
 
+    /**
+     * Convierte una dirección IPv6 a su representación expandida.
+     */
     static String ipv6Expanded(byte[] bytes) {
 
         if (bytes == null || bytes.length != 16) {
+
             throw new IllegalArgumentException(
                     "Se necesitan exactamente 16 bytes IPv6."
             );
@@ -337,11 +451,14 @@ final class NetUtil {
 
     /**
      * Compresión IPv6 según RFC 5952.
+     *
      * Reemplaza la secuencia más larga de dos o más grupos cero.
+     * En caso de empate utiliza la primera secuencia.
      */
     static String ipv6Compressed(byte[] bytes) {
 
         if (bytes == null || bytes.length != 16) {
+
             throw new IllegalArgumentException(
                     "Se necesitan exactamente 16 bytes IPv6."
             );
@@ -359,7 +476,7 @@ final class NetUtil {
         int bestStart = -1;
         int bestLength = 0;
 
-        // Busca la secuencia más larga de grupos cero.
+        // Buscar la secuencia más larga de grupos cero.
         for (int i = 0; i < 8; ) {
 
             if (groups[i] == 0) {
@@ -373,6 +490,7 @@ final class NetUtil {
                 int length = j - i;
 
                 if (length > bestLength) {
+
                     bestLength = length;
                     bestStart = i;
                 }
@@ -380,11 +498,14 @@ final class NetUtil {
                 i = j;
 
             } else {
+
                 i++;
             }
         }
 
+        // RFC 5952: no comprimir un único grupo cero.
         if (bestLength < 2) {
+
             bestStart = -1;
         }
 
@@ -428,6 +549,7 @@ final class NetUtil {
     static BigInteger toBig(byte[] bytes) {
 
         if (bytes == null || bytes.length == 0) {
+
             throw new IllegalArgumentException(
                     "No se puede convertir una dirección vacía."
             );
@@ -436,22 +558,27 @@ final class NetUtil {
         return new BigInteger(1, bytes);
     }
 
-    static byte[] fromBig(BigInteger value, int length) {
+    static byte[] fromBig(
+            BigInteger value,
+            int length
+    ) {
 
         if (value == null) {
+
             throw new IllegalArgumentException(
                     "El valor BigInteger no puede ser null."
             );
         }
 
         if (length <= 0) {
+
             throw new IllegalArgumentException(
                     "La longitud debe ser mayor que cero."
             );
         }
 
         if (value.signum() < 0
-                || value.bitLength() > length * 8) {
+                || value.bitLength() > (long) length * 8L) {
 
             throw new IllegalArgumentException(
                     "El valor no cabe en la longitud indicada."
@@ -570,12 +697,22 @@ final class NetUtil {
     static InetAddress[] resolveAll(String host) throws Exception {
 
         if (host == null || host.trim().isEmpty()) {
+
             throw new IllegalArgumentException(
                     "Debe indicar un dominio o una dirección IP."
             );
         }
 
-        return InetAddress.getAllByName(host.trim());
+        String value = host.trim();
+
+        if (isIp(value)) {
+
+            return new InetAddress[]{
+                    InetAddress.getByName(stripZone(value))
+            };
+        }
+
+        return InetAddress.getAllByName(value);
     }
 
     static String family(InetAddress address) {
