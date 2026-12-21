@@ -18,18 +18,40 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Cliente WHOIS mediante TCP puerto 43.
+ * Cliente WHOIS mediante TCP.
  *
- * Localiza el servidor correspondiente mediante IANA
- * y permite seguir referencias al registrador.
+ * Localiza servidores mediante IANA y permite seguir
+ * referencias al registro y al registrador.
+ *
+ * Soporta WHOIS (puerto 43) y RWHOIS (puerto 4321).
  */
 public class WhoisTool extends NetTool {
 
-    private static final int WHOIS_PORT = 43;
+    private static final int DEFAULT_WHOIS_PORT = 43;
+    private static final int DEFAULT_RWHOIS_PORT = 4321;
+
     private static final int CONNECT_TIMEOUT = 8000;
     private static final int READ_TIMEOUT = 1000;
+
     private static final long MAX_QUERY_TIME = 30000L;
     private static final int MAX_RESPONSE_SIZE = 96 * 1024;
+
+    private static final class ServerAddress {
+        final String host;
+        final int port;
+
+        ServerAddress(String host, int port) {
+            this.host = host;
+            this.port = port;
+        }
+
+        String display() {
+            if (host.indexOf(':') >= 0) {
+                return "[" + host + "]:" + port;
+            }
+            return host + ":" + port;
+        }
+    }
 
     @Override
     public String id() {
@@ -53,77 +75,96 @@ public class WhoisTool extends NetTool {
 
     @Override
     public String help() {
-        return "Consulta el propietario/registro de un dominio o de una IP. "
-                + "Se detecta automáticamente el servidor WHOIS "
+        return "Consulta el propietario o registro de un dominio o IP. "
+                + "Localiza automáticamente el servidor WHOIS "
                 + "(IANA → registro → registrador). "
-                + "Puede indicar un servidor propio.";
+                + "También permite indicar un servidor y puerto propios.";
     }
 
     @Override
     public List<Field> fields() {
 
-        List<Field> f = new ArrayList<>();
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.text("query", "Dominio o IP", "example.com"));
-        f.add(Field.text("server", "Servidor WHOIS (opcional)", ""));
+        fields.add(Field.text(
+                "query",
+                "Dominio o IP",
+                "example.com"
+        ));
 
-        return f;
+        fields.add(Field.text(
+                "server",
+                "Servidor WHOIS (opcional)",
+                ""
+        ));
+
+        return fields;
     }
 
     @Override
     public void run(Context ctx, Map<String, String> in, Output out)
             throws Exception {
 
-        String q = NetUtil.hostOf(get(in, "query"));
+        String query = NetUtil.hostOf(get(in, "query"));
 
-        if (q.isEmpty()) {
-            throw new IllegalArgumentException("Ingrese un dominio o IP");
-        }
+        query = validateQuery(query);
 
         if (out.isCancelled()) {
             return;
         }
 
-        String server = cleanServer(NetUtil.hostOf(get(in, "server")));
+        // No utilizar NetUtil.hostOf aquí: podría eliminar
+        // el puerto personalizado del servidor WHOIS.
+        String customServer = get(in, "server");
 
-        // Localizar automáticamente el servidor WHOIS.
-        if (server.isEmpty()) {
+        ServerAddress server = null;
+
+        if (customServer != null && !customServer.trim().isEmpty()) {
+            server = parseServer(customServer);
+        }
+
+        // Localización automática mediante IANA.
+        if (server == null) {
 
             out.println("Consultando IANA para localizar el servidor WHOIS…");
 
-            String response = query("whois.iana.org", q, out);
+            String response = query(
+                    new ServerAddress("whois.iana.org", DEFAULT_WHOIS_PORT),
+                    query,
+                    out
+            );
 
             if (out.isCancelled()) {
                 out.println("Consulta cancelada.");
                 return;
             }
 
-            server = field(response, "whois");
+            String referral = field(response, "whois");
 
-            if (server.isEmpty()) {
-                server = field(response, "refer");
+            if (referral.isEmpty()) {
+                referral = field(response, "refer");
             }
 
-            server = cleanServer(server);
-
-            if (server.isEmpty()) {
+            if (referral.isEmpty()) {
 
                 out.println(
-                        "IANA no indicó un servidor específico. "
-                                + "Respuesta:\n\n" + response
+                        "IANA no indicó un servidor específico.\n\n"
+                                + response
                 );
 
                 return;
             }
+
+            server = parseServer(referral);
         }
 
         if (out.isCancelled()) {
             return;
         }
 
-        out.println("Servidor: " + server + "\n");
+        out.println("Servidor: " + server.display() + "\n");
 
-        String response = query(server, q, out);
+        String response = query(server, query, out);
 
         if (out.isCancelled()) {
             out.println("Consulta cancelada.");
@@ -143,40 +184,97 @@ public class WhoisTool extends NetTool {
             referral = field(response, "refer");
         }
 
-        referral = cleanServer(referral);
+        if (referral.isEmpty() || out.isCancelled()) {
+            return;
+        }
 
-        if (!referral.isEmpty()
-                && !referral.equalsIgnoreCase(server)
-                && !out.isCancelled()) {
+        ServerAddress registrar;
 
+        try {
+            registrar = parseServer(referral);
+        } catch (Exception e) {
             out.println(
-                    "\n──────── Registrador: "
-                            + referral
-                            + " ────────\n"
+                    "\nReferencia WHOIS no válida: " + safeMessage(e)
+            );
+            return;
+        }
+
+        if (registrar.host.equalsIgnoreCase(server.host)
+                && registrar.port == server.port) {
+            return;
+        }
+
+        if (out.isCancelled()) {
+            return;
+        }
+
+        out.println(
+                "\n──────── Registrador: "
+                        + registrar.display()
+                        + " ────────\n"
+        );
+
+        try {
+
+            String registrarResponse = query(
+                    registrar,
+                    query,
+                    out
             );
 
-            try {
+            if (!out.isCancelled()) {
+                out.println(registrarResponse);
+            }
 
-                String registrarResponse = query(referral, q, out);
+        } catch (Exception e) {
 
-                if (!out.isCancelled()) {
-                    out.println(registrarResponse);
-                }
-
-            } catch (Exception e) {
-
-                if (!out.isCancelled()) {
-                    out.println(
-                            "(No se pudo consultar el registrador: "
-                                    + safeMessage(e) + ")"
-                    );
-                }
+            if (!out.isCancelled()) {
+                out.println(
+                        "(No se pudo consultar el registrador: "
+                                + safeMessage(e) + ")"
+                );
             }
         }
     }
 
     /**
-     * Obtiene el valor de un campo WHOIS.
+     * Valida la consulta y evita inyección de líneas WHOIS.
+     */
+    private static String validateQuery(String query)
+            throws IOException {
+
+        if (query == null) {
+            throw new IOException("Ingrese un dominio o una IP");
+        }
+
+        String value = query.trim();
+
+        if (value.isEmpty()) {
+            throw new IOException("Ingrese un dominio o una IP");
+        }
+
+        if (value.length() > 253) {
+            throw new IOException("La consulta es demasiado larga");
+        }
+
+        for (int i = 0; i < value.length(); i++) {
+
+            char c = value.charAt(i);
+
+            if (Character.isISOControl(c)
+                    || Character.isWhitespace(c)) {
+
+                throw new IOException(
+                        "La consulta contiene caracteres no permitidos"
+                );
+            }
+        }
+
+        return value;
+    }
+
+    /**
+     * Extrae un campo de una respuesta WHOIS.
      */
     private static String field(String text, String name) {
 
@@ -186,13 +284,17 @@ public class WhoisTool extends NetTool {
 
         for (String line : text.split("\\r?\\n")) {
 
-            int i = line.indexOf(':');
+            int separator = line.indexOf(':');
 
-            if (i > 0
-                    && line.substring(0, i).trim()
-                    .equalsIgnoreCase(name)) {
+            if (separator <= 0) {
+                continue;
+            }
 
-                String value = line.substring(i + 1).trim();
+            String key = line.substring(0, separator).trim();
+
+            if (key.equalsIgnoreCase(name)) {
+
+                String value = line.substring(separator + 1).trim();
 
                 if (!value.isEmpty()) {
                     return value;
@@ -204,66 +306,153 @@ public class WhoisTool extends NetTool {
     }
 
     /**
-     * Limpia referencias WHOIS y extrae el nombre del servidor.
+     * Interpreta servidores WHOIS y RWHOIS.
+     *
+     * Ejemplos:
+     * whois.example.com
+     * whois.example.com:43
+     * whois://whois.example.com
+     * rwhois://rwhois.example.com
+     * [2001:db8::1]:43
      */
-    private static String cleanServer(String server) {
+    private static ServerAddress parseServer(String value)
+            throws IOException {
 
-        if (server == null) {
-            return "";
+        if (value == null) {
+            throw new IOException("Servidor WHOIS vacío");
         }
 
-        String value = server.trim();
+        String server = value.trim();
 
-        if (value.isEmpty()) {
-            return "";
+        if (server.isEmpty()) {
+            throw new IOException("Servidor WHOIS vacío");
         }
 
-        String lower = value.toLowerCase(Locale.ROOT);
+        int defaultPort = DEFAULT_WHOIS_PORT;
+
+        String lower = server.toLowerCase(Locale.ROOT);
 
         if (lower.startsWith("whois://")) {
-            value = value.substring(8);
+
+            server = server.substring(8);
+
         } else if (lower.startsWith("rwhois://")) {
-            value = value.substring(9);
+
+            server = server.substring(9);
+            defaultPort = DEFAULT_RWHOIS_PORT;
+
+        } else if (server.contains("://")) {
+
+            throw new IOException("Protocolo de servidor no compatible");
         }
 
-        // Eliminar rutas y parámetros.
-        int slash = value.indexOf('/');
+        // No se admiten rutas, credenciales ni parámetros.
+        if (server.contains("/")
+                || server.contains("?")
+                || server.contains("#")
+                || server.contains("@")) {
 
-        if (slash >= 0) {
-            value = value.substring(0, slash);
+            throw new IOException("Dirección de servidor no válida");
         }
 
-        // Eliminar puerto opcional para utilizar el puerto WHOIS estándar.
-        if (value.startsWith("[")) {
+        for (int i = 0; i < server.length(); i++) {
 
-            int end = value.indexOf(']');
+            if (Character.isWhitespace(server.charAt(i))
+                    || Character.isISOControl(server.charAt(i))) {
 
-            if (end > 0) {
-                value = value.substring(1, end);
+                throw new IOException(
+                        "El servidor contiene caracteres no válidos"
+                );
+            }
+        }
+
+        String host;
+        int port = defaultPort;
+
+        if (server.startsWith("[")) {
+
+            int end = server.indexOf(']');
+
+            if (end <= 1) {
+                throw new IOException("Dirección IPv6 no válida");
+            }
+
+            host = server.substring(1, end);
+
+            String remaining = server.substring(end + 1);
+
+            if (!remaining.isEmpty()) {
+
+                if (!remaining.startsWith(":")) {
+                    throw new IOException("Puerto de servidor no válido");
+                }
+
+                port = parsePort(remaining.substring(1));
             }
 
         } else {
 
-            int colon = value.lastIndexOf(':');
+            int firstColon = server.indexOf(':');
+            int lastColon = server.lastIndexOf(':');
 
-            if (colon > 0 && value.indexOf(':') == colon) {
-                value = value.substring(0, colon);
+            if (firstColon >= 0 && firstColon == lastColon) {
+
+                host = server.substring(0, firstColon);
+
+                port = parsePort(
+                        server.substring(firstColon + 1)
+                );
+
+            } else {
+
+                // Una dirección IPv6 sin corchetes se interpreta
+                // completa como host, sin puerto personalizado.
+                host = server;
             }
         }
 
-        return value.trim();
+        host = host.trim();
+
+        if (host.isEmpty()) {
+            throw new IOException("Nombre de servidor vacío");
+        }
+
+        return new ServerAddress(host, port);
+    }
+
+    private static int parsePort(String value) throws IOException {
+
+        if (value == null || value.trim().isEmpty()) {
+            throw new IOException("Puerto WHOIS vacío");
+        }
+
+        try {
+
+            int port = Integer.parseInt(value.trim());
+
+            if (port < 1 || port > 65535) {
+                throw new IOException("Puerto fuera de rango");
+            }
+
+            return port;
+
+        } catch (NumberFormatException e) {
+
+            throw new IOException("Puerto WHOIS no válido");
+        }
     }
 
     /**
-     * Realiza una consulta WHOIS con control de cancelación.
+     * Ejecuta una consulta WHOIS con límites de tiempo,
+     * tamaño de respuesta y comprobaciones de cancelación.
      */
     private static String query(
-            String server,
+            ServerAddress server,
             String query,
             Output out
     ) throws Exception {
 
-        if (server == null || server.trim().isEmpty()) {
+        if (server == null || server.host.trim().isEmpty()) {
             throw new IOException("Servidor WHOIS no válido");
         }
 
@@ -277,7 +466,7 @@ public class WhoisTool extends NetTool {
 
         String line = query;
 
-        String normalizedServer = server.toLowerCase(Locale.ROOT);
+        String normalizedServer = server.host.toLowerCase(Locale.ROOT);
 
         if (normalizedServer.equals("whois.arin.net")
                 && NetUtil.isIp(query)) {
@@ -289,10 +478,12 @@ public class WhoisTool extends NetTool {
             line = "domain " + query;
         }
 
+        long start = System.nanoTime();
+
         try (Socket socket = new Socket()) {
 
             socket.connect(
-                    new InetSocketAddress(server, WHOIS_PORT),
+                    new InetSocketAddress(server.host, server.port),
                     CONNECT_TIMEOUT
             );
 
@@ -312,8 +503,6 @@ public class WhoisTool extends NetTool {
 
             byte[] data = new byte[4096];
 
-            long start = System.nanoTime();
-
             try (InputStream input = socket.getInputStream()) {
 
                 while (buffer.size() < MAX_RESPONSE_SIZE) {
@@ -325,33 +514,33 @@ public class WhoisTool extends NetTool {
                     long elapsed = System.nanoTime() - start;
 
                     if (elapsed >= MAX_QUERY_TIME * 1_000_000L) {
+
                         throw new SocketTimeoutException(
                                 "Tiempo máximo de consulta WHOIS agotado"
                         );
                     }
 
+                    int remaining = MAX_RESPONSE_SIZE - buffer.size();
+
                     try {
 
-                        int remaining = MAX_RESPONSE_SIZE - buffer.size();
-
-                        int n = input.read(
+                        int count = input.read(
                                 data,
                                 0,
                                 Math.min(data.length, remaining)
                         );
 
-                        if (n == -1) {
+                        if (count == -1) {
                             break;
                         }
 
-                        if (n > 0) {
-                            buffer.write(data, 0, n);
+                        if (count > 0) {
+                            buffer.write(data, 0, count);
                         }
 
                     } catch (SocketTimeoutException e) {
 
-                        // El timeout permite comprobar periódicamente
-                        // si el usuario ha solicitado cancelar.
+                        // Permite comprobar periódicamente la cancelación.
                         if (out.isCancelled()) {
                             return "(consulta cancelada)";
                         }
