@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.BroadcastReceiver;
@@ -29,129 +30,412 @@ import com.certwatch.net.data.SiteStore;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Pestaña "Certificados SSL": un certificado por sitio, con detalle completo al tocarlo. */
+/**
+ * Pestaña Certificados SSL.
+ * Muestra un certificado por sitio y permite consultar sus detalles.
+ */
 public class CertsFragment extends Fragment {
-    private TextView tvSummary, tvEmpty;
+
+    private TextView tvSummary;
+    private TextView tvEmpty;
     private View progress;
     private Adapter adapter;
+
     private boolean busy;
+    private boolean receiverRegistered;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { refresh(); }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refresh();
+        }
     };
 
-    @Nullable @Override
-    public View onCreateView(@NonNull LayoutInflater inf, @Nullable ViewGroup parent, @Nullable Bundle b) {
-        View v = inf.inflate(R.layout.fragment_list, parent, false);
-        tvSummary = v.findViewById(R.id.tvSummary);
-        tvEmpty = v.findViewById(R.id.tvEmpty);
-        progress = v.findViewById(R.id.progress);
-        RecyclerView rv = v.findViewById(R.id.rv);
-        rv.setLayoutManager(new LinearLayoutManager(requireContext()));
-        adapter = new Adapter(s -> {
-            String body = s.details == null || s.details.isEmpty()
-                    ? "Este sitio aún no se ha verificado. Use «SSL All» para leer su certificado." : s.details;
-            Ui.showText(requireContext(), s.title(), body);
-        });
-        rv.setAdapter(adapter);
+    @Nullable
+    @Override
+    public View onCreateView(
+            @NonNull LayoutInflater inflater,
+            @Nullable ViewGroup parent,
+            @Nullable Bundle savedInstanceState
+    ) {
+        View view = inflater.inflate(R.layout.fragment_list, parent, false);
 
-        v.findViewById(R.id.btnA).setOnClickListener(x -> {
-            StringBuilder sb = new StringBuilder();
-            for (SiteEntry s : SiteStore.load(requireContext())) {
-                sb.append("████ ").append(s.title()).append(" ████\n");
-                sb.append(s.details == null || s.details.isEmpty() ? "(sin verificar)\n" : s.details).append("\n\n");
-            }
-            if (sb.length() == 0) { Ui.toast(requireContext(), "No hay sitios registrados"); return; }
-            Ui.showText(requireContext(), "Todos los certificados", sb.toString());
+        tvSummary = view.findViewById(R.id.tvSummary);
+        tvEmpty = view.findViewById(R.id.tvEmpty);
+        progress = view.findViewById(R.id.progress);
+
+        RecyclerView recyclerView = view.findViewById(R.id.rv);
+        recyclerView.setLayoutManager(
+                new LinearLayoutManager(requireContext())
+        );
+
+        adapter = new Adapter(site -> {
+            Context context = getContext();
+
+            if (context == null) return;
+
+            String body = site.details == null || site.details.isEmpty()
+                    ? "Este sitio aún no se ha verificado. Use «SSL All» para leer su certificado."
+                    : site.details;
+
+            Ui.showText(context, site.title(), body);
         });
-        v.findViewById(R.id.btnB).setOnClickListener(x -> sslAll());
-        return v;
+
+        recyclerView.setAdapter(adapter);
+
+        view.findViewById(R.id.btnA).setOnClickListener(v -> showAllCertificates());
+
+        view.findViewById(R.id.btnB).setOnClickListener(v -> sslAll());
+
+        setBusy(busy);
+
+        return view;
     }
 
-    @Override public void onStart() {
+    @Override
+    public void onStart() {
         super.onStart();
-        ContextCompat.registerReceiver(requireContext(), receiver,
-                new IntentFilter(MonitorService.ACTION_UPDATED), ContextCompat.RECEIVER_NOT_EXPORTED);
+
+        if (!receiverRegistered) {
+            Context context = requireContext();
+
+            ContextCompat.registerReceiver(
+                    context,
+                    receiver,
+                    new IntentFilter(MonitorService.ACTION_UPDATED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+            );
+
+            receiverRegistered = true;
+        }
+
         refresh();
     }
 
-    @Override public void onStop() {
+    @Override
+    public void onStop() {
+        if (receiverRegistered) {
+            try {
+                requireContext().unregisterReceiver(receiver);
+            } catch (Exception ignored) {
+            }
+
+            receiverRegistered = false;
+        }
+
         super.onStop();
-        try { requireContext().unregisterReceiver(receiver); } catch (Exception ignored) {}
     }
 
+    @Override
+    public void onDestroyView() {
+        if (adapter != null) {
+            adapter.set(new ArrayList<>());
+        }
+
+        adapter = null;
+        tvSummary = null;
+        tvEmpty = null;
+        progress = null;
+
+        super.onDestroyView();
+    }
+
+    /**
+     * Muestra los detalles de todos los certificados.
+     */
+    private void showAllCertificates() {
+        Context context = getContext();
+
+        if (context == null) return;
+
+        List<SiteEntry> sites = SiteStore.load(context);
+
+        if (sites.isEmpty()) {
+            Ui.toast(context, "No hay sitios registrados");
+            return;
+        }
+
+        StringBuilder builder = new StringBuilder();
+
+        for (SiteEntry site : sites) {
+            builder.append("████ ")
+                    .append(site.title())
+                    .append(" ████\n");
+
+            builder.append(
+                    site.details == null || site.details.isEmpty()
+                            ? "(sin verificar)\n"
+                            : site.details
+            );
+
+            builder.append("\n\n");
+        }
+
+        Ui.showText(context, "Todos los certificados", builder.toString());
+    }
+
+    /**
+     * Ejecuta una comprobación SSL de todos los sitios.
+     */
     private void sslAll() {
         if (busy) return;
-        final Context c = requireContext().getApplicationContext();
-        if (SiteStore.load(c).isEmpty()) { Ui.toast(c, "No hay sitios registrados"); return; }
+
+        Context context = getContext();
+
+        if (context == null) return;
+
+        final Context appContext = context.getApplicationContext();
+
+        if (SiteStore.load(appContext).isEmpty()) {
+            Ui.toast(context, "No hay sitios registrados");
+            return;
+        }
+
         busy = true;
-        progress.setVisibility(View.VISIBLE);
-        Bg.IO.execute(() -> {
-            CheckRunner.runAll(c, false, true, false, null);
-            Bg.MAIN.post(() -> {
-                busy = false;
-                if (progress != null) progress.setVisibility(View.GONE);
-                refresh();
+        setBusy(true);
+
+        try {
+            Bg.IO.execute(() -> {
+                String failure = null;
+
+                try {
+                    CheckRunner.runAll(
+                            appContext,
+                            false,
+                            true,
+                            false,
+                            null
+                    );
+
+                } catch (Exception e) {
+                    failure = e.getMessage();
+
+                    if (failure == null || failure.trim().isEmpty()) {
+                        failure = e.getClass().getSimpleName();
+                    }
+
+                } finally {
+                    final String error = failure;
+
+                    Bg.MAIN.post(() -> finishSslCheck(error));
+                }
             });
-        });
+
+        } catch (RuntimeException e) {
+            busy = false;
+            setBusy(false);
+
+            if (getContext() != null) {
+                Ui.toast(
+                        requireContext(),
+                        "No se pudo iniciar la comprobación"
+                );
+            }
+        }
     }
 
-    private void refresh() {
+    /**
+     * Finaliza la comprobación en el hilo principal.
+     */
+    private void finishSslCheck(String error) {
+        busy = false;
+
         if (!isAdded() || getView() == null) return;
-        List<SiteEntry> l = SiteStore.load(requireContext());
-        adapter.set(l);
-        int withCert = 0;
-        for (SiteEntry s : l) if (s.hasCert) withCert++;
-        tvSummary.setText("Certificados leídos: " + withCert + " de " + l.size() + " sitios");
-        tvEmpty.setVisibility(l.isEmpty() ? View.VISIBLE : View.GONE);
-        tvEmpty.setText("No hay sitios. Agréguelos en la pestaña Monitoreo.");
+
+        setBusy(false);
+        refresh();
+
+        if (error != null && !error.isEmpty()) {
+            Context context = getContext();
+
+            if (context != null) {
+                Ui.toast(
+                        context,
+                        "Error durante la comprobación: " + error
+                );
+            }
+        }
     }
 
+    private void setBusy(boolean value) {
+        if (progress != null) {
+            progress.setVisibility(value ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * Actualiza la lista desde el almacenamiento.
+     */
+    private void refresh() {
+        if (!isAdded() || getView() == null || adapter == null) {
+            return;
+        }
+
+        Context context = getContext();
+
+        if (context == null) return;
+
+        List<SiteEntry> sites = SiteStore.load(context);
+
+        adapter.set(sites);
+
+        int withCert = 0;
+
+        for (SiteEntry site : sites) {
+            if (site.hasCert) {
+                withCert++;
+            }
+        }
+
+        if (tvSummary != null) {
+            tvSummary.setText(
+                    "Certificados leídos: "
+                            + withCert
+                            + " de "
+                            + sites.size()
+                            + " sitios"
+            );
+        }
+
+        if (tvEmpty != null) {
+            tvEmpty.setVisibility(
+                    sites.isEmpty() ? View.VISIBLE : View.GONE
+            );
+
+            tvEmpty.setText(
+                    "No hay sitios. Agréguelos en la pestaña Monitoreo."
+            );
+        }
+    }
+
+    /**
+     * Adaptador de certificados.
+     */
     static class Adapter extends RecyclerView.Adapter<Adapter.VH> {
-        interface Click { void on(SiteEntry s); }
+
+        interface Click {
+            void on(SiteEntry site);
+        }
+
         private final List<SiteEntry> items = new ArrayList<>();
         private final Click click;
 
-        Adapter(Click c) { click = c; }
-
-        void set(List<SiteEntry> l) { items.clear(); items.addAll(l); notifyDataSetChanged(); }
-
-        @NonNull @Override public VH onCreateViewHolder(@NonNull ViewGroup p, int t) {
-            return new VH(LayoutInflater.from(p.getContext()).inflate(R.layout.item_cert, p, false));
+        Adapter(Click click) {
+            this.click = click;
         }
 
-        @Override public void onBindViewHolder(@NonNull VH h, int i) {
-            final SiteEntry s = items.get(i);
-            int color = Ui.statusColor(h.itemView.getContext(), s.status);
-            h.tvHost.setText(s.title());
-            h.ivStatus.setColorFilter(color);
-            h.tvDays.setTextColor(color);
-            h.tvDays.setText(s.hasCert ? (s.daysLeft < 0 ? "Vencido" : s.daysLeft + " días") : Ui.statusLabel(s.status));
-            StringBuilder b = new StringBuilder();
-            if (s.hasCert) {
-                b.append("Sujeto: ").append(s.subject).append('\n');
-                b.append("Emisor: ").append(s.issuer).append('\n');
-                b.append("Válido: ").append(Fmt.day(s.notBefore)).append(" → ").append(Fmt.day(s.notAfter)).append('\n');
-                b.append("Estado: ").append(Ui.statusLabel(s.status));
-                if (!s.error.isEmpty()) b.append(" — ").append(s.error);
-            } else {
-                b.append(s.error.isEmpty() ? "Sin verificar" : s.error);
+        void set(List<SiteEntry> sites) {
+            items.clear();
+
+            if (sites != null) {
+                items.addAll(sites);
             }
-            h.tvBody.setText(b.toString());
-            h.itemView.setOnClickListener(v -> click.on(s));
+
+            notifyDataSetChanged();
         }
 
-        @Override public int getItemCount() { return items.size(); }
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(
+                @NonNull ViewGroup parent,
+                int viewType
+        ) {
+            View view = LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_cert, parent, false);
+
+            return new VH(view);
+        }
+
+        @Override
+        public void onBindViewHolder(
+                @NonNull VH holder,
+                int position
+        ) {
+            final SiteEntry site = items.get(position);
+
+            int color = Ui.statusColor(
+                    holder.itemView.getContext(),
+                    site.status
+            );
+
+            holder.tvHost.setText(site.title());
+
+            holder.ivStatus.setColorFilter(color);
+
+            holder.tvDays.setTextColor(color);
+
+            holder.tvDays.setText(
+                    site.hasCert
+                            ? (site.daysLeft < 0
+                                ? "Vencido"
+                                : site.daysLeft + " días")
+                            : Ui.statusLabel(site.status)
+            );
+
+            StringBuilder builder = new StringBuilder();
+
+            if (site.hasCert) {
+                builder.append("Sujeto: ")
+                        .append(safe(site.subject))
+                        .append('\n');
+
+                builder.append("Emisor: ")
+                        .append(safe(site.issuer))
+                        .append('\n');
+
+                builder.append("Válido: ")
+                        .append(Fmt.day(site.notBefore))
+                        .append(" → ")
+                        .append(Fmt.day(site.notAfter))
+                        .append('\n');
+
+                builder.append("Estado: ")
+                        .append(Ui.statusLabel(site.status));
+
+                if (site.error != null && !site.error.isEmpty()) {
+                    builder.append(" — ").append(site.error);
+                }
+
+            } else {
+                builder.append(
+                        site.error == null || site.error.isEmpty()
+                                ? "Sin verificar"
+                                : site.error
+                );
+            }
+
+            holder.tvBody.setText(builder.toString());
+
+            holder.itemView.setOnClickListener(v -> {
+                if (click != null) {
+                    click.on(site);
+                }
+            });
+        }
+
+        private static String safe(String value) {
+            return value == null ? "" : value;
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
 
         static class VH extends RecyclerView.ViewHolder {
-            final TextView tvHost, tvDays, tvBody;
+
+            final TextView tvHost;
+            final TextView tvDays;
+            final TextView tvBody;
             final ImageView ivStatus;
-            VH(View v) {
-                super(v);
-                tvHost = v.findViewById(R.id.tvHost);
-                tvDays = v.findViewById(R.id.tvDays);
-                tvBody = v.findViewById(R.id.tvBody);
-                ivStatus = v.findViewById(R.id.ivStatus);
+
+            VH(View view) {
+                super(view);
+
+                tvHost = view.findViewById(R.id.tvHost);
+                tvDays = view.findViewById(R.id.tvDays);
+                tvBody = view.findViewById(R.id.tvBody);
+                ivStatus = view.findViewById(R.id.ivStatus);
             }
         }
     }
