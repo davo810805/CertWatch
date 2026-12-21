@@ -1353,7 +1353,7 @@ public class ToolActivity extends AppCompatActivity {
 
             paint.setColor(Color.BLACK);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 1.5f));
+            paint.setStrokeWidth(Ui.dp(getContext(), 2));
 
             canvas.drawRoundRect(
                     base,
