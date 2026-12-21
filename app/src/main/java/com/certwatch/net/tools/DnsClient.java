@@ -12,7 +12,6 @@ import java.net.IDN;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -222,8 +221,6 @@ final class DnsClient {
 
             while (true) {
 
-                // Es necesario restaurar la capacidad del paquete
-                // antes de cada recepción.
                 incoming.setLength(buffer.length);
 
                 socket.receive(incoming);
@@ -281,10 +278,6 @@ final class DnsClient {
         return result;
     }
 
-    /**
-     * Conserva el identificador de zona IPv6.
-     * Es necesario para servidores link-local como fe80::1%wlan0.
-     */
     private static InetAddress resolveNumericServer(
             String server
     ) throws IOException {
@@ -295,7 +288,6 @@ final class DnsClient {
             );
         }
 
-        // No eliminar el sufijo %interfaz de IPv6.
         String address = server.trim();
 
         if (!NetUtil.isIp(address)) {
@@ -317,7 +309,7 @@ final class DnsClient {
     private static boolean matchesResponseId(
             byte[] message,
             int expectedId
-    ) {
+    ) throws IOException {
 
         return message != null
                 && message.length >= 2
@@ -451,9 +443,6 @@ final class DnsClient {
 
         String[] labels = ascii.split("\\.", -1);
 
-        // Longitud real del nombre DNS codificado:
-        // cada etiqueta ocupa un byte de longitud más sus datos,
-        // y el nombre termina con un byte cero.
         int wireLength = 1;
 
         for (String label : labels) {
@@ -491,15 +480,12 @@ final class DnsClient {
         output.write((id >> 8) & 255);
         output.write(id & 255);
 
-        // Flags: consulta estándar con RD.
         output.write(0x01);
         output.write(0x00);
 
-        // QDCOUNT = 1.
         output.write(0);
         output.write(1);
 
-        // ANCOUNT, NSCOUNT y ARCOUNT = 0.
         output.write(0);
         output.write(0);
         output.write(0);
@@ -525,11 +511,9 @@ final class DnsClient {
 
         output.write(0);
 
-        // QTYPE.
         output.write((type >> 8) & 255);
         output.write(type & 255);
 
-        // QCLASS = IN.
         output.write(0);
         output.write(1);
 
