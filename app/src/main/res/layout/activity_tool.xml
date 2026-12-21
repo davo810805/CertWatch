@@ -98,11 +98,13 @@
             <ScrollView
                 android:id="@+id/scroll"
                 android:layout_width="match_parent"
-                android:layout_height="260dp"
+                android:layout_height="320dp"
                 android:layout_marginTop="8dp"
                 android:background="?attr/colorSurfaceVariant"
                 android:fillViewport="true"
-                android:padding="12dp">
+                android:padding="12dp"
+                android:scrollbars="vertical"
+                android:fadeScrollbars="false">
 
                 <TextView
                     android:id="@+id/tvOut"
