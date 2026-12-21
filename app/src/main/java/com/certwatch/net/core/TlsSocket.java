@@ -1,4 +1,4 @@
-
+```java
 package com.certwatch.net.core;
 
 import java.net.Socket;
@@ -63,13 +63,17 @@ public final class TlsSocket {
             );
         }
 
-        if (raw.isClosed() || !raw.isConnected()
-                || raw.isInputShutdown() || raw.isOutputShutdown()) {
+        if (raw.isClosed()
+                || !raw.isConnected()
+                || raw.isInputShutdown()
+                || raw.isOutputShutdown()) {
 
             throw new IllegalArgumentException(
                     "El socket de origen debe estar conectado y abierto."
             );
         }
+
+        SSLSocket socket = null;
 
         try {
 
@@ -77,43 +81,37 @@ public final class TlsSocket {
                     ? TrustAll.factory()
                     : (SSLSocketFactory) SSLSocketFactory.getDefault();
 
-            SSLSocket socket = (SSLSocket) factory.createSocket(
+            socket = (SSLSocket) factory.createSocket(
                     raw,
                     targetHost,
                     port,
                     true
             );
 
-            try {
+            configureProtocols(socket);
 
-                configureProtocols(socket);
+            if (!diagnosticWithoutValidation) {
 
-                if (!diagnosticWithoutValidation) {
+                SSLParameters parameters = socket.getSSLParameters();
 
-                    SSLParameters parameters = socket.getSSLParameters();
+                // Comprueba que el certificado corresponda al host.
+                parameters.setEndpointIdentificationAlgorithm("HTTPS");
 
-                    // Verifica que el certificado corresponda al host.
-                    parameters.setEndpointIdentificationAlgorithm("HTTPS");
+                socket.setSSLParameters(parameters);
+            }
 
-                    socket.setSSLParameters(parameters);
-                }
+            return socket;
 
-                return socket;
+        } catch (Exception e) {
 
-            } catch (Exception e) {
-
+            if (socket != null) {
                 try {
                     socket.close();
                 } catch (Exception closeError) {
                     e.addSuppressed(closeError);
                 }
-
-                throw e;
             }
 
-        } catch (Exception e) {
-
-            // Evita dejar abierta la conexión TCP si falla TLS.
             try {
                 raw.close();
             } catch (Exception closeError) {
@@ -125,11 +123,12 @@ public final class TlsSocket {
     }
 
     /**
-     * Configura los protocolos TLS modernos disponibles.
+     * Habilita exclusivamente TLS 1.2 y TLS 1.3.
      *
-     * No habilita protocolos obsoletos como SSLv3, TLSv1.0 o TLSv1.1.
+     * Si ninguno está disponible, falla de forma segura.
      */
-    private static void configureProtocols(SSLSocket socket) {
+    private static void configureProtocols(SSLSocket socket)
+            throws IllegalStateException {
 
         String[] supported = socket.getSupportedProtocols();
 
@@ -144,12 +143,16 @@ public final class TlsSocket {
             }
         }
 
-        if (!enabled.isEmpty()) {
+        if (enabled.isEmpty()) {
 
-            socket.setEnabledProtocols(
-                    enabled.toArray(new String[0])
+            throw new IllegalStateException(
+                    "El dispositivo no admite TLS 1.2 ni TLS 1.3."
             );
         }
+
+        socket.setEnabledProtocols(
+                enabled.toArray(new String[0])
+        );
     }
 
     /**
@@ -171,3 +174,4 @@ public final class TlsSocket {
         return false;
     }
 }
+```
