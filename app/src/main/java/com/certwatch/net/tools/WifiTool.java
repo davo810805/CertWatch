@@ -259,36 +259,47 @@ public class WifiTool extends NetTool {
 
         if (wifiInfo != null && wifiInfo.getNetworkId() != -1) {
 
-            String ssid = wifiInfo.getSSID();
+            try {
+                String ssid = wifiInfo.getSSID();
 
-            if (ssid == null || ssid.contains("unknown ssid")) {
-                ssid = "(oculto: compruebe los permisos y la ubicación)";
-            } else {
-                ssid = ssid.replace("\"", "");
-            }
+                if (ssid == null || ssid.contains("unknown ssid")) {
+                    ssid = "(oculto: compruebe los permisos y la ubicación)";
+                } else {
+                    ssid = ssid.replace("\"", "");
+                }
 
-            out.println("SSID:        " + ssid);
-            out.println("BSSID:       " + wifiInfo.getBSSID());
+                out.println("SSID:        " + ssid);
+                out.println("BSSID:       " + wifiInfo.getBSSID());
 
-            int rssi = wifiInfo.getRssi();
+                int rssi = wifiInfo.getRssi();
 
-            out.println(
-                    "Señal:       " + rssi + " dBm  "
-                            + bar(rssi) + "  (" + quality(rssi) + ")"
-            );
+                if (rssi <= -100 || rssi > 0) {
+                    out.println("Señal:       No disponible");
+                } else {
+                    out.println(
+                            "Señal:       " + rssi + " dBm  "
+                                    + bar(rssi) + "  (" + quality(rssi) + ")"
+                    );
+                }
 
-            out.println(
-                    "Velocidad:   enlace "
-                            + wifiInfo.getLinkSpeed() + " Mbps"
-            );
-
-            int frequency = wifiInfo.getFrequency();
-
-            if (frequency > 0) {
                 out.println(
-                        "Frecuencia:  " + frequency + " MHz · "
-                                + band(frequency) + " · canal "
-                                + channelOf(frequency)
+                        "Velocidad:   enlace "
+                                + wifiInfo.getLinkSpeed() + " Mbps"
+                );
+
+                int frequency = wifiInfo.getFrequency();
+
+                if (frequency > 0) {
+                    out.println(
+                            "Frecuencia:  " + frequency + " MHz · "
+                                    + band(frequency) + " · canal "
+                                    + channelOf(frequency)
+                    );
+                }
+
+            } catch (SecurityException e) {
+                out.println(
+                        "Parte de la información de conexión está protegida por Android."
                 );
             }
 
@@ -330,6 +341,7 @@ public class WifiTool extends NetTool {
         out.println("Escaneando redes cercanas…");
 
         final CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] resultsUpdated = {false};
 
         final BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
@@ -337,6 +349,12 @@ public class WifiTool extends NetTool {
                 if (intent != null
                         && WifiManager.SCAN_RESULTS_AVAILABLE_ACTION
                         .equals(intent.getAction())) {
+
+                    resultsUpdated[0] = intent.getBooleanExtra(
+                            WifiManager.EXTRA_RESULTS_UPDATED,
+                            false
+                    );
+
                     latch.countDown();
                 }
             }
@@ -344,17 +362,13 @@ public class WifiTool extends NetTool {
 
         boolean registered = false;
         boolean started = false;
+        boolean scanNotificationReceived = false;
 
         try {
             IntentFilter filter = new IntentFilter(
                     WifiManager.SCAN_RESULTS_AVAILABLE_ACTION
             );
 
-            /*
-             * Se utiliza EXPORTED para recibir el broadcast del sistema
-             * que anuncia la disponibilidad de resultados WiFi.
-             * El receptor solo libera el latch; no procesa datos externos.
-             */
             ContextCompat.registerReceiver(
                     appContext,
                     receiver,
@@ -389,6 +403,7 @@ public class WifiTool extends NetTool {
                             ),
                             TimeUnit.NANOSECONDS
                     )) {
+                        scanNotificationReceived = true;
                         break;
                     }
                 }
@@ -415,10 +430,28 @@ public class WifiTool extends NetTool {
             return;
         }
 
-        if (!started) {
-            out.println(
-                    "(Android limitó el escaneo; se muestran los últimos resultados disponibles)"
-            );
+        boolean freshResults = started
+                && scanNotificationReceived
+                && resultsUpdated[0];
+
+        if (!freshResults) {
+            if (!started) {
+                out.println(
+                        "(Android limitó el escaneo. Se consultarán los últimos resultados almacenados.)"
+                );
+            } else if (!scanNotificationReceived) {
+                out.println(
+                        "(No llegó la confirmación del escaneo en 7 segundos. "
+                                + "Los resultados podrían ser anteriores.)"
+                );
+            } else {
+                out.println(
+                        "(Android no actualizó los resultados. "
+                                + "Se mostrarán los últimos datos almacenados.)"
+                );
+            }
+        } else {
+            out.println("(Resultados actualizados por el último escaneo.)");
         }
 
         // Recuperación de resultados.
@@ -442,7 +475,7 @@ public class WifiTool extends NetTool {
         if (networks.isEmpty()) {
             out.println(
                     "No se encontraron redes. Compruebe que la ubicación "
-                            + "del teléfono esté activada."
+                            + "del teléfono esté activada y que tenga permisos."
             );
             return;
         }
@@ -593,6 +626,11 @@ public class WifiTool extends NetTool {
         out.println(
                 "Consejo: use 5 GHz si su router y dispositivos lo permiten; "
                         + "puede ofrecer más canales y menor congestión."
+        );
+
+        out.println(
+                "Nota: la recomendación cuenta redes detectadas; "
+                        + "no mide directamente la interferencia ni el tráfico."
         );
     }
 }
