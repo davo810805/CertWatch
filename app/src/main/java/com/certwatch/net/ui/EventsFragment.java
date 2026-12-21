@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.certwatch.net.Fmt;
 import com.certwatch.net.R;
 import com.certwatch.net.core.MonitorService;
+import com.certwatch.net.core.ServiceMonitorService;
 import com.certwatch.net.data.EventItem;
 import com.certwatch.net.data.SiteStore;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -28,87 +29,192 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Pestaña "Eventos": bitácora de cambios de estado, alertas y acciones del monitor. */
+/** Pestaña Eventos: historial compartido de SSL y servicios de red. */
 public class EventsFragment extends Fragment {
-    private TextView tvSummary, tvEmpty;
+
+    private TextView tvSummary;
+    private TextView tvEmpty;
     private Adapter adapter;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { refresh(); }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refresh();
+        }
     };
 
-    @Nullable @Override
-    public View onCreateView(@NonNull LayoutInflater inf, @Nullable ViewGroup parent, @Nullable Bundle b) {
-        View v = inf.inflate(R.layout.fragment_events, parent, false);
-        tvSummary = v.findViewById(R.id.tvSummary);
-        tvEmpty = v.findViewById(R.id.tvEmpty);
-        RecyclerView rv = v.findViewById(R.id.rv);
-        rv.setLayoutManager(new LinearLayoutManager(requireContext()));
+    @Nullable
+    @Override
+    public View onCreateView(
+            @NonNull LayoutInflater inflater,
+            @Nullable ViewGroup parent,
+            @Nullable Bundle savedInstanceState) {
+
+        View view = inflater.inflate(
+                R.layout.fragment_events,
+                parent,
+                false
+        );
+
+        tvSummary = view.findViewById(R.id.tvSummary);
+        tvEmpty = view.findViewById(R.id.tvEmpty);
+
+        RecyclerView recyclerView = view.findViewById(R.id.rv);
+
+        recyclerView.setLayoutManager(
+                new LinearLayoutManager(requireContext())
+        );
+
         adapter = new Adapter();
-        rv.setAdapter(adapter);
-        v.findViewById(R.id.btnClear).setOnClickListener(x ->
+        recyclerView.setAdapter(adapter);
+
+        view.findViewById(R.id.btnClear).setOnClickListener(v ->
                 new MaterialAlertDialogBuilder(requireContext())
                         .setTitle("Borrar eventos")
                         .setMessage("¿Eliminar todo el historial de eventos?")
-                        .setPositiveButton("Borrar", (d, w) -> { SiteStore.clearEvents(requireContext()); refresh(); })
+                        .setPositiveButton("Borrar", (dialog, which) -> {
+                            SiteStore.clearEvents(requireContext());
+                            refresh();
+                        })
                         .setNegativeButton("Cancelar", null)
-                        .show());
-        return v;
+                        .show()
+        );
+
+        return view;
     }
 
-    @Override public void onStart() {
+    @Override
+    public void onStart() {
         super.onStart();
-        ContextCompat.registerReceiver(requireContext(), receiver,
-                new IntentFilter(MonitorService.ACTION_UPDATED), ContextCompat.RECEIVER_NOT_EXPORTED);
+
+        Context context = requireContext();
+
+        ContextCompat.registerReceiver(
+                context,
+                receiver,
+                new IntentFilter(MonitorService.ACTION_UPDATED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+        );
+
+        ContextCompat.registerReceiver(
+                context,
+                receiver,
+                new IntentFilter(ServiceMonitorService.ACTION_UPDATED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+        );
+
         refresh();
     }
 
-    @Override public void onStop() {
+    @Override
+    public void onStop() {
+        try {
+            requireContext().unregisterReceiver(receiver);
+        } catch (Exception ignored) {
+        }
+
         super.onStop();
-        try { requireContext().unregisterReceiver(receiver); } catch (Exception ignored) {}
     }
 
     private void refresh() {
-        if (!isAdded() || getView() == null) return;
-        List<EventItem> l = new ArrayList<>(SiteStore.events(requireContext()));
-        Collections.reverse(l); // más reciente primero
-        adapter.set(l);
-        tvSummary.setText("Eventos registrados: " + l.size());
-        tvEmpty.setVisibility(l.isEmpty() ? View.VISIBLE : View.GONE);
+
+        if (!isAdded() || getView() == null || adapter == null) {
+            return;
+        }
+
+        List<EventItem> events = new ArrayList<>(
+                SiteStore.events(requireContext())
+        );
+
+        Collections.reverse(events);
+
+        adapter.set(events);
+
+        tvSummary.setText(
+                "Eventos registrados: " + events.size()
+        );
+
+        tvEmpty.setVisibility(
+                events.isEmpty() ? View.VISIBLE : View.GONE
+        );
     }
 
     static class Adapter extends RecyclerView.Adapter<Adapter.VH> {
+
         private final List<EventItem> items = new ArrayList<>();
 
-        void set(List<EventItem> l) { items.clear(); items.addAll(l); notifyDataSetChanged(); }
-
-        @NonNull @Override public VH onCreateViewHolder(@NonNull ViewGroup p, int t) {
-            return new VH(LayoutInflater.from(p.getContext()).inflate(R.layout.item_event, p, false));
+        void set(List<EventItem> events) {
+            items.clear();
+            items.addAll(events);
+            notifyDataSetChanged();
         }
 
-        @Override public void onBindViewHolder(@NonNull VH h, int i) {
-            EventItem e = items.get(i);
-            Context c = h.itemView.getContext();
-            int res;
-            switch (e.level) {
-                case EventItem.OK: res = R.color.st_ok; break;
-                case EventItem.WARN: res = R.color.st_warn; break;
-                case EventItem.CRIT: res = R.color.st_bad; break;
-                default: res = R.color.st_unknown; break;
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(
+                @NonNull ViewGroup parent,
+                int viewType) {
+
+            View view = LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_event, parent, false);
+
+            return new VH(view);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH holder, int position) {
+
+            EventItem event = items.get(position);
+            Context context = holder.itemView.getContext();
+
+            int colorResource;
+
+            switch (event.level) {
+                case EventItem.OK:
+                    colorResource = R.color.st_ok;
+                    break;
+
+                case EventItem.WARN:
+                    colorResource = R.color.st_warn;
+                    break;
+
+                case EventItem.CRIT:
+                    colorResource = R.color.st_bad;
+                    break;
+
+                default:
+                    colorResource = R.color.st_unknown;
+                    break;
             }
-            h.tvHead.setTextColor(ContextCompat.getColor(c, res));
-            h.tvHead.setText(Fmt.dateTimeSec(e.time) + "  ·  " + e.site);
-            h.tvMsg.setText(e.message);
+
+            holder.tvHead.setTextColor(
+                    ContextCompat.getColor(context, colorResource)
+            );
+
+            holder.tvHead.setText(
+                    Fmt.dateTimeSec(event.time)
+                            + "  ·  "
+                            + event.site
+            );
+
+            holder.tvMsg.setText(event.message);
         }
 
-        @Override public int getItemCount() { return items.size(); }
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
 
         static class VH extends RecyclerView.ViewHolder {
-            final TextView tvHead, tvMsg;
-            VH(View v) {
-                super(v);
-                tvHead = v.findViewById(R.id.tvHead);
-                tvMsg = v.findViewById(R.id.tvMsg);
+
+            final TextView tvHead;
+            final TextView tvMsg;
+
+            VH(View view) {
+                super(view);
+
+                tvHead = view.findViewById(R.id.tvHead);
+                tvMsg = view.findViewById(R.id.tvMsg);
             }
         }
     }
