@@ -28,19 +28,33 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Servicio en primer plano que ejecuta el monitoreo periódico.
- * Usa AlarmManager para programar las verificaciones.
+ * Servicio independiente para el monitoreo periódico SSL.
+ *
+ * Utiliza AlarmManager para programar las comprobaciones
+ * y un único hilo de trabajo para ejecutarlas.
  */
 public class MonitorService extends Service {
 
-    public static final String ACTION_START = "com.certwatch.net.START";
-    public static final String ACTION_PAUSE = "com.certwatch.net.PAUSE";
-    public static final String ACTION_STOP = "com.certwatch.net.STOP";
-    public static final String ACTION_APPLY = "com.certwatch.net.APPLY";
-    public static final String ACTION_TICK = "com.certwatch.net.TICK";
-    public static final String ACTION_UPDATED = "com.certwatch.net.UPDATED";
+    public static final String ACTION_START =
+            "com.certwatch.net.START";
+
+    public static final String ACTION_PAUSE =
+            "com.certwatch.net.PAUSE";
+
+    public static final String ACTION_STOP =
+            "com.certwatch.net.STOP";
+
+    public static final String ACTION_APPLY =
+            "com.certwatch.net.APPLY";
+
+    public static final String ACTION_TICK =
+            "com.certwatch.net.TICK";
+
+    public static final String ACTION_UPDATED =
+            "com.certwatch.net.UPDATED";
 
     private ExecutorService worker;
+
     private volatile Future<?> cycleTask;
 
     private final AtomicBoolean cycleRunning =
@@ -48,45 +62,63 @@ public class MonitorService extends Service {
 
     private volatile boolean destroyed = false;
 
-    // ---------- API estática usada por la interfaz ----------
+    // -------------------------------------------------
+    // API ESTÁTICA
+    // -------------------------------------------------
 
     public static void start(Context c) {
-        if (c == null) return;
 
-        Intent i = new Intent(c, MonitorService.class)
+        if (c == null) {
+            return;
+        }
+
+        Intent intent = new Intent(c, MonitorService.class)
                 .setAction(ACTION_START);
 
-        ContextCompat.startForegroundService(c, i);
+        ContextCompat.startForegroundService(c, intent);
     }
 
     public static void send(Context c, String action) {
-        if (c == null || action == null) return;
+
+        if (c == null || action == null) {
+            return;
+        }
 
         c.startService(
-                new Intent(c, MonitorService.class).setAction(action)
+                new Intent(c, MonitorService.class)
+                        .setAction(action)
         );
     }
 
     public static void notifyUi(Context c) {
-        if (c == null) return;
+
+        if (c == null) {
+            return;
+        }
 
         try {
+
             c.sendBroadcast(
                     new Intent(ACTION_UPDATED)
                             .setPackage(c.getPackageName())
             );
+
         } catch (RuntimeException ignored) {
-            // La actualización visual no debe afectar al servicio.
+            // No afectar el servicio por un error visual.
         }
     }
 
-    // ---------- Ciclo de vida ----------
+    // -------------------------------------------------
+    // CICLO DE VIDA
+    // -------------------------------------------------
 
     @Override
     public void onCreate() {
+
         super.onCreate();
 
         destroyed = false;
+
         worker = Executors.newSingleThreadExecutor();
     }
 
@@ -100,17 +132,31 @@ public class MonitorService extends Service {
 
         destroyed = true;
 
-        cancelAlarm();
         cancelCycle();
 
         if (worker != null) {
             worker.shutdownNow();
         }
 
+        /*
+         * IMPORTANTE:
+         *
+         * Si Android destruye inesperadamente el servicio
+         * mientras el monitor sigue RUNNING, no cancelamos
+         * la alarma que permitirá iniciar el siguiente ciclo.
+         *
+         * Al detener o pausar sí se cancela.
+         */
+
+        if (!Prefs.STATE_RUNNING.equals(Prefs.state(this))) {
+            cancelAlarm();
+        }
+
         super.onDestroy();
     }
 
     private void goForeground(String text) {
+
         ServiceCompat.startForeground(
                 this,
                 Notifier.ID_FOREGROUND,
@@ -119,19 +165,42 @@ public class MonitorService extends Service {
         );
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    private void removeForeground() {
 
-        String action = intent == null ? null : intent.getAction();
+        try {
+            stopForeground(true);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    // -------------------------------------------------
+    // RECEPCIÓN DE ACCIONES
+    // -------------------------------------------------
+
+    @Override
+    public int onStartCommand(
+            Intent intent,
+            int flags,
+            int startId
+    ) {
+
+        String action = intent == null
+                ? null
+                : intent.getAction();
+
         String state = Prefs.state(this);
+
+        // ---------------------------------------------
+        // DETENER
+        // ---------------------------------------------
 
         if (ACTION_STOP.equals(action)) {
 
-            cancelAlarm();
-            cancelCycle();
-
             Prefs.setState(this, Prefs.STATE_STOPPED);
             Prefs.setNextRun(this, 0);
+
+            cancelAlarm();
+            cancelCycle();
 
             SiteStore.addEvent(
                     this,
@@ -140,22 +209,26 @@ public class MonitorService extends Service {
                     "Monitoreo detenido"
             );
 
-            stopForeground(true);
-            stopSelf();
+            removeForeground();
+
             notifyUi(this);
+
+            stopSelf();
 
             return START_NOT_STICKY;
         }
 
+        // ---------------------------------------------
+        // PAUSAR
+        // ---------------------------------------------
+
         if (ACTION_PAUSE.equals(action)) {
-
-            goForeground("Monitoreo en pausa");
-
-            cancelAlarm();
-            cancelCycle();
 
             Prefs.setState(this, Prefs.STATE_PAUSED);
             Prefs.setNextRun(this, 0);
+
+            cancelAlarm();
+            cancelCycle();
 
             SiteStore.addEvent(
                     this,
@@ -164,78 +237,169 @@ public class MonitorService extends Service {
                     "Monitoreo en pausa"
             );
 
+            removeForeground();
+
             notifyUi(this);
 
-            return START_STICKY;
+            stopSelf();
+
+            return START_NOT_STICKY;
         }
+
+        // ---------------------------------------------
+        // INICIAR
+        // ---------------------------------------------
 
         if (ACTION_START.equals(action)) {
 
-            goForeground("Monitoreando certificados SSL…");
+            goForeground(
+                    "Monitoreando certificados SSL…"
+            );
+
+            boolean wasRunning =
+                    Prefs.STATE_RUNNING.equals(state);
 
             Prefs.setState(this, Prefs.STATE_RUNNING);
 
-            SiteStore.addEvent(
-                    this,
-                    EventItem.INFO,
-                    "Monitor",
-                    "Monitoreo iniciado (cada "
-                            + describeInterval(Prefs.intervalMin(this))
-                            + ")"
-            );
+            if (!wasRunning) {
+
+                SiteStore.addEvent(
+                        this,
+                        EventItem.INFO,
+                        "Monitor",
+                        "Monitoreo iniciado (cada "
+                                + describeInterval(
+                                Prefs.intervalMin(this)
+                        )
+                                + ")"
+                );
+            }
+
+            /*
+             * Programamos una alarma antes de iniciar
+             * el trabajo. Así, si Android destruye el
+             * servicio durante la comprobación, queda
+             * prevista otra ejecución.
+             */
+
+            scheduleNext();
 
             runCycleAsync();
 
             return START_STICKY;
         }
 
+        // ---------------------------------------------
+        // APLICAR CAMBIOS DE CONFIGURACIÓN
+        // ---------------------------------------------
+
         if (ACTION_APPLY.equals(action)) {
 
             if (Prefs.STATE_RUNNING.equals(state)) {
-                goForeground("Monitoreando certificados SSL…");
+
+                goForeground(
+                        "Monitoreando certificados SSL…"
+                );
+
                 scheduleNext();
+
                 return START_STICKY;
             }
 
-            if (!Prefs.STATE_PAUSED.equals(state)) {
-                stopSelf();
+            cancelAlarm();
+
+            if (Prefs.STATE_PAUSED.equals(state)) {
+                removeForeground();
+            } else {
+                Prefs.setNextRun(this, 0);
+                removeForeground();
             }
+
+            stopSelf();
 
             return START_NOT_STICKY;
         }
 
-        // ACTION_TICK o reinicio del sistema.
+        // ---------------------------------------------
+        // TICK O RESTAURACIÓN DEL SERVICIO
+        // ---------------------------------------------
+
         if (Prefs.STATE_RUNNING.equals(state)) {
 
-            goForeground("Monitoreando certificados SSL…");
+            goForeground(
+                    "Monitoreando certificados SSL…"
+            );
 
             if (ACTION_TICK.equals(action)) {
+
+                /*
+                 * Programar primero el siguiente ciclo.
+                 */
+
+                scheduleNext();
+
                 runCycleAsync();
+
             } else {
+
+                /*
+                 * Reinicio del servicio o acción desconocida.
+                 */
+
                 scheduleNext();
             }
 
             return START_STICKY;
         }
 
+        // ---------------------------------------------
+        // ESTADO PAUSADO
+        // ---------------------------------------------
+
         if (Prefs.STATE_PAUSED.equals(state)) {
-            goForeground("Monitoreo en pausa");
-            return START_STICKY;
+
+            cancelAlarm();
+
+            Prefs.setNextRun(this, 0);
+
+            removeForeground();
+
+            stopSelf();
+
+            return START_NOT_STICKY;
         }
 
+        // ---------------------------------------------
+        // ESTADO DETENIDO
+        // ---------------------------------------------
+
+        cancelAlarm();
+
+        Prefs.setNextRun(this, 0);
+
+        removeForeground();
+
         stopSelf();
+
         return START_NOT_STICKY;
     }
 
-    // ---------- Ejecución del monitoreo ----------
+    // -------------------------------------------------
+    // EJECUCIÓN DEL MONITOREO
+    // -------------------------------------------------
 
     private void runCycleAsync() {
 
-        if (destroyed || worker == null || worker.isShutdown()) {
+        if (destroyed
+                || worker == null
+                || worker.isShutdown()) {
             return;
         }
 
-        // Evitar ciclos simultáneos o duplicados.
+        /*
+         * Evitar ciclos simultáneos.
+         */
+
         if (!cycleRunning.compareAndSet(false, true)) {
             return;
         }
@@ -258,7 +422,7 @@ public class MonitorService extends Service {
                             return null;
                         }
 
-                        int n = CheckRunner.runAll(
+                        int checked = CheckRunner.runAll(
                                 MonitorService.this,
                                 true,
                                 true,
@@ -283,17 +447,18 @@ public class MonitorService extends Service {
 
                         if (sites != null) {
 
-                            for (SiteEntry s : sites) {
+                            for (SiteEntry site : sites) {
 
                                 if (Thread.currentThread().isInterrupted()
                                         || destroyed) {
                                     return null;
                                 }
 
-                                if (s != null
-                                        && s.enabled
-                                        && !SiteEntry.OK.equals(s.status)
-                                        && !SiteEntry.UNKNOWN.equals(s.status)) {
+                                if (site != null
+                                        && site.enabled
+                                        && !SiteEntry.OK.equals(site.status)
+                                        && !SiteEntry.UNKNOWN.equals(site.status)) {
+
                                     alerts++;
                                 }
                             }
@@ -303,27 +468,31 @@ public class MonitorService extends Service {
                                 MonitorService.this,
                                 EventItem.INFO,
                                 "Monitor",
-                                "Ciclo completado: " + n
-                                        + " sitio(s), " + alerts
+                                "Ciclo completado: "
+                                        + checked
+                                        + " sitio(s), "
+                                        + alerts
                                         + " con alerta"
                         );
 
-                    } catch (Exception e) {
+                    } catch (Exception ignored) {
 
-                        // Un error del ciclo no debe derribar el servicio.
+                        // Un error no debe derribar el servicio.
 
                     } finally {
 
                         /*
-                         * Solo la tarea actual puede modificar
-                         * el estado de ejecución del ciclo.
+                         * Solo la tarea vigente puede
+                         * modificar el estado del ciclo.
                          */
+
                         boolean currentTask =
                                 cycleTask == taskHolder[0];
 
                         if (currentTask) {
 
                             cycleTask = null;
+
                             cycleRunning.set(false);
 
                             if (!destroyed
@@ -333,19 +502,29 @@ public class MonitorService extends Service {
 
                                 try {
 
-                                    scheduleNext();
+                                    boolean scheduled = scheduleNext();
+
+                                    long next = Prefs.nextRun(
+                                            MonitorService.this
+                                    );
+
+                                    String nextText = scheduled
+                                            && next > 0
+                                            ? Fmt.time(next)
+                                            : "no disponible";
 
                                     Notifier.updateForeground(
                                             MonitorService.this,
                                             "Última verificación "
-                                                    + Fmt.time(System.currentTimeMillis())
+                                                    + Fmt.time(
+                                                    System.currentTimeMillis()
+                                            )
                                                     + " · próxima "
-                                                    + Fmt.time(Prefs.nextRun(
-                                                    MonitorService.this))
+                                                    + nextText
                                     );
 
                                 } catch (RuntimeException ignored) {
-                                    // Error al programar la siguiente alarma.
+                                    // No derribar el servicio.
                                 }
                             }
                         }
@@ -360,6 +539,7 @@ public class MonitorService extends Service {
         );
 
         taskHolder[0] = task;
+
         cycleTask = task;
 
         try {
@@ -369,83 +549,147 @@ public class MonitorService extends Service {
         } catch (RejectedExecutionException e) {
 
             if (cycleTask == task) {
+
                 cycleTask = null;
+
                 cycleRunning.set(false);
             }
         }
     }
 
+    // -------------------------------------------------
+    // CANCELACIÓN
+    // -------------------------------------------------
+
     private void cancelCycle() {
 
         Future<?> task = cycleTask;
 
+        /*
+         * Invalidar la tarea anterior antes de cancelarla.
+         */
+
+        cycleTask = null;
+
         if (task != null) {
-
-            // Invalidar primero la referencia de la tarea anterior.
-            cycleTask = null;
-
             task.cancel(true);
-
-            cycleRunning.set(false);
         }
+
+        cycleRunning.set(false);
     }
 
-    // ---------- Alarmas ----------
+    // -------------------------------------------------
+    // ALARMAS
+    // -------------------------------------------------
 
     private PendingIntent tickIntent() {
 
-        Intent i = new Intent(this, MonitorService.class)
-                .setAction(ACTION_TICK);
+        Intent intent = new Intent(
+                this,
+                MonitorService.class
+        ).setAction(ACTION_TICK);
 
         return PendingIntent.getService(
                 this,
                 100,
-                i,
+                intent,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE
         );
     }
 
-    private void scheduleNext() {
+    /**
+     * Programa la siguiente ejecución.
+     *
+     * Devuelve true si la alarma pudo programarse.
+     */
+    private boolean scheduleNext() {
 
-        long interval = Math.max(1, Prefs.intervalMin(this));
+        if (!Prefs.STATE_RUNNING.equals(Prefs.state(this))) {
+
+            Prefs.setNextRun(this, 0);
+
+            return false;
+        }
+
+        long interval = Math.max(
+                1,
+                Prefs.intervalMin(this)
+        );
 
         long at = System.currentTimeMillis()
                 + interval * 60_000L;
 
-        Prefs.setNextRun(this, at);
-
-        AlarmManager am = (AlarmManager)
+        AlarmManager manager = (AlarmManager)
                 getSystemService(Context.ALARM_SERVICE);
 
-        if (am != null) {
-            am.setAndAllowWhileIdle(
+        if (manager == null) {
+
+            Prefs.setNextRun(this, 0);
+
+            return false;
+        }
+
+        try {
+
+            manager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     at,
                     tickIntent()
             );
+
+            Prefs.setNextRun(this, at);
+
+            return true;
+
+        } catch (RuntimeException e) {
+
+            Prefs.setNextRun(this, 0);
+
+            SiteStore.addEvent(
+                    this,
+                    EventItem.WARNING,
+                    "Monitor",
+                    "No se pudo programar la próxima verificación"
+            );
+
+            return false;
         }
     }
 
     private void cancelAlarm() {
 
-        AlarmManager am = (AlarmManager)
-                getSystemService(Context.ALARM_SERVICE);
+        try {
 
-        if (am != null) {
-            am.cancel(tickIntent());
+            AlarmManager manager = (AlarmManager)
+                    getSystemService(Context.ALARM_SERVICE);
+
+            if (manager != null) {
+                manager.cancel(tickIntent());
+            }
+
+        } catch (RuntimeException ignored) {
         }
     }
+
+    // -------------------------------------------------
+    // UTILIDADES
+    // -------------------------------------------------
 
     public static String describeInterval(int min) {
 
         if (min < 60) {
-            return min + (min == 1 ? " minuto" : " minutos");
+
+            return min
+                    + (min == 1 ? " minuto" : " minutos");
         }
 
         if (min % 60 == 0) {
-            int h = min / 60;
-            return h + (h == 1 ? " hora" : " horas");
+
+            int hours = min / 60;
+
+            return hours
+                    + (hours == 1 ? " hora" : " horas");
         }
 
         return min + " minutos";
