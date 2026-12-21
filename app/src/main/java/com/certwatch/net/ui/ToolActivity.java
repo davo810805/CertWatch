@@ -1,6 +1,8 @@
+
 package com.certwatch.net.ui;
 
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -24,13 +26,21 @@ import com.certwatch.net.tools.Output;
 import com.certwatch.net.tools.ToolRegistry;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
@@ -46,7 +56,8 @@ public class ToolActivity extends AppCompatActivity {
 
     public static final String EXTRA_TOOL = "tool";
 
-    private static final int MAX_CHARS = 250_000;
+    private static final String EMPTY_RESULT =
+            "Los resultados aparecerán aquí.";
 
     private NetTool tool;
 
@@ -68,12 +79,20 @@ public class ToolActivity extends AppCompatActivity {
 
     private boolean flushScheduled;
 
+    private String exportText;
+
     private final Runnable flushRunnable = this::flush;
 
     private final ActivityResultLauncher<String[]> permLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(),
                     this::onPermissionResult
+            );
+
+    private final ActivityResultLauncher<String> exportLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument("text/plain"),
+                    this::saveExport
             );
 
     @Override
@@ -118,7 +137,6 @@ public class ToolActivity extends AppCompatActivity {
         }
 
         btnRun.setOnClickListener(v -> {
-
             if (running) {
                 stopRun();
             } else {
@@ -126,27 +144,31 @@ public class ToolActivity extends AppCompatActivity {
             }
         });
 
-        findViewById(R.id.btnCopy).setOnClickListener(v -> {
+        findViewById(R.id.btnCopy).setOnClickListener(v ->
+                copyResult(getCurrentResult())
+        );
 
-            if (tvOut.length() == 0) {
-                Ui.toast(this, "No hay salida para copiar");
-            } else {
-                Ui.copy(
-                        this,
-                        tool.title(),
-                        tvOut.getText().toString()
-                );
-            }
-        });
+        findViewById(R.id.btnExport).setOnClickListener(v ->
+                exportResult(getCurrentResult())
+        );
 
         findViewById(R.id.btnClear).setOnClickListener(v -> {
-
             tvOut.setText("");
 
             synchronized (pending) {
                 pending.setLength(0);
+                flushScheduled = false;
             }
+
+            Bg.MAIN.removeCallbacks(flushRunnable);
         });
+
+        // El resultado se abre al tocar su área.
+        // La selección de texto se reserva para la ventana completa.
+        tvOut.setTextIsSelectable(false);
+
+        scroll.setOnClickListener(v -> showFullResult());
+        tvOut.setOnClickListener(v -> showFullResult());
     }
 
     private View buildField(Field field) {
@@ -552,19 +574,8 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
+        // No recortamos el resultado: conservamos toda la salida.
         tvOut.append(chunk);
-
-        if (tvOut.length() > MAX_CHARS) {
-
-            CharSequence text = tvOut.getText();
-
-            tvOut.setText(
-                    text.subSequence(
-                            text.length() - MAX_CHARS / 2,
-                            text.length()
-                    )
-            );
-        }
 
         scroll.post(() -> {
 
@@ -575,6 +586,180 @@ public class ToolActivity extends AppCompatActivity {
                 scroll.fullScroll(View.FOCUS_DOWN);
             }
         });
+    }
+
+    /**
+     * Obtiene tanto el texto ya mostrado como el que
+     * todavía está esperando a ser actualizado en pantalla.
+     */
+    private String getCurrentResult() {
+
+        String visible = tvOut.getText().toString();
+
+        synchronized (pending) {
+
+            if (pending.length() > 0) {
+                visible += pending.toString();
+            }
+        }
+
+        if (visible.equals(EMPTY_RESULT)) {
+            return "";
+        }
+
+        return visible;
+    }
+
+    private void copyResult(String text) {
+
+        if (text == null || text.isEmpty()) {
+            Ui.toast(this, "No hay resultados para copiar");
+            return;
+        }
+
+        Ui.copy(this, tool.title(), text);
+    }
+
+    /**
+     * Muestra el resultado completo en una ventana independiente
+     * con desplazamiento vertical y texto seleccionable.
+     */
+    private void showFullResult() {
+
+        String result = getCurrentResult();
+
+        if (result.isEmpty()) {
+            Ui.toast(this, "Todavía no hay resultados");
+            return;
+        }
+
+        ScrollView dialogScroll = new ScrollView(this);
+        dialogScroll.setFillViewport(true);
+
+        TextView fullText = new TextView(this);
+
+        fullText.setText(result);
+        fullText.setTextSize(13);
+        fullText.setTextColor(
+                getColor(com.google.android.material.R.color.material_on_surface_emphasis_medium)
+        );
+        fullText.setFontFeatureSettings("monospace");
+        fullText.setTextIsSelectable(true);
+        fullText.setPadding(
+                Ui.dp(this, 16),
+                Ui.dp(this, 12),
+                Ui.dp(this, 16),
+                Ui.dp(this, 12)
+        );
+
+        dialogScroll.addView(
+                fullText,
+                new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        int screenHeight =
+                getResources().getDisplayMetrics().heightPixels;
+
+        int dialogHeight = Math.min(
+                Ui.dp(this, 520),
+                (int) (screenHeight * 0.65f)
+        );
+
+        dialogScroll.setLayoutParams(
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dialogHeight
+                )
+        );
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Resultado completo")
+                .setView(dialogScroll)
+                .setNeutralButton("Copiar", (dialog, which) ->
+                        copyResult(result)
+                )
+                .setNegativeButton("Exportar", (dialog, which) ->
+                        exportResult(result)
+                )
+                .setPositiveButton("Cerrar", null)
+                .show();
+    }
+
+    /**
+     * Abre el selector de Android para guardar el resultado
+     * como archivo de texto, sin solicitar permisos generales.
+     */
+    private void exportResult(String text) {
+
+        if (text == null || text.isEmpty()) {
+            Ui.toast(this, "No hay resultados para exportar");
+            return;
+        }
+
+        exportText = text;
+
+        String safeId = tool.id().replaceAll(
+                "[^A-Za-z0-9_-]",
+                "_"
+        );
+
+        String date = new SimpleDateFormat(
+                "yyyyMMdd_HHmmss",
+                Locale.ROOT
+        ).format(new Date());
+
+        String fileName =
+                "CertWatch_" + safeId + "_" + date + ".txt";
+
+        exportLauncher.launch(fileName);
+    }
+
+    private void saveExport(Uri uri) {
+
+        if (uri == null) {
+            exportText = null;
+            return;
+        }
+
+        String content = exportText;
+        exportText = null;
+
+        if (content == null || content.isEmpty()) {
+            Ui.toast(this, "No hay contenido para guardar");
+            return;
+        }
+
+        try (OutputStream outputStream =
+                     getContentResolver().openOutputStream(uri)) {
+
+            if (outputStream == null) {
+                throw new IOException(
+                        "No se pudo abrir el archivo de destino"
+                );
+            }
+
+            try (OutputStreamWriter writer =
+                         new OutputStreamWriter(
+                                 outputStream,
+                                 StandardCharsets.UTF_8
+                         )) {
+
+                writer.write(content);
+                writer.flush();
+            }
+
+            Ui.toast(this, "Resultado exportado correctamente");
+
+        } catch (IOException e) {
+
+            Ui.toast(
+                    this,
+                    "No se pudo guardar el archivo: " + e.getMessage()
+            );
+        }
     }
 
     @Override
