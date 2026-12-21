@@ -28,6 +28,9 @@ import java.util.regex.Pattern;
  * - Consultar registros A, AAAA, MX, NS, TXT,
  *   CNAME, SOA y PTR.
  * - Realizar búsquedas inversas cuando se introduce una IP.
+ *
+ * Conserva los identificadores de interfaz IPv6, necesarios
+ * para servidores DNS link-local como fe80::1%wlan0.
  */
 public class DnsTool extends NetTool {
 
@@ -127,6 +130,9 @@ public class DnsTool extends NetTool {
 
     /**
      * Obtiene un servidor DNS configurado en la red activa.
+     *
+     * Se conserva el identificador de interfaz IPv6 que Android
+     * pueda devolver mediante getHostAddress().
      */
     private static String systemDns(Context context) {
 
@@ -170,6 +176,7 @@ public class DnsTool extends NetTool {
             }
 
             // Si no existe IPv4, utilizar el primer DNS IPv6.
+            // No eliminar el identificador de zona.
             return properties.getDnsServers()
                     .get(0)
                     .getHostAddress();
@@ -181,6 +188,30 @@ public class DnsTool extends NetTool {
     }
 
     /**
+     * Extrae el servidor personalizado sin eliminar
+     * identificadores de interfaz IPv6.
+     */
+    private static String customServer(String value) {
+
+        if (value == null) {
+            return "";
+        }
+
+        String server = value.trim();
+
+        if (server.isEmpty()) {
+            return "";
+        }
+
+        // Permitir IPv6 entre corchetes.
+        if (server.startsWith("[") && server.endsWith("]")) {
+            server = server.substring(1, server.length() - 1).trim();
+        }
+
+        return server;
+    }
+
+    /**
      * Obtiene el servidor seleccionado por el usuario.
      */
     private static String selectedServer(
@@ -188,7 +219,7 @@ public class DnsTool extends NetTool {
             Map<String, String> input
     ) {
 
-        String custom = NetUtil.hostOf(get(input, "custom"));
+        String custom = customServer(get(input, "custom"));
 
         if (!custom.isEmpty()) {
             return custom;
@@ -200,8 +231,7 @@ public class DnsTool extends NetTool {
             return systemDns(context);
         }
 
-        Matcher matcher =
-                SERVER_PATTERN.matcher(selected);
+        Matcher matcher = SERVER_PATTERN.matcher(selected);
 
         if (matcher.find()) {
             return matcher.group(1).trim();
@@ -211,29 +241,59 @@ public class DnsTool extends NetTool {
     }
 
     /**
-     * Valida que el servidor DNS sea una dirección IP.
-     * No se permite un nombre de dominio como servidor,
-     * para evitar depender de otra resolución DNS.
+     * Valida una dirección IP para utilizarla como servidor DNS.
+     *
+     * La dirección original se devuelve sin eliminar el sufijo
+     * %interfaz de IPv6.
      */
     private static String validateServer(String server) {
 
         if (server == null || server.trim().isEmpty()) {
-
             throw new IllegalArgumentException(
                     "No se ha seleccionado un servidor DNS."
             );
         }
 
-        server = NetUtil.stripZone(server.trim());
+        String address = server.trim();
 
-        if (!NetUtil.isIp(server)) {
+        // Se valida la dirección numérica sin zona, pero se conserva
+        // la dirección original para que DnsClient pueda utilizar
+        // correctamente la interfaz indicada.
+        String addressWithoutZone = NetUtil.stripZone(address);
 
+        if (!NetUtil.isIp(addressWithoutZone)) {
             throw new IllegalArgumentException(
                     "El servidor DNS debe ser una dirección IP válida."
             );
         }
 
-        return server;
+        int zonePosition = address.indexOf('%');
+
+        if (zonePosition >= 0) {
+
+            if (!NetUtil.isIpv6(addressWithoutZone)) {
+                throw new IllegalArgumentException(
+                        "El identificador de interfaz solo es válido en IPv6."
+                );
+            }
+
+            String zone = address.substring(zonePosition + 1);
+
+            if (zone.isEmpty()
+                    || zone.contains("%")
+                    || zone.contains("/")
+                    || zone.contains("[")
+                    || zone.contains("]")
+                    || zone.contains(":")
+                    || zone.contains(" ")) {
+
+                throw new IllegalArgumentException(
+                        "Identificador de interfaz IPv6 no válido."
+                );
+            }
+        }
+
+        return address;
     }
 
     @Override
@@ -256,17 +316,24 @@ public class DnsTool extends NetTool {
         );
 
         if (name.isEmpty()) {
-
             throw new IllegalArgumentException(
                     "Ingrese un dominio o una IP."
             );
         }
 
+        // Para una consulta PTR no necesitamos conservar
+        // el identificador de interfaz de la IP introducida.
         String normalizedName = NetUtil.stripZone(name);
 
         // -------------------------------------------------
         // 2. Obtener y validar el servidor DNS.
         // -------------------------------------------------
+
+        String selected = get(input, "server");
+
+        String custom = customServer(
+                get(input, "custom")
+        );
 
         String server = validateServer(
                 selectedServer(context, input)
@@ -274,32 +341,23 @@ public class DnsTool extends NetTool {
 
         String label;
 
-        String custom = NetUtil.hostOf(
-                get(input, "custom")
-        );
-
         if (!custom.isEmpty()) {
 
             label = "personalizado";
 
+        } else if (selected != null
+                && selected.startsWith("Sistema")) {
+
+            label = "sistema";
+
+        } else if (selected == null
+                || selected.trim().isEmpty()) {
+
+            label = "sistema";
+
         } else {
 
-            String selected = get(input, "server");
-
-            if (selected != null
-                    && selected.startsWith("Sistema")) {
-
-                label = "sistema";
-
-            } else if (selected == null
-                    || selected.trim().isEmpty()) {
-
-                label = "sistema";
-
-            } else {
-
-                label = selected;
-            }
+            label = selected;
         }
 
         if (cancelled(out)) {
@@ -343,7 +401,6 @@ public class DnsTool extends NetTool {
 
         } else {
 
-            // Validar el tipo antes de iniciar las consultas.
             DnsClient.typeCode(selectedType);
 
             types.add(selectedType);
@@ -421,10 +478,7 @@ public class DnsTool extends NetTool {
                 if (response.answers.isEmpty()) {
 
                     if (response.rcode == 0) {
-
-                        out.println(
-                                "(sin registros de este tipo)"
-                        );
+                        out.println("(sin registros de este tipo)");
                     }
 
                 } else {
@@ -481,7 +535,6 @@ public class DnsTool extends NetTool {
                 }
 
                 if (response.tc) {
-
                     out.println(
                             "Advertencia: la respuesta recibida "
                                     + "indica truncamiento."
@@ -514,7 +567,6 @@ public class DnsTool extends NetTool {
         }
 
         if (!cancelled(out)) {
-
             out.println("");
             out.println("Consulta DNS finalizada.");
         }
