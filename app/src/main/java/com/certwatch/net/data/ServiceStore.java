@@ -1,3 +1,4 @@
+
 package com.certwatch.net.data;
 
 import android.content.Context;
@@ -9,7 +10,10 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Almacenamiento independiente de los servicios TCP/UDP. */
+/**
+ * Almacenamiento independiente de los servicios TCP/UDP.
+ * No modifica la persistencia del monitoreo SSL.
+ */
 public final class ServiceStore {
 
     private static final String FILE = "certwatch_services";
@@ -29,31 +33,7 @@ public final class ServiceStore {
 
     public static List<ServiceEntry> load(Context c) {
         synchronized (LOCK) {
-            List<ServiceEntry> out = new ArrayList<>();
-
-            try {
-                JSONArray array = new JSONArray(
-                        prefs(c).getString(KEY, "[]")
-                );
-
-                for (int i = 0; i < array.length(); i++) {
-                    JSONObject object = array.optJSONObject(i);
-
-                    if (object == null) {
-                        continue;
-                    }
-
-                    ServiceEntry entry = ServiceEntry.fromJson(object);
-
-                    if (entry != null && entry.isValid()) {
-                        out.add(entry);
-                    }
-                }
-
-            } catch (Exception ignored) {
-            }
-
-            return out;
+            return loadLocked(c);
         }
     }
 
@@ -80,6 +60,7 @@ public final class ServiceStore {
     }
 
     public static boolean add(Context c, ServiceEntry entry) {
+
         if (entry == null || !entry.isValid()) {
             return false;
         }
@@ -97,11 +78,13 @@ public final class ServiceStore {
 
             entries.add(entry);
             saveLocked(c, entries);
+
             return true;
         }
     }
 
     public static boolean update(Context c, ServiceEntry edited) {
+
         if (edited == null || !edited.isValid()) {
             return false;
         }
@@ -119,13 +102,23 @@ public final class ServiceStore {
             }
 
             for (ServiceEntry current : entries) {
+
                 if (current.id.equals(edited.id)) {
+
+                    boolean endpointChanged =
+                            !current.host.equalsIgnoreCase(edited.host)
+                                    || current.port != edited.port
+                                    || !current.protocol.equals(edited.protocol);
+
                     current.name = edited.name;
                     current.host = edited.host;
                     current.port = edited.port;
                     current.protocol = edited.protocol;
 
-                    current.resetResult();
+                    // Solo reinicia estadísticas si cambia el destino.
+                    if (endpointChanged) {
+                        current.resetResult();
+                    }
 
                     saveLocked(c, entries);
                     return true;
@@ -137,10 +130,16 @@ public final class ServiceStore {
     }
 
     public static boolean remove(Context c, String id) {
+
+        if (id == null) {
+            return false;
+        }
+
         synchronized (LOCK) {
             List<ServiceEntry> entries = loadLocked(c);
 
             for (int i = 0; i < entries.size(); i++) {
+
                 if (entries.get(i).id.equals(id)) {
                     entries.remove(i);
                     saveLocked(c, entries);
@@ -152,45 +151,54 @@ public final class ServiceStore {
         }
     }
 
-    
-public static boolean updateResult(Context c, ServiceEntry result) {
-    if (result == null || result.id == null) {
-        return false;
-    }
+    /**
+     * Aplica un resultado únicamente si el servicio
+     * conserva la misma configuración.
+     */
+    public static boolean updateResult(Context c, ServiceEntry result) {
 
-    synchronized (LOCK) {
-        List<ServiceEntry> entries = loadLocked(c);
-
-        for (ServiceEntry current : entries) {
-            if (current.id.equals(result.id)) {
-
-                // Evita aplicar resultados de una configuración anterior.
-                if (!current.host.equalsIgnoreCase(result.host)
-                        || current.port != result.port
-                        || !current.protocol.equals(result.protocol)) {
-                    return false;
-                }
-
-                current.status = result.status;
-                current.responseMs = result.responseMs;
-                current.lastCheck = result.lastCheck;
-                current.checks = result.checks;
-                current.failures = result.failures;
-
-                saveLocked(c, entries);
-                return true;
-            }
+        if (result == null || result.id == null) {
+            return false;
         }
 
-        return false;
+        synchronized (LOCK) {
+            List<ServiceEntry> entries = loadLocked(c);
+
+            for (ServiceEntry current : entries) {
+
+                if (current.id.equals(result.id)) {
+
+                    // Evita aplicar resultados de una configuración anterior.
+                    if (!current.host.equalsIgnoreCase(result.host)
+                            || current.port != result.port
+                            || !current.protocol.equals(result.protocol)) {
+                        return false;
+                    }
+
+                    current.status = result.status;
+                    current.responseMs = result.responseMs;
+                    current.lastCheck = result.lastCheck;
+                    current.checks = result.checks;
+                    current.failures = result.failures;
+
+                    saveLocked(c, entries);
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
-}
+
     public static int intervalSeconds(Context c) {
-        return Math.max(15, Math.min(3600,
-                prefs(c).getInt(KEY_INTERVAL, 60)));
+        return Math.max(
+                15,
+                Math.min(3600, prefs(c).getInt(KEY_INTERVAL, 60))
+        );
     }
 
     public static void setIntervalSeconds(Context c, int seconds) {
+
         int value = Math.max(15, Math.min(3600, seconds));
 
         prefs(c).edit()
@@ -199,6 +207,7 @@ public static boolean updateResult(Context c, ServiceEntry result) {
     }
 
     public static String state(Context c) {
+
         String value = prefs(c).getString(KEY_STATE, "STOPPED");
 
         if ("RUNNING".equals(value)
@@ -211,6 +220,7 @@ public static boolean updateResult(Context c, ServiceEntry result) {
     }
 
     public static void setState(Context c, String state) {
+
         if (!"RUNNING".equals(state)
                 && !"PAUSED".equals(state)
                 && !"STOPPED".equals(state)) {
@@ -223,6 +233,7 @@ public static boolean updateResult(Context c, ServiceEntry result) {
     }
 
     private static List<ServiceEntry> loadLocked(Context c) {
+
         List<ServiceEntry> out = new ArrayList<>();
 
         try {
@@ -231,14 +242,17 @@ public static boolean updateResult(Context c, ServiceEntry result) {
             );
 
             for (int i = 0; i < array.length(); i++) {
+
                 JSONObject object = array.optJSONObject(i);
 
-                if (object != null) {
-                    ServiceEntry entry = ServiceEntry.fromJson(object);
+                if (object == null) {
+                    continue;
+                }
 
-                    if (entry != null && entry.isValid()) {
-                        out.add(entry);
-                    }
+                ServiceEntry entry = ServiceEntry.fromJson(object);
+
+                if (entry != null && entry.isValid()) {
+                    out.add(entry);
                 }
             }
 
