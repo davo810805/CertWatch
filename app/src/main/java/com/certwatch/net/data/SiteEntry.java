@@ -1,15 +1,21 @@
+
 package com.certwatch.net.data;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.net.IDN;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** Un sitio monitoreado y el resultado de su última verificación. */
+/**
+ * Un sitio monitoreado y el resultado de su última verificación.
+ */
 public class SiteEntry {
+
     public static final String UNKNOWN = "UNKNOWN";
     public static final String OK = "OK";
     public static final String WARNING = "WARNING";
@@ -19,9 +25,21 @@ public class SiteEntry {
     public static final String ERROR = "ERROR";
 
     private static final Pattern DOMAIN = Pattern.compile(
-            "^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$");
-    private static final Pattern IPV4 = Pattern.compile("^(\\d{1,3}\\.){3}\\d{1,3}$");
-    private static final Pattern IPV6 = Pattern.compile("^[0-9a-f:]{2,45}$");
+            "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+"
+                    + "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    );
+
+    private static final Pattern IPV4 = Pattern.compile(
+            "^(\\d{1,3}\\.){3}\\d{1,3}$"
+    );
+
+    private static final Pattern IPV6_CHARS = Pattern.compile(
+            "^[0-9a-fA-F:.]+$"
+    );
+
+    private static final Pattern IPV6_ZONE = Pattern.compile(
+            "^[a-zA-Z0-9_.-]+$"
+    );
 
     public String id = UUID.randomUUID().toString();
     public String name = "";
@@ -36,7 +54,7 @@ public class SiteEntry {
     public int daysLeft;
     public String issuer = "", subject = "", details = "", error = "", protocol = "";
 
-    // Resultado de disponibilidad (HTTP)
+    // Resultado de disponibilidad HTTP
     public String reach = "";
     public int httpCode, httpMs;
     public long lastReach;
@@ -47,15 +65,35 @@ public class SiteEntry {
     }
 
     public String title() {
-        return (name == null || name.isEmpty()) ? displayUrl() : name + " (" + displayUrl() + ")";
+        return (name == null || name.isEmpty())
+                ? displayUrl()
+                : name + " (" + displayUrl() + ")";
     }
 
-    /** Copia únicamente los campos de resultado (no la configuración) desde otro objeto. */
+    /**
+     * Copia únicamente los campos de resultado, no la configuración.
+     */
     public void copyResultFrom(SiteEntry o) {
-        status = o.status; hasCert = o.hasCert; notBefore = o.notBefore; notAfter = o.notAfter;
-        lastCheck = o.lastCheck; lastNotify = o.lastNotify; daysLeft = o.daysLeft;
-        issuer = o.issuer; subject = o.subject; details = o.details; error = o.error; protocol = o.protocol;
-        reach = o.reach; httpCode = o.httpCode; httpMs = o.httpMs; lastReach = o.lastReach;
+        if (o == null) return;
+
+        status = o.status;
+        hasCert = o.hasCert;
+        notBefore = o.notBefore;
+        notAfter = o.notAfter;
+        lastCheck = o.lastCheck;
+        lastNotify = o.lastNotify;
+        daysLeft = o.daysLeft;
+
+        issuer = o.issuer;
+        subject = o.subject;
+        details = o.details;
+        error = o.error;
+        protocol = o.protocol;
+
+        reach = o.reach;
+        httpCode = o.httpCode;
+        httpMs = o.httpMs;
+        lastReach = o.lastReach;
     }
 
     public void resetResult() {
@@ -64,24 +102,44 @@ public class SiteEntry {
 
     public JSONObject toJson() throws JSONException {
         JSONObject j = new JSONObject();
-        j.put("id", id); j.put("name", name); j.put("host", host); j.put("port", port);
-        j.put("enabled", enabled); j.put("status", status); j.put("hasCert", hasCert);
-        j.put("notBefore", notBefore); j.put("notAfter", notAfter); j.put("lastCheck", lastCheck);
-        j.put("lastNotify", lastNotify); j.put("daysLeft", daysLeft);
-        j.put("issuer", issuer); j.put("subject", subject); j.put("details", details);
-        j.put("error", error); j.put("protocol", protocol);
-        j.put("reach", reach); j.put("httpCode", httpCode); j.put("httpMs", httpMs);
+
+        j.put("id", id);
+        j.put("name", name);
+        j.put("host", host);
+        j.put("port", port);
+        j.put("enabled", enabled);
+
+        j.put("status", status);
+        j.put("hasCert", hasCert);
+        j.put("notBefore", notBefore);
+        j.put("notAfter", notAfter);
+        j.put("lastCheck", lastCheck);
+        j.put("lastNotify", lastNotify);
+        j.put("daysLeft", daysLeft);
+
+        j.put("issuer", issuer);
+        j.put("subject", subject);
+        j.put("details", details);
+        j.put("error", error);
+        j.put("protocol", protocol);
+
+        j.put("reach", reach);
+        j.put("httpCode", httpCode);
+        j.put("httpMs", httpMs);
         j.put("lastReach", lastReach);
+
         return j;
     }
 
     public static SiteEntry fromJson(JSONObject j) {
         SiteEntry s = new SiteEntry();
+
         s.id = j.optString("id", s.id);
         s.name = j.optString("name", "");
         s.host = j.optString("host", "");
         s.port = j.optInt("port", 443);
         s.enabled = j.optBoolean("enabled", true);
+
         s.status = j.optString("status", UNKNOWN);
         s.hasCert = j.optBoolean("hasCert", false);
         s.notBefore = j.optLong("notBefore", 0);
@@ -89,98 +147,255 @@ public class SiteEntry {
         s.lastCheck = j.optLong("lastCheck", 0);
         s.lastNotify = j.optLong("lastNotify", 0);
         s.daysLeft = j.optInt("daysLeft", 0);
+
         s.issuer = j.optString("issuer", "");
         s.subject = j.optString("subject", "");
         s.details = j.optString("details", "");
         s.error = j.optString("error", "");
         s.protocol = j.optString("protocol", "");
+
         s.reach = j.optString("reach", "");
         s.httpCode = j.optInt("httpCode", 0);
         s.httpMs = j.optInt("httpMs", 0);
         s.lastReach = j.optLong("lastReach", 0);
+
         return s;
     }
 
     /**
-     * Interpreta una línea como URL/dominio. Acepta "https://sitio.com:8443/ruta", "sitio.com",
-     * "1.2.3.4:443", "[::1]:443" y opcionalmente "url,nombre". Devuelve null si no es válida.
+     * Interpreta una línea como URL o dominio.
+     *
+     * Acepta:
+     * https://sitio.com:8443/ruta
+     * sitio.com
+     * 1.2.3.4:443
+     * [::1]:443
+     * y opcionalmente url,nombre.
+     *
+     * Devuelve null si la entrada no es válida.
      */
     public static SiteEntry parse(String raw) {
         if (raw == null) return null;
+
         String s = raw.trim();
+
         if (s.isEmpty() || s.startsWith("#")) return null;
+
         String name = "";
+
         int comma = s.indexOf(',');
         if (comma > 0) {
             name = s.substring(comma + 1).trim();
             s = s.substring(0, comma).trim();
         }
+
         String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("https://")) s = s.substring(8);
-        else if (lower.startsWith("http://")) s = s.substring(7);
+
+        if (lower.startsWith("https://")) {
+            s = s.substring(8);
+        } else if (lower.startsWith("http://")) {
+            s = s.substring(7);
+        }
+
+        // Elimina ruta, parámetros y fragmento.
         int cut = -1;
+
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '/' || c == '?' || c == '#') { cut = i; break; }
-        }
-        if (cut >= 0) s = s.substring(0, cut);
-        int at = s.lastIndexOf('@');
-        if (at >= 0) s = s.substring(at + 1);
 
-        String host = s;
+            if (c == '/' || c == '?' || c == '#') {
+                cut = i;
+                break;
+            }
+        }
+
+        if (cut >= 0) {
+            s = s.substring(0, cut);
+        }
+
+        // Elimina credenciales de URL, si existen.
+        int at = s.lastIndexOf('@');
+        if (at >= 0) {
+            s = s.substring(at + 1);
+        }
+
+        if (s.isEmpty()) return null;
+
+        String host;
         int port = 443;
+
         if (s.startsWith("[")) {
-            int e = s.indexOf(']');
-            if (e < 0) return null;
-            host = s.substring(1, e);
-            String rest = s.substring(e + 1);
-            if (rest.startsWith(":")) {
+            // IPv6 entre corchetes.
+            int end = s.indexOf(']');
+
+            if (end < 0) return null;
+
+            host = s.substring(1, end);
+
+            String rest = s.substring(end + 1);
+
+            if (!rest.isEmpty()) {
+                if (!rest.startsWith(":")) return null;
+
                 port = parsePort(rest.substring(1));
                 if (port < 0) return null;
             }
+
+            if (!isValidIpv6(host)) return null;
+
+            host = normalizeIpv6(host);
+
         } else {
-            int c = s.lastIndexOf(':');
-            if (c >= 0 && s.indexOf(':') == c) {
-                host = s.substring(0, c);
-                port = parsePort(s.substring(c + 1));
+            int firstColon = s.indexOf(':');
+            int lastColon = s.lastIndexOf(':');
+
+            if (firstColon >= 0 && firstColon == lastColon) {
+                // IPv4 o dominio con puerto.
+                host = s.substring(0, lastColon);
+
+                port = parsePort(s.substring(lastColon + 1));
                 if (port < 0) return null;
+
+            } else {
+                // Dominio, IPv4 o IPv6 sin puerto.
+                host = s;
+            }
+
+            if (host.isEmpty()) return null;
+
+            if (host.indexOf(':') >= 0) {
+                // IPv6 sin corchetes y sin puerto.
+                if (!isValidIpv6(host)) return null;
+
+                host = normalizeIpv6(host);
+
+            } else {
+                host = normalizeDomainOrIpv4(host);
+
+                if (host == null || !isValidHost(host)) {
+                    return null;
+                }
             }
         }
-        host = host.trim().toLowerCase(Locale.ROOT);
-        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+
+        SiteEntry entry = new SiteEntry();
+        entry.host = host;
+        entry.port = port;
+        entry.name = name;
+
+        return entry;
+    }
+
+    private static String normalizeDomainOrIpv4(String value) {
+        if (value == null || value.isEmpty()) return null;
+
+        String host = value.trim();
+
+        while (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+
+        if (host.isEmpty()) return null;
+
         try {
-            host = IDN.toASCII(host);
-        } catch (Exception ignored) {
+            return IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES)
+                    .toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
             return null;
         }
-        if (!isValidHost(host)) return null;
-
-        SiteEntry e = new SiteEntry();
-        e.host = host;
-        e.port = port;
-        e.name = name;
-        return e;
     }
 
-    private static boolean isValidHost(String h) {
-        if (h.isEmpty() || h.length() > 253) return false;
-        if (h.equals("localhost")) return true;
-        if (IPV4.matcher(h).matches()) {
-            for (String p : h.split("\\.")) {
-                if (Integer.parseInt(p) > 255) return false;
-            }
+    private static boolean isValidHost(String host) {
+        if (host == null || host.isEmpty() || host.length() > 253) {
+            return false;
+        }
+
+        if (host.equals("localhost")) {
             return true;
         }
-        if (h.indexOf(':') >= 0) {
-            return IPV6.matcher(h).matches();
+
+        if (IPV4.matcher(host).matches()) {
+            String[] parts = host.split("\\.");
+
+            for (String part : parts) {
+                try {
+                    int value = Integer.parseInt(part);
+                    if (value > 255) return false;
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
+
+            return true;
         }
-        return DOMAIN.matcher(h).matches();
+
+        return DOMAIN.matcher(host).matches();
     }
 
-    private static int parsePort(String p) {
+    /**
+     * Valida IPv6 sin realizar consultas DNS.
+     * También admite identificadores de zona, por ejemplo fe80::1%wlan0.
+     */
+    private static boolean isValidIpv6(String host) {
+        if (host == null || host.isEmpty()) return false;
+
+        String address = host;
+
+        int zoneIndex = host.indexOf('%');
+
+        if (zoneIndex >= 0) {
+            if (zoneIndex == 0 || zoneIndex == host.length() - 1) {
+                return false;
+            }
+
+            if (host.indexOf('%', zoneIndex + 1) >= 0) {
+                return false;
+            }
+
+            String zone = host.substring(zoneIndex + 1);
+
+            if (!IPV6_ZONE.matcher(zone).matches()) {
+                return false;
+            }
+
+            address = host.substring(0, zoneIndex);
+        }
+
+        if (address.indexOf(':') < 0
+                || !IPV6_CHARS.matcher(address).matches()) {
+            return false;
+        }
+
         try {
-            int v = Integer.parseInt(p.trim());
-            return (v >= 1 && v <= 65535) ? v : -1;
+            InetAddress parsed = InetAddress.getByName(address);
+            return parsed instanceof Inet6Address;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String normalizeIpv6(String host) {
+        int zoneIndex = host.indexOf('%');
+
+        if (zoneIndex < 0) {
+            return host.toLowerCase(Locale.ROOT);
+        }
+
+        String address = host.substring(0, zoneIndex)
+                .toLowerCase(Locale.ROOT);
+
+        // Conserva el identificador de zona tal como fue escrito.
+        String zone = host.substring(zoneIndex + 1);
+
+        return address + "%" + zone;
+    }
+
+    private static int parsePort(String value) {
+        try {
+            int port = Integer.parseInt(value.trim());
+
+            return (port >= 1 && port <= 65535) ? port : -1;
+
         } catch (NumberFormatException e) {
             return -1;
         }
