@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.content.pm.PackageManager;
@@ -415,7 +414,7 @@ public class ToolActivity extends AppCompatActivity {
 
         MaterialButton clear = new MaterialButton(this);
         clear.setText("Limpiar");
-        clear.setIconResource(R.drawable.ic_clear);
+        clear.setIconResource(R.drawable.ic_delete);
 
         actions.addView(
                 copy,
@@ -901,7 +900,7 @@ public class ToolActivity extends AppCompatActivity {
 
             paint.setColor(color);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 2.5f));
+            paint.setStrokeWidth(Ui.dp(getContext(), 2));
             paint.setStrokeCap(Paint.Cap.ROUND);
 
             float baseTop = top + bulbHeight - Ui.dp(getContext(), 1);
