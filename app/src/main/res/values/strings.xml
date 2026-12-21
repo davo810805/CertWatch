@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+
+    <!-- Contenido original de GitHub: conservado -->
     <string name="app_name">CertWatch</string>
     <string name="nav_monitor">Monitoreo</string>
     <string name="nav_certs">Certificados</string>
@@ -7,4 +9,52 @@
     <string name="nav_events">Eventos</string>
     <string name="nav_tools">Redes</string>
     <string name="nav_services">Servicio</string>
+
+    <!-- Descripción -->
+    <string name="app_description">Monitorización y diagnóstico de seguridad de red</string>
+
+    <!-- Pestañas adicionales -->
+    <string name="tab_certs">Certificados</string>
+    <string name="tab_verify">Verificar SSL</string>
+    <string name="tab_events">Eventos</string>
+    <string name="tab_monitor">Monitor</string>
+    <string name="tab_tools">Herramientas</string>
+
+    <!-- Herramientas de red -->
+    <string name="tools_title">Herramientas de red</string>
+    <string name="tools_description">Utilidades de diagnóstico y administración de redes</string>
+
+    <!-- Acciones -->
+    <string name="action_run">Ejecutar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_clear">Limpiar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_close">Cerrar</string>
+
+    <!-- Estados -->
+    <string name="status_ok">Correcto</string>
+    <string name="status_warning">Advertencia</string>
+    <string name="status_error">Error</string>
+    <string name="status_running">Ejecutando…</string>
+    <string name="status_stopped">Detenido</string>
+
+    <!-- Diagnóstico de correo -->
+    <string name="email_relay_title">Diagnóstico de correo</string>
+    <string name="email_relay_description">Comprueba servidores SMTP, TLS, registros DNS y configuración de correo.</string>
+    <string name="email_relay_host">Servidor SMTP</string>
+    <string name="email_relay_port">Puerto SMTP</string>
+    <string name="email_relay_domain">Dominio</string>
+    <string name="email_relay_dns">Servidor DNS</string>
+    <string name="email_relay_dkim_selector">Selector DKIM</string>
+    <string name="email_relay_sender">Remitente de prueba</string>
+    <string name="email_relay_recipient">Destinatario de prueba</string>
+    <string name="email_relay_ehlo">Identificación EHLO</string>
+    <string name="email_relay_timeout">Tiempo de espera</string>
+
+    <!-- Mensajes generales -->
+    <string name="permission_required">Se necesita autorización para realizar esta operación.</string>
+    <string name="operation_cancelled">Operación cancelada.</string>
+    <string name="no_results">No hay resultados disponibles.</string>
+
 </resources>
