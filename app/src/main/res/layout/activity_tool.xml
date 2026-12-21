@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -86,6 +87,14 @@
                     app:iconGravity="textStart" />
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnExport"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Exportar" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnClear"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
@@ -104,7 +113,9 @@
                 android:fillViewport="true"
                 android:padding="12dp"
                 android:scrollbars="vertical"
-                android:fadeScrollbars="false">
+                android:fadeScrollbars="false"
+                android:clickable="true"
+                android:focusable="true">
 
                 <TextView
                     android:id="@+id/tvOut"
@@ -117,6 +128,17 @@
                     android:text="Los resultados aparecerán aquí." />
 
             </ScrollView>
+
+            <TextView
+                android:id="@+id/tvResultHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingTop="8dp"
+                android:paddingBottom="4dp"
+                android:text="Toca el resultado para verlo completo"
+                android:textColor="?attr/colorPrimary"
+                android:textSize="12sp" />
 
         </LinearLayout>
 
