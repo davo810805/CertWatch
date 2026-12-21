@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import java.io.ByteArrayOutputStream;
@@ -5,6 +6,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.IDN;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
@@ -19,9 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Comprobador DNSBL para CertWatch.
  *
- * Consulta listas negras mediante DNS directo.
- * No utiliza scraping ni dependencias externas.
- *
+ * Consultas DNS directas, sin scraping ni dependencias externas.
  * Compatible con Java 8 y Android API 24+.
  */
 public final class DnsblChecker {
@@ -30,10 +30,12 @@ public final class DnsblChecker {
 
     private static final int DNS_PORT = 53;
     private static final int DNS_TYPE_A = 1;
+    private static final int DNS_TYPE_CNAME = 5;
     private static final int DNS_TYPE_MX = 15;
     private static final int DNS_CLASS_IN = 1;
 
     private static final int MAX_ADDRESSES = 8;
+    private static final int MAX_CNAME_DEPTH = 5;
 
     private DnsblChecker() {
     }
@@ -44,12 +46,6 @@ public final class DnsblChecker {
         INCONCLUSIVE
     }
 
-    /**
-     * Listas DNSBL consultadas.
-     *
-     * No se incluyen listas que requieran claves,
-     * autenticación o condiciones especiales.
-     */
     private static final Blacklist[] BLACKLISTS = {
             new Blacklist("SpamCop", "bl.spamcop.net"),
             new Blacklist("PSBL", "psbl.surriel.com"),
@@ -180,7 +176,7 @@ public final class DnsblChecker {
                 out.append("--------------\n");
 
                 for (String ip : addresses) {
-                    out.append("• ").append(ip).append('\n');
+                    out.append("- ").append(ip).append('\n');
                 }
 
                 out.append('\n');
@@ -191,9 +187,8 @@ public final class DnsblChecker {
             out.append("En lista negra: ").append(listed).append('\n');
             out.append("No en lista negra: ").append(notListed).append('\n');
             out.append("No concluyente: ").append(inconclusive).append('\n');
-            out.append('\n');
 
-            out.append("RESULTADOS POR PROVEEDOR\n");
+            out.append("\nRESULTADOS POR PROVEEDOR\n");
             out.append("------------------------\n");
 
             for (Entry entry : entries) {
@@ -224,8 +219,12 @@ public final class DnsblChecker {
             out.append("-----------\n");
             out.append(getSummary()).append('\n');
 
-            out.append("\nNota: cada resultado corresponde a una IP y a un proveedor.");
+            out.append("\nIMPORTANTE\n");
+            out.append("Cada resultado corresponde a una IP y un proveedor.");
             out.append("\nUna consulta fallida nunca se considera un resultado negativo.");
+            out.append("\nLas listas consultadas no representan todas las DNSBL existentes.");
+            out.append("\nAlgunos proveedores restringen consultas desde resolvers públicos.");
+            out.append("\nUn resultado negativo no garantiza que una IP esté libre de bloqueos.");
 
             return out.toString();
         }
@@ -233,10 +232,6 @@ public final class DnsblChecker {
 
     /**
      * Ejecuta la comprobación.
-     *
-     * @param target IP IPv4 o dominio que se desea comprobar.
-     * @param resolver Servidor DNS, por ejemplo 8.8.8.8.
-     * @param timeoutMs Tiempo máximo de espera por consulta.
      */
     public static Result check(
             String target,
@@ -256,7 +251,15 @@ public final class DnsblChecker {
             timeoutMs = 5000;
         }
 
+        timeoutMs = Math.min(timeoutMs, 15000);
+
         String cleanTarget = normalizeTarget(target);
+
+        if (!isIPv4(cleanTarget) && !isValidDomain(cleanTarget)) {
+            throw new IllegalArgumentException(
+                    "La IP o el dominio introducido no es válido."
+            );
+        }
 
         InetAddress dnsServer = InetAddress.getByName(resolver.trim());
 
@@ -264,11 +267,8 @@ public final class DnsblChecker {
         List<Entry> entries = new ArrayList<>();
 
         if (isIPv4(cleanTarget)) {
-
             addresses.add(cleanTarget);
-
         } else {
-
             discoverDomainAddresses(
                     cleanTarget,
                     dnsServer,
@@ -278,9 +278,23 @@ public final class DnsblChecker {
         }
 
         if (addresses.isEmpty()) {
-            throw new IOException(
-                    "No se pudieron obtener direcciones IPv4 para: "
-                            + cleanTarget
+
+            for (Blacklist blacklist : BLACKLISTS) {
+                entries.add(new Entry(
+                        blacklist.name,
+                        blacklist.zone,
+                        "No resuelta",
+                        Status.INCONCLUSIVE,
+                        "",
+                        "No se pudo obtener una dirección IPv4 para consultar esta lista."
+                ));
+            }
+
+            return new Result(
+                    cleanTarget,
+                    resolver.trim(),
+                    addresses,
+                    entries
             );
         }
 
@@ -288,14 +302,12 @@ public final class DnsblChecker {
 
             for (Blacklist blacklist : BLACKLISTS) {
 
-                Entry entry = checkBlacklist(
+                entries.add(checkBlacklist(
                         ip,
                         blacklist,
                         dnsServer,
                         timeoutMs
-                );
-
-                entries.add(entry);
+                ));
             }
         }
 
@@ -314,11 +326,9 @@ public final class DnsblChecker {
             int timeoutMs
     ) {
 
-        String query;
-
         try {
 
-            query = reverseIPv4(ip) + "." + blacklist.zone;
+            String query = reverseIPv4(ip) + "." + blacklist.zone;
 
             DnsResponse response = dnsQuery(
                     query,
@@ -334,7 +344,7 @@ public final class DnsblChecker {
                         ip,
                         Status.NOT_LISTED,
                         "NXDOMAIN",
-                        "La dirección no aparece en esta lista."
+                        "El servidor DNS respondió que el registro consultado no existe. Algunos resolvers públicos pueden alterar las respuestas DNSBL."
                 );
             }
 
@@ -352,7 +362,6 @@ public final class DnsblChecker {
             List<String> answers = response.ipAnswers();
 
             if (answers.isEmpty()) {
-
                 return new Entry(
                         blacklist.name,
                         blacklist.zone,
@@ -435,62 +444,59 @@ public final class DnsblChecker {
     }
 
     /**
-     * Obtiene la IP del dominio y las IP de sus servidores MX.
+     * Obtiene las direcciones A del dominio y de sus servidores MX.
+     * También sigue registros CNAME con un límite de profundidad.
      */
     private static void discoverDomainAddresses(
             String domain,
             InetAddress resolver,
             int timeoutMs,
             List<String> addresses
-    ) throws IOException {
+    ) {
 
         Set<String> found = new LinkedHashSet<>();
 
-        DnsResponse domainA = dnsQuery(
-                domain,
-                DNS_TYPE_A,
-                resolver,
-                timeoutMs
-        );
-
-        if (domainA.rcode == 0) {
-            found.addAll(domainA.ipAnswers());
+        try {
+            resolveA(domain, resolver, timeoutMs, found, 0);
+        } catch (Exception ignored) {
+            // Se continúa intentando obtener las direcciones de los MX.
         }
 
-        DnsResponse mxResponse = dnsQuery(
-                domain,
-                DNS_TYPE_MX,
-                resolver,
-                timeoutMs
-        );
+        try {
 
-        if (mxResponse.rcode == 0) {
+            DnsResponse mxResponse = dnsQuery(
+                    domain,
+                    DNS_TYPE_MX,
+                    resolver,
+                    timeoutMs
+            );
 
-            List<String> mxHosts = mxResponse.mxAnswers();
+            if (mxResponse.rcode == 0) {
 
-            for (String mxHost : mxHosts) {
+                List<String> mxHosts = mxResponse.mxAnswers();
 
-                if (found.size() >= MAX_ADDRESSES) {
-                    break;
-                }
+                for (String mxHost : mxHosts) {
 
-                try {
-
-                    DnsResponse mxA = dnsQuery(
-                            mxHost,
-                            DNS_TYPE_A,
-                            resolver,
-                            timeoutMs
-                    );
-
-                    if (mxA.rcode == 0) {
-                        found.addAll(mxA.ipAnswers());
+                    if (found.size() >= MAX_ADDRESSES) {
+                        break;
                     }
 
-                } catch (Exception ignored) {
-                    // Un MX que no se pueda resolver no se considera limpio.
+                    try {
+                        resolveA(
+                                mxHost,
+                                resolver,
+                                timeoutMs,
+                                found,
+                                0
+                        );
+                    } catch (Exception ignored) {
+                        // Un MX sin resolución no se considera limpio.
+                    }
                 }
             }
+
+        } catch (Exception ignored) {
+            // Se conservan las direcciones A que se hayan podido obtener.
         }
 
         for (String ip : found) {
@@ -505,11 +511,61 @@ public final class DnsblChecker {
         }
     }
 
+    private static void resolveA(
+            String hostname,
+            InetAddress resolver,
+            int timeoutMs,
+            Set<String> found,
+            int depth
+    ) throws IOException {
+
+        if (depth > MAX_CNAME_DEPTH || found.size() >= MAX_ADDRESSES) {
+            return;
+        }
+
+        DnsResponse response = dnsQuery(
+                hostname,
+                DNS_TYPE_A,
+                resolver,
+                timeoutMs
+        );
+
+        if (response.rcode != 0) {
+            return;
+        }
+
+        for (String ip : response.ipAnswers()) {
+            if (isIPv4(ip)) {
+                found.add(ip);
+
+                if (found.size() >= MAX_ADDRESSES) {
+                    return;
+                }
+            }
+        }
+
+        for (String cname : response.cnameAnswers()) {
+
+            if (found.size() >= MAX_ADDRESSES) {
+                return;
+            }
+
+            resolveA(
+                    cname,
+                    resolver,
+                    timeoutMs,
+                    found,
+                    depth + 1
+            );
+        }
+    }
+
     private static final class DnsResponse {
 
         final byte[] packet;
         final int rcode;
         final int answerCount;
+        final boolean truncated;
 
         DnsResponse(byte[] packet) throws IOException {
 
@@ -521,14 +577,22 @@ public final class DnsblChecker {
 
             int flags = readUnsignedShort(packet, 2);
 
+            if ((flags & 0x8000) == 0) {
+                throw new IOException("La respuesta recibida no es DNS.");
+            }
+
             rcode = flags & 0x000F;
+            truncated = (flags & 0x0200) != 0;
             answerCount = readUnsignedShort(packet, 6);
+
+            if (truncated) {
+                throw new IOException("Respuesta DNS truncada.");
+            }
         }
 
         List<String> ipAnswers() throws IOException {
 
             List<String> result = new ArrayList<>();
-
             int position = skipQuestions(packet, 12);
 
             for (int i = 0; i < answerCount; i++) {
@@ -564,10 +628,45 @@ public final class DnsblChecker {
             return result;
         }
 
+        List<String> cnameAnswers() throws IOException {
+
+            List<String> result = new ArrayList<>();
+            int position = skipQuestions(packet, 12);
+
+            for (int i = 0; i < answerCount; i++) {
+
+                NameResult name = readName(packet, position);
+                position = name.nextPosition;
+
+                ensure(packet, position, 10);
+
+                int type = readUnsignedShort(packet, position);
+                int dnsClass = readUnsignedShort(packet, position + 2);
+                int length = readUnsignedShort(packet, position + 8);
+
+                position += 10;
+
+                ensure(packet, position, length);
+
+                if (type == DNS_TYPE_CNAME
+                        && dnsClass == DNS_CLASS_IN) {
+
+                    NameResult cname = readName(packet, position);
+
+                    if (!cname.name.isEmpty()) {
+                        result.add(cname.name);
+                    }
+                }
+
+                position += length;
+            }
+
+            return result;
+        }
+
         List<String> mxAnswers() throws IOException {
 
             List<String> result = new ArrayList<>();
-
             int position = skipQuestions(packet, 12);
 
             for (int i = 0; i < answerCount; i++) {
@@ -645,6 +744,10 @@ public final class DnsblChecker {
                     response.getLength()
             );
 
+            if (received.length < 12) {
+                throw new IOException("Respuesta DNS incompleta.");
+            }
+
             int receivedId = readUnsignedShort(received, 0);
             int expectedId = readUnsignedShort(query, 0);
 
@@ -656,6 +759,10 @@ public final class DnsblChecker {
 
             if ((flags & 0x8000) == 0) {
                 throw new IOException("La respuesta recibida no es DNS.");
+            }
+
+            if ((flags & 0x7800) != 0) {
+                throw new IOException("Tipo de respuesta DNS inesperado.");
             }
 
             return new DnsResponse(received);
@@ -768,6 +875,10 @@ public final class DnsblChecker {
                 int pointer = ((length & 0x3F) << 8)
                         | (packet[position + 1] & 0xFF);
 
+                if (pointer >= packet.length) {
+                    throw new IOException("Puntero DNS fuera de rango.");
+                }
+
                 if (nextPosition == -1) {
                     nextPosition = position + 2;
                 }
@@ -861,7 +972,56 @@ public final class DnsblChecker {
             value = value.substring(0, value.length() - 1);
         }
 
-        return value;
+        if (!isIPv4(value)) {
+            try {
+                value = IDN.toASCII(value);
+            } catch (IllegalArgumentException e) {
+                return "";
+            }
+        }
+
+        return value.toLowerCase(Locale.US);
+    }
+
+    private static boolean isValidDomain(String value) {
+
+        if (value == null || value.isEmpty() || value.length() > 253) {
+            return false;
+        }
+
+        if (value.startsWith(".") || value.endsWith(".")) {
+            return false;
+        }
+
+        String[] labels = value.split("\\.", -1);
+
+        if (labels.length < 2) {
+            return false;
+        }
+
+        for (String label : labels) {
+
+            if (label.isEmpty() || label.length() > 63) {
+                return false;
+            }
+
+            if (label.startsWith("-") || label.endsWith("-")) {
+                return false;
+            }
+
+            for (int i = 0; i < label.length(); i++) {
+
+                char c = label.charAt(i);
+
+                if (!((c >= 'a' && c <= 'z')
+                        || (c >= '0' && c <= '9')
+                        || c == '-')) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static boolean isIPv4(String value) {
