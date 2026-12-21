@@ -21,18 +21,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Cliente DNS propio.
- *
- * Características:
- * - Consultas DNS UDP.
- * - Reintento TCP cuando la respuesta está truncada.
- * - Validación del identificador y las banderas DNS.
- * - Validación de los paquetes y registros recibidos.
- * - Protección contra punteros DNS circulares.
- * - Soporte para registros A, AAAA, NS, CNAME, SOA,
- *   PTR, MX, TXT, SRV y CAA.
- */
 final class DnsClient {
 
     private DnsClient() {}
@@ -66,10 +54,6 @@ final class DnsClient {
         final List<Rec> additional = new ArrayList<>();
     }
 
-    // ---------------------------------------------------------
-    // Tipos DNS
-    // ---------------------------------------------------------
-
     static int typeCode(String name) {
 
         if (name == null) {
@@ -79,37 +63,16 @@ final class DnsClient {
         }
 
         switch (name.trim().toUpperCase(Locale.ROOT)) {
-
-            case "A":
-                return 1;
-
-            case "NS":
-                return 2;
-
-            case "CNAME":
-                return 5;
-
-            case "SOA":
-                return 6;
-
-            case "PTR":
-                return 12;
-
-            case "MX":
-                return 15;
-
-            case "TXT":
-                return 16;
-
-            case "AAAA":
-                return 28;
-
-            case "SRV":
-                return 33;
-
-            case "CAA":
-                return 257;
-
+            case "A": return 1;
+            case "NS": return 2;
+            case "CNAME": return 5;
+            case "SOA": return 6;
+            case "PTR": return 12;
+            case "MX": return 15;
+            case "TXT": return 16;
+            case "AAAA": return 28;
+            case "SRV": return 33;
+            case "CAA": return 257;
             default:
                 throw new IllegalArgumentException(
                         "Tipo de registro no soportado: " + name
@@ -120,90 +83,38 @@ final class DnsClient {
     static String typeName(int type) {
 
         switch (type) {
-
-            case 1:
-                return "A";
-
-            case 2:
-                return "NS";
-
-            case 5:
-                return "CNAME";
-
-            case 6:
-                return "SOA";
-
-            case 12:
-                return "PTR";
-
-            case 15:
-                return "MX";
-
-            case 16:
-                return "TXT";
-
-            case 28:
-                return "AAAA";
-
-            case 33:
-                return "SRV";
-
-            case 41:
-                return "OPT";
-
-            case 257:
-                return "CAA";
-
-            default:
-                return "TYPE" + type;
+            case 1: return "A";
+            case 2: return "NS";
+            case 5: return "CNAME";
+            case 6: return "SOA";
+            case 12: return "PTR";
+            case 15: return "MX";
+            case 16: return "TXT";
+            case 28: return "AAAA";
+            case 33: return "SRV";
+            case 41: return "OPT";
+            case 257: return "CAA";
+            default: return "TYPE" + type;
         }
     }
 
     static String rcodeName(int code) {
 
         switch (code) {
-
-            case 0:
-                return "NOERROR";
-
-            case 1:
-                return "FORMERR (consulta mal formada)";
-
-            case 2:
-                return "SERVFAIL (fallo del servidor)";
-
-            case 3:
-                return "NXDOMAIN (el dominio no existe)";
-
-            case 4:
-                return "NOTIMP (no implementado)";
-
-            case 5:
-                return "REFUSED (consulta rechazada)";
-
-            case 6:
-                return "YXDOMAIN";
-
-            case 7:
-                return "YXRRSET";
-
-            case 8:
-                return "NXRRSET";
-
-            case 9:
-                return "NOTAUTH";
-
-            case 10:
-                return "NOTZONE";
-
-            default:
-                return "RCODE " + code;
+            case 0: return "NOERROR";
+            case 1: return "FORMERR (consulta mal formada)";
+            case 2: return "SERVFAIL (fallo del servidor)";
+            case 3: return "NXDOMAIN (el dominio no existe)";
+            case 4: return "NOTIMP (no implementado)";
+            case 5: return "REFUSED (consulta rechazada)";
+            case 6: return "YXDOMAIN";
+            case 7: return "YXRRSET";
+            case 8: return "NXRRSET";
+            case 9: return "NOTAUTH";
+            case 10: return "NOTZONE";
+            default: return "RCODE " + code;
         }
     }
-
-    // ---------------------------------------------------------
-    // Búsqueda inversa
-    // ---------------------------------------------------------
 
     static String reverseName(String ip) throws IOException {
 
@@ -247,24 +158,15 @@ final class DnsClient {
         StringBuilder result = new StringBuilder();
 
         for (int i = 15; i >= 0; i--) {
-
-            result.append(
-                    Integer.toHexString(bytes[i] & 0x0F)
-            ).append('.');
-
-            result.append(
-                    Integer.toHexString((bytes[i] >> 4) & 0x0F)
-            ).append('.');
+            result.append(Integer.toHexString(bytes[i] & 0x0F))
+                    .append('.');
+            result.append(Integer.toHexString((bytes[i] >> 4) & 0x0F))
+                    .append('.');
         }
 
         result.append("ip6.arpa");
-
         return result.toString();
     }
-
-    // ---------------------------------------------------------
-    // Consulta DNS principal
-    // ---------------------------------------------------------
 
     static Resp query(
             String server,
@@ -274,64 +176,55 @@ final class DnsClient {
     ) throws IOException {
 
         if (timeoutMs < 1 || timeoutMs > 30000) {
-
             throw new IllegalArgumentException(
                     "Tiempo de espera DNS no válido."
             );
         }
 
         if (type < 1 || type > 65535) {
-
             throw new IllegalArgumentException(
                     "Tipo DNS no válido."
             );
         }
 
         String asciiName = normalizeName(name);
-
         InetAddress dnsServer = resolveNumericServer(server);
 
         int id = RANDOM.nextInt(65536);
-
         byte[] request = build(id, asciiName, type);
 
         long start = System.nanoTime();
 
         byte[] response;
-
         boolean tcp = false;
-
-        // -----------------------------------------------------
-        // Primera consulta mediante UDP.
-        // -----------------------------------------------------
 
         try (DatagramSocket socket = new DatagramSocket()) {
 
             socket.setSoTimeout(timeoutMs);
 
-            // Conectar el socket filtra datagramas de otros
-            // servidores y puertos.
             socket.connect(
                     new InetSocketAddress(dnsServer, DNS_PORT)
             );
 
-            DatagramPacket outgoing =
-                    new DatagramPacket(
-                            request,
-                            request.length
-                    );
+            DatagramPacket outgoing = new DatagramPacket(
+                    request,
+                    request.length
+            );
 
             socket.send(outgoing);
 
             byte[] buffer = new byte[MAX_UDP_PACKET];
 
-            DatagramPacket incoming =
-                    new DatagramPacket(
-                            buffer,
-                            buffer.length
-                    );
+            DatagramPacket incoming = new DatagramPacket(
+                    buffer,
+                    buffer.length
+            );
 
             while (true) {
+
+                // Es necesario restaurar la capacidad del paquete
+                // antes de cada recepción.
+                incoming.setLength(buffer.length);
 
                 socket.receive(incoming);
 
@@ -350,8 +243,6 @@ final class DnsClient {
                         incoming.getLength()
                 );
 
-                // Ignorar paquetes que no sean respuestas
-                // correspondientes a nuestra consulta.
                 if (!matchesResponseId(candidate, id)) {
                     continue;
                 }
@@ -359,15 +250,9 @@ final class DnsClient {
                 validateResponseHeader(candidate, id);
 
                 response = candidate;
-
                 break;
             }
         }
-
-        // -----------------------------------------------------
-        // Si UDP devuelve una respuesta truncada,
-        // repetir la consulta utilizando TCP.
-        // -----------------------------------------------------
 
         if ((u16(response, 2) & 0x0200) != 0) {
 
@@ -380,10 +265,6 @@ final class DnsClient {
                     timeoutMs
             );
         }
-
-        // -----------------------------------------------------
-        // Analizar y validar la respuesta.
-        // -----------------------------------------------------
 
         Resp result = parse(
                 response,
@@ -401,24 +282,23 @@ final class DnsClient {
     }
 
     /**
-     * Valida el servidor DNS sin recurrir a una resolución
-     * DNS adicional.
+     * Conserva el identificador de zona IPv6.
+     * Es necesario para servidores link-local como fe80::1%wlan0.
      */
     private static InetAddress resolveNumericServer(
             String server
     ) throws IOException {
 
         if (server == null || server.trim().isEmpty()) {
-
             throw new IOException(
                     "Servidor DNS no especificado."
             );
         }
 
-        String address = NetUtil.stripZone(server.trim());
+        // No eliminar el sufijo %interfaz de IPv6.
+        String address = server.trim();
 
         if (!NetUtil.isIp(address)) {
-
             throw new IOException(
                     "El servidor DNS debe ser una dirección IP válida."
             );
@@ -444,9 +324,6 @@ final class DnsClient {
                 && u16(message, 0) == expectedId;
     }
 
-    /**
-     * Comprueba las banderas básicas de una respuesta DNS.
-     */
     private static void validateResponseHeader(
             byte[] message,
             int expectedId
@@ -454,14 +331,12 @@ final class DnsClient {
 
         if (message == null
                 || message.length < DNS_HEADER_SIZE) {
-
             throw new IOException(
                     "Respuesta DNS demasiado corta."
             );
         }
 
         if (u16(message, 0) != expectedId) {
-
             throw new IOException(
                     "Identificador DNS incorrecto."
             );
@@ -469,34 +344,24 @@ final class DnsClient {
 
         int flags = u16(message, 2);
 
-        // QR debe indicar que es una respuesta.
         if ((flags & 0x8000) == 0) {
-
             throw new IOException(
                     "El paquete recibido no es una respuesta DNS."
             );
         }
 
-        // Solo aceptamos el opcode QUERY.
         if ((flags & 0x7800) != 0) {
-
             throw new IOException(
                     "Opcode DNS no soportado."
             );
         }
 
-        // La consulta original no solicitó respuestas autenticadas.
         if ((flags & 0x0040) != 0) {
-
             throw new IOException(
                     "Respuesta DNS con bandera Z reservada."
             );
         }
     }
-
-    // ---------------------------------------------------------
-    // Consulta TCP
-    // ---------------------------------------------------------
 
     private static byte[] queryTcp(
             InetAddress server,
@@ -515,25 +380,20 @@ final class DnsClient {
             socket.setSoTimeout(timeoutMs);
 
             DataOutputStream output =
-                    new DataOutputStream(
-                            socket.getOutputStream()
-                    );
+                    new DataOutputStream(socket.getOutputStream());
 
             output.writeShort(request.length);
             output.write(request);
             output.flush();
 
             DataInputStream input =
-                    new DataInputStream(
-                            socket.getInputStream()
-                    );
+                    new DataInputStream(socket.getInputStream());
 
             int length;
 
             try {
                 length = input.readUnsignedShort();
             } catch (EOFException e) {
-
                 throw new IOException(
                         "El servidor cerró la conexión DNS TCP.",
                         e
@@ -542,7 +402,6 @@ final class DnsClient {
 
             if (length < DNS_HEADER_SIZE
                     || length > MAX_DNS_PACKET) {
-
                 throw new IOException(
                         "Longitud de respuesta DNS TCP no válida."
                 );
@@ -552,43 +411,28 @@ final class DnsClient {
 
             input.readFully(response);
 
-            validateResponseHeader(
-                    response,
-                    expectedId
-            );
+            validateResponseHeader(response, expectedId);
 
             return response;
         }
     }
 
-    // ---------------------------------------------------------
-    // Construcción de la consulta
-    // ---------------------------------------------------------
-
-    private static String normalizeName(
-            String name
-    ) throws IOException {
+    private static String normalizeName(String name)
+            throws IOException {
 
         if (name == null || name.trim().isEmpty()) {
-
-            throw new IOException(
-                    "Nombre DNS vacío."
-            );
+            throw new IOException("Nombre DNS vacío.");
         }
 
         String input = name.trim();
-
         String ascii;
 
         try {
-
             ascii = IDN.toASCII(
                     input,
                     IDN.USE_STD3_ASCII_RULES
             );
-
         } catch (Exception e) {
-
             throw new IOException(
                     "Nombre de dominio no válido.",
                     e
@@ -599,9 +443,7 @@ final class DnsClient {
             ascii = ascii.substring(0, ascii.length() - 1);
         }
 
-        if (ascii.isEmpty()
-                || ascii.length() > MAX_NAME_LENGTH - 1) {
-
+        if (ascii.isEmpty()) {
             throw new IOException(
                     "Longitud del dominio no válida."
             );
@@ -609,13 +451,27 @@ final class DnsClient {
 
         String[] labels = ascii.split("\\.", -1);
 
+        // Longitud real del nombre DNS codificado:
+        // cada etiqueta ocupa un byte de longitud más sus datos,
+        // y el nombre termina con un byte cero.
+        int wireLength = 1;
+
         for (String label : labels) {
 
-            if (label.isEmpty()
-                    || label.length() > MAX_LABEL_LENGTH) {
+            int labelLength = label.length();
 
+            if (labelLength == 0
+                    || labelLength > MAX_LABEL_LENGTH) {
                 throw new IOException(
                         "Etiqueta DNS no válida: " + label
+                );
+            }
+
+            wireLength += 1 + labelLength;
+
+            if (wireLength > MAX_NAME_LENGTH) {
+                throw new IOException(
+                        "El nombre DNS supera los 255 bytes."
                 );
             }
         }
@@ -632,7 +488,6 @@ final class DnsClient {
         ByteArrayOutputStream output =
                 new ByteArrayOutputStream();
 
-        // Identificador.
         output.write((id >> 8) & 255);
         output.write(id & 255);
 
@@ -647,34 +502,27 @@ final class DnsClient {
         // ANCOUNT, NSCOUNT y ARCOUNT = 0.
         output.write(0);
         output.write(0);
-
+        output.write(0);
+        output.write(0);
         output.write(0);
         output.write(0);
 
-        output.write(0);
-        output.write(0);
+        for (String label : name.split("\\.")) {
 
-        if (!name.isEmpty()) {
+            byte[] bytes =
+                    label.getBytes(StandardCharsets.US_ASCII);
 
-            for (String label : name.split("\\.")) {
-
-                byte[] bytes =
-                        label.getBytes(StandardCharsets.US_ASCII);
-
-                if (bytes.length == 0
-                        || bytes.length > MAX_LABEL_LENGTH) {
-
-                    throw new IOException(
-                            "Etiqueta DNS no válida."
-                    );
-                }
-
-                output.write(bytes.length);
-                output.write(bytes);
+            if (bytes.length == 0
+                    || bytes.length > MAX_LABEL_LENGTH) {
+                throw new IOException(
+                        "Etiqueta DNS no válida."
+                );
             }
+
+            output.write(bytes.length);
+            output.write(bytes);
         }
 
-        // Terminador del nombre.
         output.write(0);
 
         // QTYPE.
@@ -688,10 +536,6 @@ final class DnsClient {
         return output.toByteArray();
     }
 
-    // ---------------------------------------------------------
-    // Lectura de enteros
-    // ---------------------------------------------------------
-
     private static int u16(
             byte[] message,
             int position
@@ -699,7 +543,6 @@ final class DnsClient {
 
         if (position < 0
                 || position + 2 > message.length) {
-
             throw new IOException(
                     "Campo DNS de 16 bits fuera de rango."
             );
@@ -716,7 +559,6 @@ final class DnsClient {
 
         if (position < 0
                 || position + 4 > message.length) {
-
             throw new IOException(
                     "Campo DNS de 32 bits fuera de rango."
             );
@@ -728,10 +570,6 @@ final class DnsClient {
                 | (long) (message[position + 3] & 255);
     }
 
-    // ---------------------------------------------------------
-    // Análisis de la respuesta DNS
-    // ---------------------------------------------------------
-
     private static Resp parse(
             byte[] message,
             int expectedId,
@@ -739,10 +577,7 @@ final class DnsClient {
             int expectedType
     ) throws IOException {
 
-        validateResponseHeader(
-                message,
-                expectedId
-        );
+        validateResponseHeader(message, expectedId);
 
         Resp result = new Resp();
 
@@ -758,9 +593,7 @@ final class DnsClient {
         int authorityCount = u16(message, 8);
         int additionalCount = u16(message, 10);
 
-        // Nuestra consulta contiene exactamente una pregunta.
         if (questionCount != 1) {
-
             throw new IOException(
                     "Número de preguntas DNS inesperado."
             );
@@ -768,7 +601,6 @@ final class DnsClient {
 
         int[] position = {DNS_HEADER_SIZE};
 
-        // Verificar la pregunta devuelta por el servidor.
         String returnedName =
                 readName(message, position, message.length);
 
@@ -779,7 +611,6 @@ final class DnsClient {
         position[0] += 2;
 
         if (!returnedName.equalsIgnoreCase(expectedName + ".")) {
-
             throw new IOException(
                     "El servidor respondió a otro nombre DNS."
             );
@@ -787,47 +618,30 @@ final class DnsClient {
 
         if (returnedType != expectedType
                 || returnedClass != 1) {
-
             throw new IOException(
                     "La pregunta DNS devuelta no coincide."
             );
         }
 
-        // Respuestas.
         for (int i = 0; i < answerCount; i++) {
-
-            result.answers.add(
-                    readRec(message, position)
-            );
+            result.answers.add(readRec(message, position));
         }
 
-        // Autoridad.
         for (int i = 0; i < authorityCount; i++) {
-
-            result.authority.add(
-                    readRec(message, position)
-            );
+            result.authority.add(readRec(message, position));
         }
 
-        // Registros adicionales.
         for (int i = 0; i < additionalCount; i++) {
 
             Rec record = readRec(message, position);
 
-            // OPT se utiliza para extensiones EDNS.
-            // No se muestra como registro convencional.
             if (record.type != 41) {
-
                 result.additional.add(record);
             }
         }
 
         return result;
     }
-
-    // ---------------------------------------------------------
-    // Lectura de nombres DNS y compresión
-    // ---------------------------------------------------------
 
     private static String readName(
             byte[] message,
@@ -841,22 +655,13 @@ final class DnsClient {
         );
     }
 
-    /**
-     * Lee nombres DNS permitiendo punteros de compresión.
-     *
-     * encodedLimit limita los bytes originales del nombre.
-     * El destino de un puntero puede encontrarse en otra
-     * parte del mensaje DNS.
-     */
     private static String readName(
             byte[] message,
             int[] reference,
             int encodedLimit
     ) throws IOException {
 
-        if (reference == null
-                || reference.length == 0) {
-
+        if (reference == null || reference.length == 0) {
             throw new IOException(
                     "Referencia de nombre DNS no válida."
             );
@@ -868,7 +673,6 @@ final class DnsClient {
                 || position >= message.length
                 || encodedLimit > message.length
                 || encodedLimit < position) {
-
             throw new IOException(
                     "Posición de nombre DNS no válida."
             );
@@ -879,32 +683,25 @@ final class DnsClient {
         Set<Integer> visited = new HashSet<>();
 
         boolean jumped = false;
-
         int consumedPosition = position;
-
         int steps = 0;
-
         int wireLength = 1;
 
         while (true) {
 
             if (++steps > 128) {
-
                 throw new IOException(
                         "Demasiados saltos en nombre DNS."
                 );
             }
 
-            if (position < 0
-                    || position >= message.length) {
-
+            if (position < 0 || position >= message.length) {
                 throw new IOException(
                         "Nombre DNS fuera de rango."
                 );
             }
 
             if (!visited.add(position)) {
-
                 throw new IOException(
                         "Puntero DNS circular detectado."
                 );
@@ -912,7 +709,6 @@ final class DnsClient {
 
             int length = message[position] & 255;
 
-            // Terminador.
             if (length == 0) {
 
                 position++;
@@ -924,19 +720,15 @@ final class DnsClient {
                 break;
             }
 
-            // Puntero de compresión.
             if ((length & 0xC0) == 0xC0) {
 
                 if (position + 1 >= message.length) {
-
                     throw new IOException(
                             "Puntero DNS incompleto."
                     );
                 }
 
-                if (!jumped
-                        && position + 2 > encodedLimit) {
-
+                if (!jumped && position + 2 > encodedLimit) {
                     throw new IOException(
                             "Puntero DNS fuera de los datos del registro."
                     );
@@ -946,56 +738,43 @@ final class DnsClient {
                         ((length & 0x3F) << 8)
                                 | (message[position + 1] & 255);
 
-                // Los punteros de compresión DNS deben apuntar
-                // a una posición anterior del mensaje.
                 if (pointer >= position) {
-
                     throw new IOException(
                             "Puntero DNS inválido."
                     );
                 }
 
                 if (!jumped) {
-
                     consumedPosition = position + 2;
-
                     jumped = true;
                 }
 
                 position = pointer;
-
                 continue;
             }
 
-            // Los dos bits superiores deben ser cero
-            // cuando se trata de una etiqueta normal.
             if ((length & 0xC0) != 0) {
-
                 throw new IOException(
                         "Tipo de etiqueta DNS no soportado."
                 );
             }
 
             if (length > MAX_LABEL_LENGTH) {
-
                 throw new IOException(
                         "Etiqueta DNS demasiado larga."
                 );
             }
 
             int dataPosition = position + 1;
-
             int end = dataPosition + length;
 
             if (end > message.length) {
-
                 throw new IOException(
                         "Etiqueta DNS truncada."
                 );
             }
 
             if (!jumped && end > encodedLimit) {
-
                 throw new IOException(
                         "Etiqueta fuera de los datos del registro."
                 );
@@ -1004,7 +783,6 @@ final class DnsClient {
             wireLength += length + 1;
 
             if (wireLength > MAX_NAME_LENGTH) {
-
                 throw new IOException(
                         "Nombre DNS demasiado largo."
                 );
@@ -1037,10 +815,6 @@ final class DnsClient {
                 : result.append('.').toString();
     }
 
-    // ---------------------------------------------------------
-    // Lectura de registros DNS
-    // ---------------------------------------------------------
-
     private static Rec readRec(
             byte[] message,
             int[] position
@@ -1056,27 +830,21 @@ final class DnsClient {
 
         int header = position[0];
 
-        if (header < 0
-                || header + 10 > message.length) {
-
+        if (header < 0 || header + 10 > message.length) {
             throw new IOException(
                     "Cabecera de registro DNS truncada."
             );
         }
 
         record.type = u16(message, header);
-
         record.ttl = u32(message, header + 4);
 
         int dataLength = u16(message, header + 8);
 
         int dataStart = header + 10;
-
         int dataEnd = dataStart + dataLength;
 
-        if (dataEnd < dataStart
-                || dataEnd > message.length) {
-
+        if (dataEnd < dataStart || dataEnd > message.length) {
             throw new IOException(
                     "Datos de registro DNS truncados."
             );
@@ -1087,10 +855,6 @@ final class DnsClient {
         int[] reference = {dataStart};
 
         switch (record.type) {
-
-            // -------------------------------------------------
-            // A
-            // -------------------------------------------------
 
             case 1:
 
@@ -1103,10 +867,6 @@ final class DnsClient {
                                 + (message[dataStart + 3] & 255);
 
                 break;
-
-            // -------------------------------------------------
-            // AAAA
-            // -------------------------------------------------
 
             case 28: {
 
@@ -1122,15 +882,10 @@ final class DnsClient {
                         16
                 );
 
-                record.data =
-                        NetUtil.ipv6Compressed(address);
+                record.data = NetUtil.ipv6Compressed(address);
 
                 break;
             }
-
-            // -------------------------------------------------
-            // NS, CNAME y PTR
-            // -------------------------------------------------
 
             case 2:
             case 5:
@@ -1150,20 +905,11 @@ final class DnsClient {
 
                 break;
 
-            // -------------------------------------------------
-            // MX
-            // -------------------------------------------------
-
             case 15: {
 
-                requireMinimumLength(
-                        dataLength,
-                        3,
-                        "MX"
-                );
+                requireMinimumLength(dataLength, 3, "MX");
 
-                int preference =
-                        u16(message, dataStart);
+                int preference = u16(message, dataStart);
 
                 reference[0] = dataStart + 2;
 
@@ -1179,15 +925,10 @@ final class DnsClient {
                         "MX"
                 );
 
-                record.data =
-                        preference + " " + exchange;
+                record.data = preference + " " + exchange;
 
                 break;
             }
-
-            // -------------------------------------------------
-            // TXT
-            // -------------------------------------------------
 
             case 16: {
 
@@ -1197,13 +938,10 @@ final class DnsClient {
 
                 while (current < dataEnd) {
 
-                    int length =
-                            message[current] & 255;
-
+                    int length = message[current] & 255;
                     current++;
 
                     if (current + length > dataEnd) {
-
                         throw new IOException(
                                 "Cadena TXT truncada."
                         );
@@ -1234,10 +972,6 @@ final class DnsClient {
                 break;
             }
 
-            // -------------------------------------------------
-            // SOA
-            // -------------------------------------------------
-
             case 6: {
 
                 String primary = readName(
@@ -1253,7 +987,6 @@ final class DnsClient {
                 );
 
                 if (reference[0] + 20 != dataEnd) {
-
                     throw new IOException(
                             "Registro SOA con longitud incorrecta."
                     );
@@ -1262,13 +995,9 @@ final class DnsClient {
                 int current = reference[0];
 
                 long serial = u32(message, current);
-
                 long refresh = u32(message, current + 4);
-
                 long retry = u32(message, current + 8);
-
                 long expire = u32(message, current + 12);
-
                 long minimum = u32(message, current + 16);
 
                 record.data =
@@ -1284,26 +1013,13 @@ final class DnsClient {
                 break;
             }
 
-            // -------------------------------------------------
-            // SRV
-            // -------------------------------------------------
-
             case 33: {
 
-                requireMinimumLength(
-                        dataLength,
-                        7,
-                        "SRV"
-                );
+                requireMinimumLength(dataLength, 7, "SRV");
 
-                int priority =
-                        u16(message, dataStart);
-
-                int weight =
-                        u16(message, dataStart + 2);
-
-                int port =
-                        u16(message, dataStart + 4);
+                int priority = u16(message, dataStart);
+                int weight = u16(message, dataStart + 2);
+                int port = u16(message, dataStart + 4);
 
                 reference[0] = dataStart + 6;
 
@@ -1328,46 +1044,32 @@ final class DnsClient {
                 break;
             }
 
-            // -------------------------------------------------
-            // CAA
-            // -------------------------------------------------
-
             case 257: {
 
-                requireMinimumLength(
-                        dataLength,
-                        2,
-                        "CAA"
-                );
+                requireMinimumLength(dataLength, 2, "CAA");
 
-                int flags =
-                        message[dataStart] & 255;
-
-                int tagLength =
-                        message[dataStart + 1] & 255;
+                int flags = message[dataStart] & 255;
+                int tagLength = message[dataStart + 1] & 255;
 
                 if (tagLength > dataLength - 2) {
-
                     throw new IOException(
                             "Etiqueta CAA truncada."
                     );
                 }
 
-                String tag =
-                        new String(
-                                message,
-                                dataStart + 2,
-                                tagLength,
-                                StandardCharsets.US_ASCII
-                        );
+                String tag = new String(
+                        message,
+                        dataStart + 2,
+                        tagLength,
+                        StandardCharsets.US_ASCII
+                );
 
-                String value =
-                        new String(
-                                message,
-                                dataStart + 2 + tagLength,
-                                dataLength - 2 - tagLength,
-                                StandardCharsets.UTF_8
-                        );
+                String value = new String(
+                        message,
+                        dataStart + 2 + tagLength,
+                        dataLength - 2 - tagLength,
+                        StandardCharsets.UTF_8
+                );
 
                 record.data =
                         flags + " "
@@ -1379,10 +1081,6 @@ final class DnsClient {
                 break;
             }
 
-            // -------------------------------------------------
-            // Otros registros: mostrar datos hexadecimales.
-            // -------------------------------------------------
-
             default: {
 
                 StringBuilder hex = new StringBuilder();
@@ -1391,8 +1089,7 @@ final class DnsClient {
 
                 for (int i = 0; i < count; i++) {
 
-                    int value =
-                            message[dataStart + i] & 255;
+                    int value = message[dataStart + i] & 255;
 
                     hex.append(
                             String.format(
@@ -1413,10 +1110,6 @@ final class DnsClient {
         return record;
     }
 
-    // ---------------------------------------------------------
-    // Validaciones de registros
-    // ---------------------------------------------------------
-
     private static void requireLength(
             int actual,
             int expected,
@@ -1424,10 +1117,8 @@ final class DnsClient {
     ) throws IOException {
 
         if (actual != expected) {
-
             throw new IOException(
-                    "Longitud incorrecta para registro "
-                            + type + "."
+                    "Longitud incorrecta para registro " + type + "."
             );
         }
     }
@@ -1439,7 +1130,6 @@ final class DnsClient {
     ) throws IOException {
 
         if (actual < minimum) {
-
             throw new IOException(
                     "Registro " + type + " incompleto."
             );
@@ -1453,10 +1143,8 @@ final class DnsClient {
     ) throws IOException {
 
         if (position != expectedEnd) {
-
             throw new IOException(
-                    "Longitud incorrecta en registro "
-                            + type + "."
+                    "Longitud incorrecta en registro " + type + "."
             );
         }
     }
