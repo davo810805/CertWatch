@@ -1,4 +1,4 @@
-```java
+
 package com.certwatch.net.core;
 
 import java.net.Socket;
@@ -20,16 +20,6 @@ public final class TlsSocket {
     private TlsSocket() {
     }
 
-    /**
-     * Crea un socket TLS sobre una conexión TCP existente.
-     *
-     * @param raw Socket TCP previamente conectado.
-     * @param host Nombre del servidor.
-     * @param port Puerto de destino.
-     * @param diagnosticWithoutValidation Si es true, desactiva
-     *                                    la validación TLS únicamente
-     *                                    para diagnóstico explícito.
-     */
     public static SSLSocket create(
             Socket raw,
             String host,
@@ -94,7 +84,6 @@ public final class TlsSocket {
 
                 SSLParameters parameters = socket.getSSLParameters();
 
-                // Comprueba que el certificado corresponda al host.
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
 
                 socket.setSSLParameters(parameters);
@@ -122,11 +111,6 @@ public final class TlsSocket {
         }
     }
 
-    /**
-     * Habilita exclusivamente TLS 1.2 y TLS 1.3.
-     *
-     * Si ninguno está disponible, falla de forma segura.
-     */
     private static void configureProtocols(SSLSocket socket)
             throws IllegalStateException {
 
@@ -155,9 +139,6 @@ public final class TlsSocket {
         );
     }
 
-    /**
-     * Comprueba caracteres de control y espacios en el host.
-     */
     private static boolean containsInvalidHostCharacters(String host) {
 
         for (int i = 0; i < host.length(); i++) {
@@ -174,4 +155,3 @@ public final class TlsSocket {
         return false;
     }
 }
-```
