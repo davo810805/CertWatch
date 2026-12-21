@@ -25,6 +25,15 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Inspect bottom_nav.xml
+        run: |
+          echo "===== CONTENIDO DEL ARCHIVO ====="
+          cat -n app/src/main/res/menu/bottom_nav.xml
+          echo "===== BYTES DEL ARCHIVO ====="
+          xxd app/src/main/res/menu/bottom_nav.xml
+          echo "===== VALIDACION XML ====="
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/res/menu/bottom_nav.xml'); print('XML CORRECTO')"
+
       - name: Build with Gradle
         run: ./gradlew assembleDebug
 
