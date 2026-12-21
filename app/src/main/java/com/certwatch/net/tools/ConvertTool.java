@@ -12,6 +12,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Convertidor IP ⇄ host.
@@ -30,6 +34,9 @@ public class ConvertTool extends NetTool {
 
     private static final BigInteger MAX_IPV6 =
             BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE);
+
+    private static final long DNS_TIMEOUT_MS = 8000;
+    private static final long REVERSE_TIMEOUT_MS = 2000;
 
     @Override
     public String id() {
@@ -62,25 +69,33 @@ public class ConvertTool extends NetTool {
     @Override
     public List<Field> fields() {
 
-        List<Field> f = new ArrayList<>();
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.text(
-                "input",
-                "Dominio, IP o número",
-                "192.168.1.1"
-        ));
+        fields.add(
+                Field.text(
+                        "input",
+                        "Dominio, IP o número",
+                        "192.168.1.1"
+                )
+        );
 
-        return f;
+        return fields;
     }
 
-    private static void row(Output o, String k, String v) {
+    private static void row(
+            Output out,
+            String key,
+            String value
+    ) {
 
-        o.println(String.format(
-                Locale.ROOT,
-                "%-16s %s",
-                k + ":",
-                v
-        ));
+        out.println(
+                String.format(
+                        Locale.ROOT,
+                        "%-16s %s",
+                        key + ":",
+                        value == null ? "" : value
+                )
+        );
     }
 
     @Override
@@ -93,16 +108,22 @@ public class ConvertTool extends NetTool {
         String raw = get(in, "input");
 
         if (raw == null || raw.trim().isEmpty()) {
+
             throw new IllegalArgumentException(
-                    "Ingrese un dominio, una IP o un número"
+                    "Ingrese un dominio, una IP o un número."
             );
+        }
+
+        if (isCancelled(out)) {
+            return;
         }
 
         String s = NetUtil.hostOf(raw);
 
         if (s == null || s.trim().isEmpty()) {
+
             throw new IllegalArgumentException(
-                    "No se pudo interpretar la entrada"
+                    "No se pudo interpretar la entrada."
             );
         }
 
@@ -110,39 +131,159 @@ public class ConvertTool extends NetTool {
 
         // Dirección IPv4.
         if (NetUtil.isIpv4(s)) {
+
             ipv4(s, out);
+
             return;
         }
 
         // Dirección IPv6.
         if (NetUtil.isIpv6(s)) {
+
             ipv6(s, out);
+
             return;
         }
 
-        // Conversión numérica.
-        BigInteger num = parseNumber(s);
+        // Detectar prefijos numéricos mal escritos.
+        if (looksLikePrefixedNumber(s)) {
 
-        if (num != null) {
+            BigInteger num = parseNumber(s);
 
-            if (num.signum() < 0) {
+            if (num == null) {
+
                 throw new IllegalArgumentException(
-                        "No se admiten números negativos"
+                        "Número no válido. Compruebe el prefijo y sus dígitos."
                 );
             }
 
-            if (num.compareTo(MAX_IPV4) <= 0) {
+            convertNumber(num, out);
 
-                out.println("Número interpretado como IPv4:");
+            return;
+        }
 
-                ipv4(
-                        NetUtil.longToIpv4(num.longValue()),
+        // Números decimales.
+        if (s.matches("-[0-9]+")) {
+
+            throw new IllegalArgumentException(
+                    "No se admiten números negativos."
+            );
+        }
+
+        if (s.matches("[0-9]+")) {
+
+            BigInteger num = parseNumber(s);
+
+            if (num == null) {
+
+                throw new IllegalArgumentException(
+                        "Número decimal no válido."
+                );
+            }
+
+            convertNumber(num, out);
+
+            return;
+        }
+
+        // Resolución DNS.
+        out.println(
+                "Resolviendo " + s + " …"
+        );
+
+        InetAddress[] all = resolveWithTimeout(
+                s,
+                out
+        );
+
+        if (isCancelled(out)) {
+            return;
+        }
+
+        if (all == null || all.length == 0) {
+
+            throw new IllegalArgumentException(
+                    "No se encontraron direcciones IP para " + s
+            );
+        }
+
+        for (InetAddress address : all) {
+
+            if (isCancelled(out)) {
+                break;
+            }
+
+            if (address == null) {
+                continue;
+            }
+
+            out.println("");
+
+            if (address instanceof Inet4Address) {
+
+                showResolvedIpv4(
+                        address,
                         out
                 );
 
-            } else if (num.compareTo(MAX_IPV6) <= 0) {
+            } else {
 
-                out.println("Número interpretado como IPv6:");
+                showResolvedIpv6(
+                        address,
+                        out
+                );
+            }
+        }
+    }
+
+    /**
+     * Comprueba si la entrada intenta utilizar un prefijo numérico.
+     */
+    private static boolean looksLikePrefixedNumber(String value) {
+
+        String s = value.toLowerCase(Locale.ROOT);
+
+        return s.startsWith("0x")
+                || s.startsWith("0o")
+                || s.startsWith("0b");
+    }
+
+    /**
+     * Convierte un número decimal, hexadecimal, octal o binario
+     * en una dirección IPv4 o IPv6.
+     */
+    private void convertNumber(
+            BigInteger num,
+            Output out
+    ) {
+
+        if (num.signum() < 0) {
+
+            throw new IllegalArgumentException(
+                    "No se admiten números negativos."
+            );
+        }
+
+        if (num.compareTo(MAX_IPV4) <= 0) {
+
+            out.println(
+                    "Número interpretado como IPv4:"
+            );
+
+            ipv4(
+                    NetUtil.longToIpv4(
+                            num.longValue()
+                    ),
+                    out
+            );
+
+        } else if (num.compareTo(MAX_IPV6) <= 0) {
+
+            out.println(
+                    "Número interpretado como IPv6:"
+            );
+
+            try {
 
                 ipv6(
                         NetUtil.ipv6Compressed(
@@ -151,94 +292,92 @@ public class ConvertTool extends NetTool {
                         out
                 );
 
-            } else {
+            } catch (Exception e) {
 
                 throw new IllegalArgumentException(
-                        "El número excede los 128 bits permitidos"
+                        "No se pudo convertir el número en IPv6."
                 );
             }
 
-            return;
-        }
+        } else {
 
-        // Resolución DNS.
-        out.println("Resolviendo " + s + " …");
-
-        InetAddress[] all = NetUtil.resolveAll(s);
-
-        if (all == null || all.length == 0) {
             throw new IllegalArgumentException(
-                    "No se encontraron direcciones IP para " + s
+                    "El número excede los 128 bits permitidos."
             );
         }
+    }
 
-        for (InetAddress a : all) {
+    /**
+     * Resuelve un dominio en un hilo independiente.
+     *
+     * El tiempo máximo de espera evita que la herramienta
+     * quede bloqueada indefinidamente por una consulta DNS.
+     */
+    private InetAddress[] resolveWithTimeout(
+            final String host,
+            Output out
+    ) throws Exception {
 
-            if (a == null) continue;
+        FutureTask<InetAddress[]> task = new FutureTask<>(
+                () -> NetUtil.resolveAll(host)
+        );
 
-            out.println("");
+        Thread thread = new Thread(
+                task,
+                "CertWatch-Convert-DNS"
+        );
 
-            if (a instanceof Inet4Address) {
+        thread.setDaemon(true);
+        thread.start();
 
-                long v = NetUtil.ipv4ToLong(a.getHostAddress());
+        long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(DNS_TIMEOUT_MS);
 
-                row(out, "IPv4", a.getHostAddress());
+        while (!isCancelled(out)) {
 
-                row(out, "Decimal", String.valueOf(v));
+            long remaining = deadline - System.nanoTime();
 
-                row(
-                        out,
-                        "Hexadecimal",
-                        String.format(Locale.ROOT, "0x%08X", v)
+            if (remaining <= 0) {
+
+                task.cancel(true);
+
+                throw new IllegalArgumentException(
+                        "La consulta DNS superó el tiempo máximo de espera."
+                );
+            }
+
+            try {
+
+                return task.get(
+                        Math.min(
+                                200,
+                                Math.max(
+                                        1,
+                                        TimeUnit.NANOSECONDS.toMillis(remaining)
+                                )
+                        ),
+                        TimeUnit.MILLISECONDS
                 );
 
-                row(
-                        out,
-                        "Octal",
-                        "0o" + Long.toOctalString(v)
-                );
+            } catch (TimeoutException ignored) {
 
-                row(
-                        out,
-                        "Binario",
-                        NetUtil.binary32(v)
-                );
+                // Continuar comprobando cancelación y tiempo.
+            } catch (ExecutionException e) {
 
-            } else {
+                Throwable cause = e.getCause();
 
-                byte[] b = a.getAddress();
-
-                BigInteger value = NetUtil.toBig(b);
-
-                row(out, "IPv6", a.getHostAddress());
-
-                row(
-                        out,
-                        "Expandida",
-                        NetUtil.ipv6Expanded(b)
-                );
-
-                row(out, "Decimal", value.toString());
-
-                row(
-                        out,
-                        "Hexadecimal",
-                        "0x" + value.toString(16).toUpperCase(Locale.ROOT)
-                );
-
-                row(
-                        out,
-                        "Octal",
-                        "0o" + value.toString(8)
-                );
-
-                row(
-                        out,
-                        "Binario",
-                        formatBits(value, 128)
+                throw new IllegalArgumentException(
+                        "Error al resolver el dominio: "
+                                + (cause == null
+                                ? "error DNS"
+                                : cause.getMessage())
                 );
             }
         }
+
+        task.cancel(true);
+
+        return null;
     }
 
     /**
@@ -254,39 +393,56 @@ public class ConvertTool extends NetTool {
      */
     private static BigInteger parseNumber(String s) {
 
-        if (s == null || s.isEmpty()) {
+        if (s == null || s.trim().isEmpty()) {
             return null;
         }
 
         try {
 
-            String t = s.trim().toLowerCase(Locale.ROOT);
+            String value = s.trim().toLowerCase(Locale.ROOT);
 
-            if (t.isEmpty()) return null;
+            if (value.startsWith("0x")) {
 
-            if (t.startsWith("0x")) {
+                if (value.length() == 2) {
+                    return null;
+                }
 
-                if (t.length() == 2) return null;
-
-                return new BigInteger(t.substring(2), 16);
+                return new BigInteger(
+                        value.substring(2),
+                        16
+                );
             }
 
-            if (t.startsWith("0o")) {
+            if (value.startsWith("0o")) {
 
-                if (t.length() == 2) return null;
+                if (value.length() == 2) {
+                    return null;
+                }
 
-                return new BigInteger(t.substring(2), 8);
+                return new BigInteger(
+                        value.substring(2),
+                        8
+                );
             }
 
-            if (t.startsWith("0b")) {
+            if (value.startsWith("0b")) {
 
-                if (t.length() == 2) return null;
+                if (value.length() == 2) {
+                    return null;
+                }
 
-                return new BigInteger(t.substring(2), 2);
+                return new BigInteger(
+                        value.substring(2),
+                        2
+                );
             }
 
-            if (t.matches("[0-9]+")) {
-                return new BigInteger(t, 10);
+            if (value.matches("[0-9]+")) {
+
+                return new BigInteger(
+                        value,
+                        10
+                );
             }
 
         } catch (NumberFormatException ignored) {
@@ -323,44 +479,62 @@ public class ConvertTool extends NetTool {
     }
 
     /**
-     * Información y conversiones IPv4.
+     * Muestra las conversiones de una dirección IPv4.
      */
-    private void ipv4(String ip, Output out) {
+    private void ipv4(
+            String ip,
+            Output out
+    ) {
 
-        long v = NetUtil.ipv4ToLong(ip);
+        long value = NetUtil.ipv4ToLong(ip);
 
-        out.println("═══ IPv4 " + ip + " ═══");
+        out.println(
+                "═══ IPv4 " + ip + " ═══"
+        );
 
-        row(out, "Decimal", String.valueOf(v));
+        row(
+                out,
+                "Decimal",
+                String.valueOf(value)
+        );
 
         row(
                 out,
                 "Hexadecimal",
-                String.format(Locale.ROOT, "0x%08X", v)
+                String.format(
+                        Locale.ROOT,
+                        "0x%08X",
+                        value
+                )
         );
 
         row(
                 out,
                 "Octal",
-                "0o" + Long.toOctalString(v)
+                "0o" + Long.toOctalString(value)
         );
 
         row(
                 out,
                 "Binario",
-                NetUtil.binary32(v)
+                NetUtil.binary32(value)
         );
 
-        row(out, "Tipo", NetUtil.describeV4(v));
+        row(
+                out,
+                "Tipo",
+                NetUtil.describeV4(value)
+        );
 
         row(
                 out,
                 "IPv6 mapeada",
-                "::ffff:" + String.format(
+                "::ffff:"
+                        + String.format(
                         Locale.ROOT,
                         "%x:%x",
-                        (v >> 16) & 0xFFFF,
-                        v & 0xFFFF
+                        (value >> 16) & 0xFFFF,
+                        value & 0xFFFF
                 )
         );
 
@@ -368,24 +542,36 @@ public class ConvertTool extends NetTool {
     }
 
     /**
-     * Información y conversiones IPv6.
+     * Muestra las conversiones de una dirección IPv6.
      */
     private void ipv6(
             String ip,
             Output out
     ) throws Exception {
 
-        byte[] b = NetUtil.ipv6Bytes(ip);
+        byte[] bytes = NetUtil.ipv6Bytes(ip);
 
-        BigInteger value = NetUtil.toBig(b);
+        BigInteger value = NetUtil.toBig(bytes);
 
         out.println("═══ IPv6 ═══");
 
-        row(out, "Comprimida", NetUtil.ipv6Compressed(b));
+        row(
+                out,
+                "Comprimida",
+                NetUtil.ipv6Compressed(bytes)
+        );
 
-        row(out, "Expandida", NetUtil.ipv6Expanded(b));
+        row(
+                out,
+                "Expandida",
+                NetUtil.ipv6Expanded(bytes)
+        );
 
-        row(out, "Decimal", value.toString());
+        row(
+                out,
+                "Decimal",
+                value.toString()
+        );
 
         row(
                 out,
@@ -408,41 +594,210 @@ public class ConvertTool extends NetTool {
         row(
                 out,
                 "Inversa (PTR)",
-                DnsClient.reverseName(ip)
+                DnsClient.reverseName(
+                        NetUtil.stripZone(ip)
+                )
         );
 
-        reverse(NetUtil.ipv6Compressed(b), out);
+        reverse(
+                NetUtil.ipv6Compressed(bytes),
+                out
+        );
     }
 
     /**
-     * Intenta obtener el nombre de host mediante DNS inverso.
+     * Muestra los datos de una dirección IPv4 resuelta.
      */
-    private void reverse(
-            String ip,
+    private void showResolvedIpv4(
+            InetAddress address,
             Output out
     ) {
 
-        try {
+        String ip = address.getHostAddress();
 
-            String h = InetAddress.getByName(
-                    NetUtil.stripZone(ip)
-            ).getCanonicalHostName();
+        long value = NetUtil.ipv4ToLong(ip);
+
+        row(out, "IPv4", ip);
+
+        row(
+                out,
+                "Decimal",
+                String.valueOf(value)
+        );
+
+        row(
+                out,
+                "Hexadecimal",
+                String.format(
+                        Locale.ROOT,
+                        "0x%08X",
+                        value
+                )
+        );
+
+        row(
+                out,
+                "Octal",
+                "0o" + Long.toOctalString(value)
+        );
+
+        row(
+                out,
+                "Binario",
+                NetUtil.binary32(value)
+        );
+    }
+
+    /**
+     * Muestra los datos de una dirección IPv6 resuelta.
+     */
+    private void showResolvedIpv6(
+            InetAddress address,
+            Output out
+    ) {
+
+        byte[] bytes = address.getAddress();
+
+        BigInteger value = NetUtil.toBig(bytes);
+
+        row(
+                out,
+                "IPv6",
+                address.getHostAddress()
+        );
+
+        row(
+                out,
+                "Expandida",
+                NetUtil.ipv6Expanded(bytes)
+        );
+
+        row(
+                out,
+                "Decimal",
+                value.toString()
+        );
+
+        row(
+                out,
+                "Hexadecimal",
+                "0x" + value.toString(16).toUpperCase(Locale.ROOT)
+        );
+
+        row(
+                out,
+                "Octal",
+                "0o" + value.toString(8)
+        );
+
+        row(
+                out,
+                "Binario",
+                formatBits(value, 128)
+        );
+    }
+
+    /**
+     * Obtiene el nombre de host mediante DNS inverso.
+     *
+     * La consulta se ejecuta en un hilo independiente
+     * y tiene un límite de espera de dos segundos.
+     */
+    private void reverse(
+            final String ip,
+            Output out
+    ) {
+
+        if (isCancelled(out)) {
+            return;
+        }
+
+        FutureTask<String> task = new FutureTask<>(
+                () -> InetAddress.getByName(
+                        NetUtil.stripZone(ip)
+                ).getCanonicalHostName()
+        );
+
+        Thread thread = new Thread(
+                task,
+                "CertWatch-Convert-Reverse"
+        );
+
+        thread.setDaemon(true);
+        thread.start();
+
+        long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(REVERSE_TIMEOUT_MS);
+
+        String hostname = null;
+
+        while (!isCancelled(out)) {
+
+            long remaining = deadline - System.nanoTime();
+
+            if (remaining <= 0) {
+                task.cancel(true);
+                break;
+            }
+
+            try {
+
+                hostname = task.get(
+                        Math.min(
+                                200,
+                                Math.max(
+                                        1,
+                                        TimeUnit.NANOSECONDS.toMillis(remaining)
+                                )
+                        ),
+                        TimeUnit.MILLISECONDS
+                );
+
+                break;
+
+            } catch (TimeoutException ignored) {
+
+                // Continuar hasta obtener respuesta o agotar el tiempo.
+
+            } catch (Exception e) {
+
+                break;
+            }
+        }
+
+        if (isCancelled(out)) {
+            task.cancel(true);
+            return;
+        }
+
+        if (hostname == null
+                || hostname.trim().isEmpty()
+                || hostname.equalsIgnoreCase(ip)
+                || NetUtil.isIp(hostname)) {
 
             row(
                     out,
                     "Host (inversa)",
-                    (h.equalsIgnoreCase(ip) || NetUtil.isIp(h))
-                            ? "(sin registro PTR)"
-                            : h
+                    "(sin registro PTR o tiempo agotado)"
             );
 
-        } catch (Exception e) {
+        } else {
 
             row(
                     out,
                     "Host (inversa)",
-                    "(no disponible)"
+                    hostname
             );
         }
+    }
+
+    /**
+     * Comprueba cancelación e interrupción.
+     */
+    private static boolean isCancelled(Output out) {
+
+        return out == null
+                || out.isCancelled()
+                || Thread.currentThread().isInterrupted();
     }
 }
