@@ -18,20 +18,19 @@ import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-import javax.net.ssl.SSLSocket;
-
 /**
  * Nmap-lite implementado en Java.
+ *
  * Descubrimiento de hosts, escaneo TCP y detección básica de servicios.
  * No utiliza el binario real de Nmap.
  */
@@ -70,75 +69,135 @@ public class NmapTool extends NetTool {
 
     @Override
     public List<Field> fields() {
-        List<Field> f = new ArrayList<>();
 
-        f.add(Field.text("target", "Objetivo (host, IP o CIDR)", ""));
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.spinner(
-                "profile",
-                "Perfil de puertos",
-                "Rápido (25 puertos)",
-                "Común (100 puertos)",
-                "Rango 1-1024",
-                "Personalizado"
-        ));
+        fields.add(
+                Field.text(
+                        "target",
+                        "Objetivo (host, IP o CIDR)",
+                        ""
+                )
+        );
 
-        f.add(Field.text(
-                "ports",
-                "Puertos personalizados (si elige Personalizado)",
-                "22,80,443,8080"
-        ));
+        fields.add(
+                Field.spinner(
+                        "profile",
+                        "Perfil de puertos",
+                        "Rápido (25 puertos)",
+                        "Común (100 puertos)",
+                        "Rango 1-1024",
+                        "Personalizado"
+                )
+        );
 
-        f.add(Field.spinner("sv", "Detección de servicio/versión (-sV)", "Sí", "No"));
+        fields.add(
+                Field.text(
+                        "ports",
+                        "Puertos personalizados (si elige Personalizado)",
+                        "22,80,443,8080"
+                )
+        );
 
-        f.add(Field.spinner(
-                "tls_mode",
-                "Validación TLS",
-                "Validación segura",
-                "Diagnóstico sin validar certificado"
-        ));
+        fields.add(
+                Field.spinner(
+                        "sv",
+                        "Detección de servicio/versión (-sV)",
+                        "Sí",
+                        "No"
+                )
+        );
 
-        f.add(Field.number("timeout", "Timeout (ms)", "1000"));
+        fields.add(
+                Field.spinner(
+                        "tls_mode",
+                        "Validación TLS",
+                        "Validación segura",
+                        "Diagnóstico sin validar certificado"
+                )
+        );
 
-        return f;
+        fields.add(
+                Field.number(
+                        "timeout",
+                        "Timeout (ms)",
+                        "1000"
+                )
+        );
+
+        return fields;
     }
 
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out) throws Exception {
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
 
-        String target = get(in, "target").trim();
+        String target = value(in, "target", "").trim();
 
         if (target.isEmpty()) {
-            throw new IllegalArgumentException("Ingrese un objetivo.");
+            throw new IllegalArgumentException(
+                    "Ingrese un objetivo."
+            );
         }
 
-        String profile = get(in, "profile");
+        String profile = value(
+                in,
+                "profile",
+                "Rápido (25 puertos)"
+        );
 
         int[] ports;
 
         if (profile.startsWith("Rápido")) {
+
             ports = Services.TOP25.clone();
 
         } else if (profile.startsWith("Común")) {
+
             ports = Services.TOP100.clone();
 
         } else if (profile.startsWith("Rango")) {
+
             ports = PortSpec.parse("1-1024");
 
         } else {
-            ports = PortSpec.parse(get(in, "ports"));
+
+            ports = PortSpec.parse(
+                    value(in, "ports", "")
+            );
         }
 
         validatePorts(ports);
 
-        final boolean sv = get(in, "sv").startsWith("S");
+        final boolean sv = value(
+                in,
+                "sv",
+                "Sí"
+        ).startsWith("S");
 
-        final boolean diagnosticTls =
-                get(in, "tls_mode").startsWith("Diagnóstico");
+        final boolean diagnosticTls = value(
+                in,
+                "tls_mode",
+                "Validación segura"
+        ).toLowerCase(Locale.ROOT).contains("diagnóstico");
 
-        final int timeout = getInt(in, "timeout", 1000, 200, 10000);
+        final int timeout = getInt(
+                in,
+                "timeout",
+                1000,
+                200,
+                10000
+        );
+
+        if (isCancelled(out)) {
+            return;
+        }
 
         if (diagnosticTls) {
+
             out.println(
                     "ADVERTENCIA: el modo TLS de diagnóstico no valida "
                             + "el certificado ni la identidad del servidor.\n"
@@ -160,7 +219,7 @@ public class NmapTool extends NetTool {
 
         for (String tg : targets) {
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 break;
             }
 
@@ -169,28 +228,32 @@ public class NmapTool extends NetTool {
             InetAddress addr;
 
             try {
+
                 addr = InetAddress.getByName(tg);
 
             } catch (Exception e) {
-                out.println("No se pudo resolver " + tg + "\n");
+
+                if (!isCancelled(out)) {
+
+                    out.println(
+                            "No se pudo resolver " + tg + "\n"
+                    );
+                }
+
                 continue;
             }
 
-            if (targets.size() > 1) {
-
-                if (out.isCancelled()) {
-                    break;
-                }
-
-                if (!Probe.alive(addr.getHostAddress(), timeout)) {
-                    continue;
-                }
-            }
-
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 break;
             }
 
+            /*
+             * Se escanean directamente los puertos seleccionados.
+             *
+             * No se utiliza una prueba de actividad independiente,
+             * porque podría descartar equipos que solo tienen abiertos
+             * puertos personalizados.
+             */
             if (scanHost(
                     tg,
                     addr,
@@ -200,21 +263,57 @@ public class NmapTool extends NetTool {
                     diagnosticTls,
                     out
             )) {
+
                 up++;
             }
         }
 
-        if (out.isCancelled()) {
-            out.println("\nEscaneo cancelado por el usuario.");
+        if (isCancelled(out)) {
+
+            out.println(
+                    "\nEscaneo cancelado por el usuario."
+            );
+
         } else {
+
             out.println(
                     "Nmap-lite terminado: "
                             + processed
-                            + " dirección(es) procesada(s), "
+                            + " dirección(es) examinada(s), "
                             + up
-                            + " host(s) activo(s)."
+                            + " host(s) con respuesta TCP."
             );
         }
+    }
+
+    /**
+     * Obtiene un valor de entrada sin permitir referencias nulas.
+     */
+    private static String value(
+            Map<String, String> in,
+            String key,
+            String fallback
+    ) {
+
+        if (in == null) {
+            return fallback;
+        }
+
+        String result = in.get(key);
+
+        return result == null
+                ? fallback
+                : result;
+    }
+
+    /**
+     * Comprueba cancelación e interrupción.
+     */
+    private static boolean isCancelled(Output out) {
+
+        return out == null
+                || out.isCancelled()
+                || Thread.currentThread().isInterrupted();
     }
 
     /**
@@ -229,7 +328,10 @@ public class NmapTool extends NetTool {
             String host = NetUtil.hostOf(target);
 
             if (host == null || host.trim().isEmpty()) {
-                throw new IllegalArgumentException("Objetivo no válido.");
+
+                throw new IllegalArgumentException(
+                        "Objetivo no válido."
+                );
             }
 
             targets.add(host.trim());
@@ -239,44 +341,71 @@ public class NmapTool extends NetTool {
 
         String[] parts = target.split("/", -1);
 
-        if (parts.length != 2 || !NetUtil.isIpv4(parts[0].trim())) {
-            throw new IllegalArgumentException("CIDR IPv4 no válido.");
+        if (parts.length != 2
+                || !NetUtil.isIpv4(parts[0].trim())) {
+
+            throw new IllegalArgumentException(
+                    "CIDR IPv4 no válido."
+            );
         }
 
         int prefix;
 
         try {
-            prefix = Integer.parseInt(parts[1].trim());
+
+            prefix = Integer.parseInt(
+                    parts[1].trim()
+            );
 
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Prefijo CIDR no válido.");
-        }
 
-        if (prefix < 24 || prefix > 32) {
             throw new IllegalArgumentException(
-                    "Use un prefijo entre /24 y /32 (máximo 256 direcciones)."
+                    "Prefijo CIDR no válido."
             );
         }
 
-        long mask = (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+        if (prefix < 24 || prefix > 32) {
 
-        long network = NetUtil.ipv4ToLong(parts[0].trim()) & mask;
+            throw new IllegalArgumentException(
+                    "Use un prefijo entre /24 y /32 "
+                            + "(máximo 256 direcciones)."
+            );
+        }
 
-        long broadcast = network | (~mask & 0xFFFFFFFFL);
+        long mask = (0xFFFFFFFFL << (32 - prefix))
+                & 0xFFFFFFFFL;
 
-        long first = prefix >= 31 ? network : network + 1;
+        long network = NetUtil.ipv4ToLong(
+                parts[0].trim()
+        ) & mask;
 
-        long last = prefix >= 31 ? broadcast : broadcast - 1;
+        long broadcast = network
+                | (~mask & 0xFFFFFFFFL);
+
+        long first = prefix >= 31
+                ? network
+                : network + 1;
+
+        long last = prefix >= 31
+                ? broadcast
+                : broadcast - 1;
 
         long count = last - first + 1;
 
         if (count < 1 || count > MAX_CIDR_HOSTS) {
-            throw new IllegalArgumentException("Cantidad de direcciones no válida.");
+
+            throw new IllegalArgumentException(
+                    "Cantidad de direcciones no válida."
+            );
         }
 
-        for (long address = first; address <= last; address++) {
+        for (long address = first;
+             address <= last;
+             address++) {
 
-            targets.add(NetUtil.longToIpv4(address));
+            targets.add(
+                    NetUtil.longToIpv4(address)
+            );
         }
 
         return targets;
@@ -288,14 +417,19 @@ public class NmapTool extends NetTool {
     private void validatePorts(int[] ports) {
 
         if (ports == null || ports.length == 0) {
-            throw new IllegalArgumentException("No se han seleccionado puertos.");
+
+            throw new IllegalArgumentException(
+                    "No se han seleccionado puertos."
+            );
         }
 
-        LinkedHashSet<Integer> unique = new LinkedHashSet<>();
+        java.util.LinkedHashSet<Integer> unique =
+                new java.util.LinkedHashSet<>();
 
         for (int port : ports) {
 
             if (port < 1 || port > 65535) {
+
                 throw new IllegalArgumentException(
                         "Puerto fuera del rango permitido: " + port
                 );
@@ -305,6 +439,7 @@ public class NmapTool extends NetTool {
         }
 
         if (unique.size() != ports.length) {
+
             throw new IllegalArgumentException(
                     "La lista de puertos contiene duplicados."
             );
@@ -324,7 +459,7 @@ public class NmapTool extends NetTool {
             final Output out
     ) throws Exception {
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
             return false;
         }
 
@@ -332,23 +467,35 @@ public class NmapTool extends NetTool {
 
         out.println(
                 "Nmap scan report for "
-                        + (name.equals(ip) ? ip : name + " (" + ip + ")")
+                        + (name.equals(ip)
+                        ? ip
+                        : name + " (" + ip + ")")
         );
 
         final Map<Integer, String> open =
-                new java.util.concurrent.ConcurrentHashMap<>();
+                new ConcurrentHashMap<>();
 
-        final AtomicInteger closed = new AtomicInteger(0);
+        final AtomicInteger closed =
+                new AtomicInteger(0);
 
-        final AtomicInteger filtered = new AtomicInteger(0);
+        final AtomicInteger filtered =
+                new AtomicInteger(0);
 
-        final AtomicLong minMs = new AtomicLong(Long.MAX_VALUE);
+        final AtomicLong minMs =
+                new AtomicLong(Long.MAX_VALUE);
 
-        final AtomicInteger nextPort = new AtomicInteger(0);
+        final AtomicInteger nextPort =
+                new AtomicInteger(0);
 
-        int workers = Math.min(MAX_THREADS, ports.length);
+        int workers = Math.min(
+                MAX_THREADS,
+                ports.length
+        );
 
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        ExecutorService pool =
+                Executors.newFixedThreadPool(workers);
+
+        boolean interrupted = false;
 
         try {
 
@@ -356,7 +503,7 @@ public class NmapTool extends NetTool {
 
                 pool.execute(() -> {
 
-                    while (!out.isCancelled()) {
+                    while (!isCancelled(out)) {
 
                         int index = nextPort.getAndIncrement();
 
@@ -371,22 +518,40 @@ public class NmapTool extends NetTool {
                         int result;
 
                         try {
-                            result = Probe.tcp(addr, port, timeout, elapsed);
+
+                            result = Probe.tcp(
+                                    addr,
+                                    port,
+                                    timeout,
+                                    elapsed
+                            );
 
                         } catch (Exception e) {
-                            filtered.incrementAndGet();
+
+                            if (!isCancelled(out)) {
+                                filtered.incrementAndGet();
+                            }
+
                             continue;
+                        }
+
+                        if (isCancelled(out)) {
+                            break;
                         }
 
                         if (result == Probe.OPEN) {
 
-                            minMs.accumulateAndGet(elapsed[0], Math::min);
+                            minMs.accumulateAndGet(
+                                    elapsed[0],
+                                    Math::min
+                            );
 
                             String info = "";
 
-                            if (sv && !out.isCancelled()) {
+                            if (sv && !isCancelled(out)) {
 
                                 try {
+
                                     info = grab(
                                             name,
                                             ip,
@@ -396,17 +561,25 @@ public class NmapTool extends NetTool {
                                     );
 
                                 } catch (Exception ignored) {
+
                                     info = "";
                                 }
                             }
 
-                            if (!out.isCancelled()) {
-                                open.put(port, info);
+                            if (!isCancelled(out)) {
+
+                                open.put(
+                                        port,
+                                        info
+                                );
                             }
 
                         } else if (result == Probe.CLOSED) {
 
-                            minMs.accumulateAndGet(elapsed[0], Math::min);
+                            minMs.accumulateAndGet(
+                                    elapsed[0],
+                                    Math::min
+                            );
 
                             closed.incrementAndGet();
 
@@ -422,24 +595,45 @@ public class NmapTool extends NetTool {
 
             pool.shutdown();
 
-            while (!pool.awaitTermination(300, TimeUnit.MILLISECONDS)) {
+            try {
 
-                if (out.isCancelled()) {
-                    pool.shutdownNow();
-                    break;
+                while (!pool.awaitTermination(
+                        300,
+                        TimeUnit.MILLISECONDS
+                )) {
+
+                    if (isCancelled(out)) {
+
+                        pool.shutdownNow();
+                        break;
+                    }
                 }
+
+            } catch (InterruptedException e) {
+
+                interrupted = true;
+
+                pool.shutdownNow();
             }
 
-            if (out.isCancelled()) {
+            if (isCancelled(out) || interrupted) {
                 pool.shutdownNow();
             }
         }
 
-        if (out.isCancelled()) {
+        if (interrupted) {
+
+            Thread.currentThread().interrupt();
+
             return false;
         }
 
-        boolean up = !open.isEmpty() || closed.get() > 0;
+        if (isCancelled(out)) {
+            return false;
+        }
+
+        boolean up = !open.isEmpty()
+                || closed.get() > 0;
 
         if (up) {
 
@@ -458,8 +652,9 @@ public class NmapTool extends NetTool {
         } else {
 
             out.println(
-                    "Host parece caído o filtrando todo el tráfico "
-                            + "(sin respuestas).\n"
+                    "No se pudo confirmar actividad del host: "
+                            + "todos los puertos seleccionados "
+                            + "están filtrados o no respondieron.\n"
             );
 
             return false;
@@ -480,7 +675,9 @@ public class NmapTool extends NetTool {
 
         if (open.isEmpty()) {
 
-            out.println("Sin puertos abiertos.\n");
+            out.println(
+                    "Sin puertos abiertos.\n"
+            );
 
             return true;
         }
@@ -496,13 +693,14 @@ public class NmapTool extends NetTool {
                 )
         );
 
-        List<Integer> sorted = new ArrayList<>(open.keySet());
+        List<Integer> sorted =
+                new ArrayList<>(open.keySet());
 
         Collections.sort(sorted);
 
         for (int port : sorted) {
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 break;
             }
 
@@ -564,7 +762,7 @@ public class NmapTool extends NetTool {
 
         for (char c : value.toCharArray()) {
 
-            if (c >= 32 && c < 127) {
+            if (c >= 32 && c != 127) {
                 sb.append(c);
             } else {
                 sb.append(' ');
@@ -600,7 +798,9 @@ public class NmapTool extends NetTool {
                     timeout
             );
 
-            socket.setSoTimeout(Math.min(timeout, 1500));
+            socket.setSoTimeout(
+                    Math.min(timeout, 1500)
+            );
 
             String prefix = "";
 
@@ -615,7 +815,9 @@ public class NmapTool extends NetTool {
 
                 use = ssl;
 
-                ssl.setSoTimeout(Math.min(timeout, 1500));
+                ssl.setSoTimeout(
+                        Math.min(timeout, 1500)
+                );
 
                 ssl.startHandshake();
 
@@ -640,9 +842,14 @@ public class NmapTool extends NetTool {
 
                 prefix = ssl.getSession().getProtocol()
                         + certificateName
-                        + (diagnosticTls ? " [TLS SIN VALIDAR]" : "");
+                        + (diagnosticTls
+                        ? " [TLS SIN VALIDAR]"
+                        : "");
 
-                if (port != 443 && port != 8443 && port != 4443) {
+                if (port != 443
+                        && port != 8443
+                        && port != 4443) {
+
                     return clean(prefix);
                 }
             }
@@ -656,17 +863,20 @@ public class NmapTool extends NetTool {
                                 + "Connection: close\r\n\r\n";
 
                 use.getOutputStream().write(
-                        request.getBytes(StandardCharsets.US_ASCII)
+                        request.getBytes(
+                                StandardCharsets.US_ASCII
+                        )
                 );
 
                 use.getOutputStream().flush();
 
-                BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(
-                                use.getInputStream(),
-                                StandardCharsets.ISO_8859_1
-                        )
-                );
+                BufferedReader reader =
+                        new BufferedReader(
+                                new InputStreamReader(
+                                        use.getInputStream(),
+                                        StandardCharsets.ISO_8859_1
+                                )
+                        );
 
                 String status = reader.readLine();
 
@@ -682,7 +892,9 @@ public class NmapTool extends NetTool {
 
                     count++;
 
-                    if (line.toLowerCase(Locale.ROOT).startsWith("server:")) {
+                    if (line.toLowerCase(Locale.ROOT)
+                            .startsWith("server:")) {
+
                         server = line.substring(7).trim();
                     }
                 }
@@ -694,7 +906,9 @@ public class NmapTool extends NetTool {
                                 : "");
 
                 return clean(
-                        (prefix.isEmpty() ? "" : prefix + " · ") + result
+                        (prefix.isEmpty()
+                                ? ""
+                                : prefix + " · ") + result
                 );
             }
 
@@ -730,6 +944,7 @@ public class NmapTool extends NetTool {
             }
 
             if (use != socket) {
+
                 try {
                     socket.close();
                 } catch (Exception ignored) {
