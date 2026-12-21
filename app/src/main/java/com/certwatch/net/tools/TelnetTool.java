@@ -6,6 +6,7 @@ import android.content.Context;
 import com.certwatch.net.R;
 import com.certwatch.net.core.TlsSocket;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -21,6 +22,7 @@ import javax.net.ssl.SSLSocket;
 
 /**
  * Cliente Telnet / TCP.
+ *
  * Permite comprobar conexiones, recibir banners y enviar texto.
  * Incluye soporte TLS y negociación básica del protocolo Telnet.
  */
@@ -29,6 +31,7 @@ public class TelnetTool extends NetTool {
     private static final int CONNECT_TIMEOUT = 8000;
     private static final int READ_TIMEOUT = 300;
     private static final int MAX_RECEIVED = 65536;
+    private static final int MAX_SEND_BYTES = 16384;
 
     @Override
     public String id() {
@@ -62,25 +65,51 @@ public class TelnetTool extends NetTool {
     @Override
     public List<Field> fields() {
 
-        List<Field> f = new ArrayList<>();
+        List<Field> fields = new ArrayList<>();
 
-        f.add(Field.text("host", "Host o IP", ""));
+        fields.add(
+                Field.text(
+                        "host",
+                        "Host o IP",
+                        ""
+                )
+        );
 
-        f.add(Field.number("port", "Puerto", "23"));
+        fields.add(
+                Field.number(
+                        "port",
+                        "Puerto",
+                        "23"
+                )
+        );
 
-        f.add(Field.spinner(
-                "tls",
-                "Cifrado",
-                "Ninguno",
-                "TLS (validación segura)",
-                "TLS (diagnóstico sin validar certificado)"
-        ));
+        fields.add(
+                Field.spinner(
+                        "tls",
+                        "Cifrado",
+                        "Ninguno",
+                        "TLS (validación segura)",
+                        "TLS (diagnóstico sin validar certificado)"
+                )
+        );
 
-        f.add(Field.text("send", "Texto a enviar (opcional)", ""));
+        fields.add(
+                Field.text(
+                        "send",
+                        "Texto a enviar (opcional)",
+                        ""
+                )
+        );
 
-        f.add(Field.number("wait", "Segundos de escucha (1-30)", "4"));
+        fields.add(
+                Field.number(
+                        "wait",
+                        "Segundos de escucha (1-30)",
+                        "4"
+                )
+        );
 
-        return f;
+        return fields;
     }
 
     @Override
@@ -90,36 +119,89 @@ public class TelnetTool extends NetTool {
             Output out
     ) throws Exception {
 
-        String host = NetUtil.hostOf(get(in, "host"));
+        if (out == null) {
+            throw new IllegalArgumentException(
+                    "Canal de salida no disponible."
+            );
+        }
+
+        String host = NetUtil.hostOf(
+                get(in, "host")
+        );
 
         if (host == null || host.trim().isEmpty()) {
-            throw new IllegalArgumentException("Ingrese un host o IP.");
+
+            throw new IllegalArgumentException(
+                    "Ingrese un host o IP."
+            );
         }
 
         host = host.trim();
 
-        int port = getInt(in, "port", 23, 1, 65535);
+        int port = getInt(
+                in,
+                "port",
+                23,
+                1,
+                65535
+        );
 
-        int wait = getInt(in, "wait", 4, 1, 30);
+        int wait = getInt(
+                in,
+                "wait",
+                4,
+                1,
+                30
+        );
 
         String tlsMode = get(in, "tls");
 
-        boolean tls = tlsMode.startsWith("TLS");
+        if (tlsMode == null) {
+            tlsMode = "Ninguno";
+        }
 
-        boolean diagnosticTls = tlsMode.toLowerCase(Locale.ROOT)
+        boolean tls = tlsMode
+                .toUpperCase(Locale.ROOT)
+                .startsWith("TLS");
+
+        boolean diagnosticTls = tlsMode
+                .toLowerCase(Locale.ROOT)
                 .contains("diagnóstico");
 
         String send = get(in, "send");
 
-        if (out.isCancelled()) {
+        if (send == null) {
+            send = "";
+        }
+
+        if (isCancelled(out)) {
             return;
+        }
+
+        String payload = send
+                .replace("\\r", "\r")
+                .replace("\\n", "\n")
+                .replace("\\t", "\t");
+
+        if (!send.isEmpty() && !send.contains("\\n")) {
+            payload += "\r\n";
+        }
+
+        byte[] sendBytes = payload.getBytes(
+                StandardCharsets.UTF_8
+        );
+
+        if (sendBytes.length > MAX_SEND_BYTES) {
+
+            throw new IllegalArgumentException(
+                    "El texto a enviar supera el límite de 16 KB."
+            );
         }
 
         out.println(
                 "Conectando a "
                         + host
-                        + ":"
-                        + port
+                        + ":" + port
                         + (tls ? " (TLS)" : "")
                         + " …"
         );
@@ -132,7 +214,7 @@ public class TelnetTool extends NetTool {
 
         try {
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return;
             }
 
@@ -141,7 +223,7 @@ public class TelnetTool extends NetTool {
                     CONNECT_TIMEOUT
             );
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return;
             }
 
@@ -160,7 +242,7 @@ public class TelnetTool extends NetTool {
 
                 ssl.startHandshake();
 
-                if (out.isCancelled()) {
+                if (isCancelled(out)) {
                     return;
                 }
 
@@ -193,7 +275,7 @@ public class TelnetTool extends NetTool {
                             + " s)\n"
             );
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return;
             }
 
@@ -201,7 +283,10 @@ public class TelnetTool extends NetTool {
 
             OutputStream output = socket.getOutputStream();
 
-            TelnetParser parser = new TelnetParser(output, out);
+            TelnetParser parser = new TelnetParser(
+                    output,
+                    out
+            );
 
             int initialWait = send.isEmpty()
                     ? wait
@@ -210,38 +295,30 @@ public class TelnetTool extends NetTool {
             long end = System.currentTimeMillis()
                     + initialWait * 1000L;
 
-            read(input, end, out, parser);
+            read(
+                    input,
+                    end,
+                    out,
+                    parser
+            );
 
-            if (!send.isEmpty() && !out.isCancelled()) {
+            if (!send.isEmpty() && !isCancelled(out)) {
 
-                String payload = send
-                        .replace("\\r", "\r")
-                        .replace("\\n", "\n")
-                        .replace("\\t", "\t");
-
-                if (!send.contains("\\n")) {
-                    payload += "\r\n";
-                }
-
-                if (out.isCancelled()) {
-                    return;
-                }
-
-                out.println("\n→ Enviado: " + send);
-
-                output.write(
-                        payload.getBytes(StandardCharsets.UTF_8)
+                out.println(
+                        "\n→ Enviado: " + send
                 );
 
+                output.write(sendBytes);
                 output.flush();
 
-                if (!out.isCancelled()) {
+                if (!isCancelled(out)) {
 
                     out.println("← Respuesta:");
 
                     read(
                             input,
-                            System.currentTimeMillis() + wait * 1000L,
+                            System.currentTimeMillis()
+                                    + wait * 1000L,
                             out,
                             parser
                     );
@@ -250,17 +327,15 @@ public class TelnetTool extends NetTool {
 
         } finally {
 
+            // Cerrar siempre el socket TLS o TCP.
             try {
                 socket.close();
             } catch (Exception ignored) {
             }
 
+            // Cerrar también el socket original si se creó TLS.
             if (socket != raw) {
-                try {
-                    raw.close();
-                } catch (Exception ignored) {
-                }
-            } else {
+
                 try {
                     raw.close();
                 } catch (Exception ignored) {
@@ -268,11 +343,28 @@ public class TelnetTool extends NetTool {
             }
         }
 
-        if (!out.isCancelled()) {
-            out.println("\n[Conexión cerrada]");
+        if (!isCancelled(out)) {
+
+            out.println(
+                    "\n[Conexión cerrada]"
+            );
+
         } else {
-            out.println("\n[Conexión cancelada]");
+
+            out.println(
+                    "\n[Conexión cancelada]"
+            );
         }
+    }
+
+    /**
+     * Comprueba cancelación e interrupción.
+     */
+    private static boolean isCancelled(Output out) {
+
+        return out == null
+                || out.isCancelled()
+                || Thread.currentThread().isInterrupted();
     }
 
     /**
@@ -291,7 +383,7 @@ public class TelnetTool extends NetTool {
         int total = 0;
 
         while (System.currentTimeMillis() < end
-                && !out.isCancelled()
+                && !isCancelled(out)
                 && total < MAX_RECEIVED) {
 
             int available = Math.min(
@@ -303,16 +395,26 @@ public class TelnetTool extends NetTool {
 
             try {
 
-                length = input.read(buffer, 0, available);
+                length = input.read(
+                        buffer,
+                        0,
+                        available
+                );
 
             } catch (SocketTimeoutException e) {
 
                 continue;
             }
 
+            if (isCancelled(out)) {
+                break;
+            }
+
             if (length < 0) {
 
-                out.println("\n(el servidor cerró la conexión)");
+                out.println(
+                        "\n(el servidor cerró la conexión)"
+                );
 
                 break;
             }
@@ -323,18 +425,25 @@ public class TelnetTool extends NetTool {
 
             total += length;
 
-            parser.process(buffer, length);
+            parser.process(
+                    buffer,
+                    length
+            );
         }
 
         parser.flush();
 
         if (total >= MAX_RECEIVED) {
-            out.println("\n(Límite de recepción alcanzado: 64 KB)");
+
+            out.println(
+                    "\n(Límite de recepción alcanzado: 64 KB)"
+            );
         }
     }
 
     /**
      * Procesador de comandos Telnet IAC.
+     *
      * Conserva su estado entre lecturas para soportar
      * comandos recibidos en varios bloques TCP.
      */
@@ -354,14 +463,22 @@ public class TelnetTool extends NetTool {
 
         private final Output result;
 
-        private final StringBuilder text = new StringBuilder();
+        private final ByteArrayOutputStream text =
+                new ByteArrayOutputStream();
 
-        TelnetParser(OutputStream output, Output result) {
+        TelnetParser(
+                OutputStream output,
+                Output result
+        ) {
+
             this.output = output;
             this.result = result;
         }
 
-        void process(byte[] buffer, int length) throws Exception {
+        void process(
+                byte[] buffer,
+                int length
+        ) throws Exception {
 
             for (int i = 0; i < length; i++) {
 
@@ -372,6 +489,7 @@ public class TelnetTool extends NetTool {
                     case DATA:
 
                         if (value == 255) {
+
                             state = IAC;
 
                         } else if (value == '\r'
@@ -379,7 +497,7 @@ public class TelnetTool extends NetTool {
                                 || value == '\t'
                                 || value >= 32) {
 
-                            text.append((char) value);
+                            text.write(value);
                         }
 
                         break;
@@ -388,7 +506,7 @@ public class TelnetTool extends NetTool {
 
                         if (value == 255) {
 
-                            text.append('\u00FF');
+                            text.write(255);
 
                             state = DATA;
 
@@ -411,7 +529,10 @@ public class TelnetTool extends NetTool {
 
                     case NEGOTIATION:
 
-                        respond(command, value);
+                        respond(
+                                command,
+                                value
+                        );
 
                         state = DATA;
 
@@ -428,9 +549,11 @@ public class TelnetTool extends NetTool {
                     case SUBNEGOTIATION_IAC:
 
                         if (value == 240) {
+
                             state = DATA;
 
                         } else if (value != 255) {
+
                             state = SUBNEGOTIATION;
                         }
 
@@ -449,27 +572,35 @@ public class TelnetTool extends NetTool {
 
         /**
          * Rechaza las opciones Telnet solicitadas por el servidor.
-         * DO -> WONT
+         *
+         * DO   -> WONT
          * WILL -> DONT
          */
-        private void respond(int command, int option) throws Exception {
+        private void respond(
+                int command,
+                int option
+        ) throws Exception {
 
             int reply = -1;
 
             if (command == 253) {
+
                 reply = 252;
 
             } else if (command == 251) {
+
                 reply = 254;
             }
 
             if (reply >= 0) {
 
-                output.write(new byte[]{
-                        (byte) 255,
-                        (byte) reply,
-                        (byte) option
-                });
+                output.write(
+                        new byte[]{
+                                (byte) 255,
+                                (byte) reply,
+                                (byte) option
+                        }
+                );
 
                 output.flush();
             }
@@ -477,11 +608,16 @@ public class TelnetTool extends NetTool {
 
         void flush() {
 
-            if (text.length() > 0) {
+            if (text.size() > 0) {
 
-                result.print(text.toString());
+                String decoded = new String(
+                        text.toByteArray(),
+                        StandardCharsets.UTF_8
+                );
 
-                text.setLength(0);
+                result.print(decoded);
+
+                text.reset();
             }
         }
     }
