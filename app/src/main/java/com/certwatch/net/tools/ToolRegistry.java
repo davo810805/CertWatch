@@ -33,6 +33,9 @@ public final class ToolRegistry {
         tools.add(new ConvertTool());
         tools.add(new WhoisTool());
 
+        // Nueva herramienta de diagnóstico de correo.
+        tools.add(new EmailRelayTool());
+
         // Comprobar identificadores y evitar duplicados.
         Set<String> ids = new HashSet<>();
 
@@ -70,8 +73,6 @@ public final class ToolRegistry {
 
     /**
      * Devuelve todas las herramientas en su orden original.
-     *
-     * La lista no permite modificaciones externas.
      */
     public static List<NetTool> all() {
         return ALL;
@@ -79,7 +80,6 @@ public final class ToolRegistry {
 
     /**
      * Busca una herramienta mediante su identificador.
-     *
      * Devuelve null si no existe.
      */
     public static NetTool byId(String id) {
@@ -88,7 +88,8 @@ public final class ToolRegistry {
             return null;
         }
 
-        String searchId = id.trim().toLowerCase(Locale.ROOT);
+        String searchId =
+                id.trim().toLowerCase(Locale.ROOT);
 
         for (NetTool tool : ALL) {
 
