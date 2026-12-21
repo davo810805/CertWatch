@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.net.ssl.SSLSocket;
 
 /**
  * Nmap-lite implementado en Java.
@@ -247,13 +248,6 @@ public class NmapTool extends NetTool {
                 break;
             }
 
-            /*
-             * Se escanean directamente los puertos seleccionados.
-             *
-             * No se utiliza una prueba de actividad independiente,
-             * porque podría descartar equipos que solo tienen abiertos
-             * puertos personalizados.
-             */
             if (scanHost(
                     tg,
                     addr,
@@ -286,9 +280,6 @@ public class NmapTool extends NetTool {
         }
     }
 
-    /**
-     * Obtiene un valor de entrada sin permitir referencias nulas.
-     */
     private static String value(
             Map<String, String> in,
             String key,
@@ -306,9 +297,6 @@ public class NmapTool extends NetTool {
                 : result;
     }
 
-    /**
-     * Comprueba cancelación e interrupción.
-     */
     private static boolean isCancelled(Output out) {
 
         return out == null
@@ -316,9 +304,6 @@ public class NmapTool extends NetTool {
                 || Thread.currentThread().isInterrupted();
     }
 
-    /**
-     * Valida y prepara los objetivos.
-     */
     private List<String> parseTargets(String target) {
 
         List<String> targets = new ArrayList<>();
@@ -411,9 +396,6 @@ public class NmapTool extends NetTool {
         return targets;
     }
 
-    /**
-     * Valida los puertos seleccionados.
-     */
     private void validatePorts(int[] ports) {
 
         if (ports == null || ports.length == 0) {
@@ -446,9 +428,6 @@ public class NmapTool extends NetTool {
         }
     }
 
-    /**
-     * Escaneo TCP de un host con número limitado de trabajadores.
-     */
     private boolean scanHost(
             final String name,
             final InetAddress addr,
@@ -749,9 +728,6 @@ public class NmapTool extends NetTool {
                 || port == 10000;
     }
 
-    /**
-     * Limpia y limita la información del banner.
-     */
     private static String clean(String value) {
 
         if (value == null || value.isEmpty()) {
@@ -776,9 +752,6 @@ public class NmapTool extends NetTool {
                 : result;
     }
 
-    /**
-     * Obtiene información básica del servicio y del certificado TLS.
-     */
     private String grab(
             String host,
             String ip,
