@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -18,35 +17,35 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Medidor de velocidad de Internet:
- * latencia, descarga, subida y datos del enlace WiFi.
+ * latencia TCP, descarga, subida y datos del enlace WiFi.
+ *
+ * Las pruebas tienen límites de transferencia para evitar un consumo
+ * excesivo de datos móviles.
  */
 public class SpeedTool extends NetTool {
 
     private static final String DOWN =
-            "https://speed.cloudflare.com/__down?bytes=100000000";
+            "https://speed.cloudflare.com/__down?bytes=";
 
     private static final String UP =
             "https://speed.cloudflare.com/__up";
 
-    private static final int DOWNLOAD_WORKERS = 4;
-    private static final int UPLOAD_WORKERS = 3;
+    private static final int CONNECT_TIMEOUT_MS = 5000;
+    private static final int READ_TIMEOUT_MS = 5000;
 
-    private static final int CONNECT_TIMEOUT = 5000;
-    private static final int READ_TIMEOUT = 5000;
+    private static final int DOWNLOAD_REQUEST_BYTES = 8 * 1024 * 1024;
+    private static final long MAX_DOWNLOAD_BYTES = 32L * 1024L * 1024L;
+    private static final long MAX_UPLOAD_BYTES = 8L * 1024L * 1024L;
+
+    private static final int BUFFER_SIZE = 64 * 1024;
 
     @Override
     public String id() {
@@ -70,10 +69,11 @@ public class SpeedTool extends NetTool {
 
     @Override
     public String help() {
-        return "Mide latencia, descarga y subida usando los servidores "
+        return "Mide latencia TCP, descarga y subida usando los servidores "
                 + "de Cloudflare y muestra la velocidad de enlace WiFi. "
-                + "Consume datos móviles; evite realizar pruebas con "
-                + "planes de datos limitados.";
+                + "Las pruebas tienen límites de consumo: hasta 32 MB de "
+                + "descarga y 8 MB de subida por ejecución. "
+                + "El consumo puede afectar a los datos móviles.";
     }
 
     @Override
@@ -113,27 +113,27 @@ public class SpeedTool extends NetTool {
 
         if (ctx == null || out == null) {
             throw new IllegalArgumentException(
-                    "El contexto y la salida son obligatorios"
+                    "El contexto y la salida son obligatorios."
             );
         }
 
         Context appContext = ctx.getApplicationContext();
-
         if (appContext == null) {
             appContext = ctx;
         }
 
-        String mode = get(in, "mode");
-
-        if (mode == null || mode.trim().isEmpty()) {
-            mode = "Completa";
-        }
-
-        int dur = getInt(in, "dur", 8, 3, 30);
-
         if (cancelled(out)) {
             return;
         }
+
+        String mode = get(in, "mode");
+        if (!"Solo descarga".equals(mode)
+                && !"Solo subida".equals(mode)
+                && !"Solo latencia".equals(mode)) {
+            mode = "Completa";
+        }
+
+        int durationSeconds = getInt(in, "dur", 8, 3, 30);
 
         ConnectivityManager cm =
                 (ConnectivityManager) appContext.getSystemService(
@@ -150,11 +150,9 @@ public class SpeedTool extends NetTool {
 
         try {
             network = cm.getActiveNetwork();
-
             capabilities = network == null
                     ? null
                     : cm.getNetworkCapabilities(network);
-
         } catch (SecurityException e) {
             out.println(
                     "No hay permiso para consultar el estado de la red."
@@ -166,57 +164,46 @@ public class SpeedTool extends NetTool {
                 || !capabilities.hasCapability(
                         NetworkCapabilities.NET_CAPABILITY_INTERNET
                 )) {
-
             out.println("Sin conexión a Internet.");
             return;
         }
 
         String type;
-
         if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_WIFI
         )) {
             type = "WiFi";
-
         } else if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_CELLULAR
         )) {
             type = "Datos móviles";
-
         } else if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_ETHERNET
         )) {
             type = "Ethernet";
-
         } else {
             type = "Otra";
         }
 
         out.println("Red activa: " + type);
 
-        // Información adicional del enlace WiFi.
-
         if ("WiFi".equals(type)) {
-
             try {
                 WifiManager wm = (WifiManager)
-                        appContext.getSystemService(
-                                Context.WIFI_SERVICE
-                        );
+                        appContext.getSystemService(Context.WIFI_SERVICE);
 
-                WifiInfo wi = wm == null
+                WifiInfo info = wm == null
                         ? null
                         : wm.getConnectionInfo();
 
-                if (wi != null) {
+                if (info != null) {
                     out.println(
-                            "Enlace WiFi: " + wi.getLinkSpeed()
-                                    + " Mbps (negociado con el router, "
-                                    + "no es la velocidad de Internet) · señal "
-                                    + wi.getRssi() + " dBm"
+                            "Enlace WiFi: " + info.getLinkSpeed()
+                                    + " Mbps (velocidad negociada con el "
+                                    + "router, no velocidad de Internet) · "
+                                    + "señal " + info.getRssi() + " dBm"
                     );
                 }
-
             } catch (SecurityException e) {
                 out.println(
                         "No se pudo consultar la información del enlace WiFi."
@@ -232,17 +219,18 @@ public class SpeedTool extends NetTool {
 
         boolean downloadOnly = "Solo descarga".equals(mode);
         boolean uploadOnly = "Solo subida".equals(mode);
+        boolean latencyOnly = "Solo latencia".equals(mode);
 
-        if (!downloadOnly && !uploadOnly) {
+        if (!downloadOnly && !uploadOnly || latencyOnly) {
             latency(out);
         }
 
-        if (cancelled(out)) {
+        if (cancelled(out) || latencyOnly) {
             return;
         }
 
         if ("Completa".equals(mode) || downloadOnly) {
-            download(out, dur);
+            download(out, durationSeconds);
         }
 
         if (cancelled(out)) {
@@ -250,17 +238,18 @@ public class SpeedTool extends NetTool {
         }
 
         if ("Completa".equals(mode) || uploadOnly) {
-            upload(out, dur);
+            upload(out, durationSeconds);
         }
     }
 
     /**
-     * Mide latencia TCP mediante conexiones al servidor de Cloudflare.
+     * Mide el tiempo de establecimiento TCP contra el puerto HTTPS.
+     * No es una prueba ICMP ni una medición completa de latencia HTTP.
      */
     private void latency(Output out) throws Exception {
 
         out.println(
-                "── Latencia (TCP a speed.cloudflare.com:443) ──"
+                "── Latencia TCP (speed.cloudflare.com:443) ──"
         );
 
         if (cancelled(out)) {
@@ -268,13 +257,12 @@ public class SpeedTool extends NetTool {
         }
 
         InetAddress address;
-
         try {
-            address = InetAddress.getByName(
-                    "speed.cloudflare.com"
-            );
-
+            address = InetAddress.getByName("speed.cloudflare.com");
         } catch (Exception e) {
+            if (cancelled(out)) {
+                return;
+            }
             out.println("No se pudo resolver el servidor de latencia.");
             return;
         }
@@ -282,11 +270,9 @@ public class SpeedTool extends NetTool {
         List<Long> times = new ArrayList<>();
 
         for (int i = 0; i < 6 && !cancelled(out); i++) {
-
             long start = System.nanoTime();
 
             try (Socket socket = new Socket()) {
-
                 socket.connect(
                         new InetSocketAddress(address, 443),
                         3000
@@ -296,31 +282,22 @@ public class SpeedTool extends NetTool {
                         (System.nanoTime() - start) / 1_000_000L;
 
                 times.add(elapsed);
-
-                out.println(
-                        "  #" + (i + 1) + ": " + elapsed + " ms"
-                );
+                out.println("  #" + (i + 1) + ": " + elapsed + " ms");
 
             } catch (Exception e) {
-
                 if (cancelled(out)) {
                     return;
                 }
-
-                out.println(
-                        "  #" + (i + 1) + ": sin respuesta"
-                );
+                out.println("  #" + (i + 1) + ": sin respuesta");
             }
 
-            if (cancelled(out)) {
-                return;
+            if (!cancelled(out)) {
+                Thread.sleep(150);
             }
-
-            Thread.sleep(150);
         }
 
         if (times.isEmpty()) {
-            out.println("No se pudo medir la latencia.");
+            out.println("No se pudo medir la latencia TCP.");
             return;
         }
 
@@ -337,348 +314,315 @@ public class SpeedTool extends NetTool {
         out.println(
                 String.format(
                         Locale.ROOT,
-                        "Latencia: mín %d · prom %.1f · máx %d ms "
-                                + "· jitter ≈ %d ms\n",
+                        "TCP: mín %d · promedio %.1f · máx %d ms "
+                                + "· variación máx-mín %d ms",
                         min,
                         sum / (double) times.size(),
                         max,
                         max - min
                 )
         );
+        out.println("");
     }
 
     /**
-     * Mide la descarga con cuatro conexiones simultáneas.
+     * Descarga datos en bloques secuenciales con un límite total de 32 MB.
      */
-    private void download(final Output out, int dur)
+    private void download(Output out, int durationSeconds)
             throws Exception {
 
         out.println(
-                "── Descarga (" + dur + " s, "
-                        + DOWNLOAD_WORKERS + " conexiones) ──"
+                "── Descarga (" + durationSeconds
+                        + " s; máximo 32 MB) ──"
         );
 
-        final AtomicLong bytes = new AtomicLong();
-
         final long start = System.nanoTime();
+        final long deadline = start
+                + TimeUnit.SECONDS.toNanos(durationSeconds);
 
-        final long end = start
-                + TimeUnit.SECONDS.toNanos(dur);
+        byte[] buffer = new byte[BUFFER_SIZE];
+        long totalBytes = 0;
+        long lastReportTime = start;
+        long lastReportBytes = 0;
+        boolean failed = false;
 
-        final Set<HttpURLConnection> active =
-                Collections.newSetFromMap(
-                        new ConcurrentHashMap<HttpURLConnection, Boolean>()
+        while (!cancelled(out)
+                && System.nanoTime() < deadline
+                && totalBytes < MAX_DOWNLOAD_BYTES) {
+
+            long remainingTotal = MAX_DOWNLOAD_BYTES - totalBytes;
+            int requestBytes = (int) Math.min(
+                    DOWNLOAD_REQUEST_BYTES,
+                    remainingTotal
+            );
+
+            HttpURLConnection connection = null;
+
+            try {
+                URL url = new URL(DOWN + requestBytes);
+                connection = (HttpURLConnection) url.openConnection();
+
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                connection.setRequestMethod("GET");
+                connection.setRequestProperty(
+                        "Accept-Encoding",
+                        "identity"
+                );
+                connection.setRequestProperty(
+                        "User-Agent",
+                        "CertWatch/1.0"
                 );
 
-        ExecutorService pool =
-                Executors.newFixedThreadPool(DOWNLOAD_WORKERS);
+                int response = connection.getResponseCode();
+                if (response < 200 || response >= 300) {
+                    throw new Exception(
+                            "El servidor de descarga respondió HTTP "
+                                    + response + "."
+                    );
+                }
 
-        try {
-
-            for (int i = 0; i < DOWNLOAD_WORKERS; i++) {
-
-                pool.execute(() -> {
-
-                    byte[] buffer = new byte[65536];
+                try (InputStream input = connection.getInputStream()) {
+                    int count;
 
                     while (!cancelled(out)
-                            && System.nanoTime() < end) {
+                            && System.nanoTime() < deadline
+                            && totalBytes < MAX_DOWNLOAD_BYTES
+                            && (count = input.read(
+                                    buffer,
+                                    0,
+                                    (int) Math.min(
+                                            buffer.length,
+                                            MAX_DOWNLOAD_BYTES - totalBytes
+                                    )
+                            )) != -1) {
 
-                        HttpURLConnection connection = null;
+                        if (count > 0) {
+                            totalBytes += count;
 
-                        try {
-                            connection = (HttpURLConnection)
-                                    new URL(DOWN).openConnection();
+                            long now = System.nanoTime();
+                            if (now - lastReportTime
+                                    >= TimeUnit.SECONDS.toNanos(1)) {
 
-                            connection.setConnectTimeout(
-                                    CONNECT_TIMEOUT
-                            );
+                                printIntervalSpeed(
+                                        out,
+                                        totalBytes - lastReportBytes,
+                                        now - lastReportTime
+                                );
 
-                            connection.setReadTimeout(
-                                    READ_TIMEOUT
-                            );
-
-                            connection.setRequestProperty(
-                                    "Accept-Encoding",
-                                    "identity"
-                            );
-
-                            connection.setRequestProperty(
-                                    "User-Agent",
-                                    "CertWatch/1.0"
-                            );
-
-                            active.add(connection);
-
-                            if (cancelled(out)
-                                    || System.nanoTime() >= end) {
-                                break;
-                            }
-
-                            int response = connection.getResponseCode();
-
-                            if (response < 200 || response >= 300) {
-                                break;
-                            }
-
-                            try (InputStream input =
-                                         connection.getInputStream()) {
-
-                                int count;
-
-                                while (!cancelled(out)
-                                        && System.nanoTime() < end
-                                        && (count = input.read(buffer)) != -1) {
-
-                                    if (count > 0) {
-                                        bytes.addAndGet(count);
-                                    }
-                                }
-                            }
-
-                        } catch (Exception e) {
-                            // El fallo de una conexión no detiene las demás.
-                            break;
-
-                        } finally {
-
-                            if (connection != null) {
-                                active.remove(connection);
-                                connection.disconnect();
+                                lastReportBytes = totalBytes;
+                                lastReportTime = now;
                             }
                         }
                     }
-                });
+                }
+
+            } catch (Exception e) {
+                if (cancelled(out)) {
+                    break;
+                }
+
+                failed = true;
+                out.println(
+                        "La conexión de descarga se interrumpió: "
+                                + cleanMessage(e.getMessage())
+                );
+                break;
+
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
             }
+        }
 
-            pool.shutdown();
+        long finish = System.nanoTime();
+        printFinalSpeed(out, totalBytes, start, finish, "Descarga");
 
-            report(out, bytes, start, end);
-
-        } finally {
-
-            // Desbloquea conexiones que sigan leyendo.
-            disconnectAll(active);
-
-            pool.shutdownNow();
-
-            pool.awaitTermination(2, TimeUnit.SECONDS);
+        if (cancelled(out)) {
+            out.println("Descarga cancelada.");
+        } else if (totalBytes >= MAX_DOWNLOAD_BYTES) {
+            out.println("Se alcanzó el límite de descarga de 32 MB.");
+        } else if (failed && totalBytes == 0) {
+            out.println("No se pudieron descargar datos.");
         }
 
         out.println("");
     }
 
     /**
-     * Mide la subida con tres conexiones simultáneas.
+     * Mide la subida con un máximo de 8 MB por ejecución.
+     *
+     * Los bytes se contabilizan después de que OutputStream.write()
+     * termina correctamente. Es una estimación de bytes entregados
+     * al flujo local, no una confirmación de recepción de la aplicación
+     * remota.
      */
-    private void upload(final Output out, int dur)
+    private void upload(Output out, int durationSeconds)
             throws Exception {
 
         out.println(
-                "── Subida (" + dur + " s, "
-                        + UPLOAD_WORKERS + " conexiones) ──"
+                "── Subida (" + durationSeconds
+                        + " s; máximo 8 MB) ──"
         );
 
-        final AtomicLong bytes = new AtomicLong();
-
         final long start = System.nanoTime();
+        final long deadline = start
+                + TimeUnit.SECONDS.toNanos(durationSeconds);
 
-        final long end = start
-                + TimeUnit.SECONDS.toNanos(dur);
+        HttpURLConnection connection = null;
+        long totalBytes = 0;
+        boolean failed = false;
 
-        final Set<HttpURLConnection> active =
-                Collections.newSetFromMap(
-                        new ConcurrentHashMap<HttpURLConnection, Boolean>()
-                );
-
-        ExecutorService pool =
-                Executors.newFixedThreadPool(UPLOAD_WORKERS);
+        byte[] chunk = new byte[BUFFER_SIZE];
+        new Random().nextBytes(chunk);
 
         try {
-
-            for (int i = 0; i < UPLOAD_WORKERS; i++) {
-
-                pool.execute(() -> {
-
-                    byte[] chunk = new byte[65536];
-
-                    new Random().nextBytes(chunk);
-
-                    HttpURLConnection connection = null;
-
-                    try {
-                        if (cancelled(out)
-                                || System.nanoTime() >= end) {
-                            return;
-                        }
-
-                        connection = (HttpURLConnection)
-                                new URL(UP).openConnection();
-
-                        connection.setConnectTimeout(
-                                CONNECT_TIMEOUT
-                        );
-
-                        connection.setReadTimeout(8000);
-
-                        connection.setDoOutput(true);
-
-                        connection.setRequestMethod("POST");
-
-                        connection.setChunkedStreamingMode(
-                                chunk.length
-                        );
-
-                        connection.setRequestProperty(
-                                "User-Agent",
-                                "CertWatch/1.0"
-                        );
-
-                        active.add(connection);
-
-                        if (cancelled(out)
-                                || System.nanoTime() >= end) {
-                            return;
-                        }
-
-                        try (OutputStream output =
-                                     connection.getOutputStream()) {
-
-                            while (!cancelled(out)
-                                    && System.nanoTime() < end) {
-
-                                output.write(chunk);
-
-                                bytes.addAndGet(chunk.length);
-                            }
-                        }
-
-                        if (!cancelled(out)) {
-                            try {
-                                connection.getResponseCode();
-                            } catch (Exception ignored) {
-                                // La medición ya se realizó.
-                            }
-                        }
-
-                    } catch (Exception ignored) {
-                        // No se interrumpe la medición de otros trabajadores.
-
-                    } finally {
-
-                        if (connection != null) {
-                            active.remove(connection);
-                            connection.disconnect();
-                        }
-                    }
-                });
+            if (cancelled(out)) {
+                return;
             }
 
-            pool.shutdown();
+            connection = (HttpURLConnection) new URL(UP).openConnection();
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setDoOutput(true);
+            connection.setRequestMethod("POST");
+            connection.setChunkedStreamingMode(BUFFER_SIZE);
+            connection.setRequestProperty(
+                    "User-Agent",
+                    "CertWatch/1.0"
+            );
 
-            report(out, bytes, start, end);
+            long lastReportTime = start;
+            long lastReportBytes = 0;
+
+            try (OutputStream output = connection.getOutputStream()) {
+                while (!cancelled(out)
+                        && System.nanoTime() < deadline
+                        && totalBytes < MAX_UPLOAD_BYTES) {
+
+                    int count = (int) Math.min(
+                            chunk.length,
+                            MAX_UPLOAD_BYTES - totalBytes
+                    );
+
+                    output.write(chunk, 0, count);
+                    totalBytes += count;
+
+                    long now = System.nanoTime();
+                    if (now - lastReportTime
+                            >= TimeUnit.SECONDS.toNanos(1)) {
+
+                        printIntervalSpeed(
+                                out,
+                                totalBytes - lastReportBytes,
+                                now - lastReportTime
+                        );
+
+                        lastReportBytes = totalBytes;
+                        lastReportTime = now;
+                    }
+                }
+
+                output.flush();
+            }
+
+            if (!cancelled(out)) {
+                int response = connection.getResponseCode();
+
+                if (response < 200 || response >= 300) {
+                    out.println(
+                            "El servidor respondió HTTP " + response
+                                    + " al finalizar la subida."
+                    );
+                }
+            }
+
+        } catch (Exception e) {
+            if (cancelled(out)) {
+                // La cancelación no debe presentarse como un error de red.
+            } else {
+                failed = true;
+                out.println(
+                        "La conexión de subida se interrumpió: "
+                                + cleanMessage(e.getMessage())
+                );
+            }
 
         } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
 
-            disconnectAll(active);
+        long finish = System.nanoTime();
+        printFinalSpeed(out, totalBytes, start, finish, "Subida");
 
-            pool.shutdownNow();
-
-            pool.awaitTermination(2, TimeUnit.SECONDS);
+        if (cancelled(out)) {
+            out.println("Subida cancelada.");
+        } else if (totalBytes >= MAX_UPLOAD_BYTES) {
+            out.println("Se alcanzó el límite de subida de 8 MB.");
+        } else if (failed && totalBytes == 0) {
+            out.println("No se pudieron enviar datos.");
         }
 
         out.println(
-                "(La subida se mide al escribir en el socket; "
-                        + "puede sobrestimar ligeramente.)"
+                "(La subida se estima a partir de los bytes escritos "
+                        + "en el flujo local; no equivale a una confirmación "
+                        + "de recepción del servidor.)"
         );
+        out.println("");
     }
 
-    /**
-     * Desconecta todas las conexiones HTTP que continúen activas.
-     */
-    private void disconnectAll(Set<HttpURLConnection> connections) {
-
-        for (HttpURLConnection connection : connections) {
-            try {
-                connection.disconnect();
-            } catch (Exception ignored) {
-            }
-        }
-
-        connections.clear();
-    }
-
-    /**
-     * Presenta la velocidad durante la prueba y calcula el promedio.
-     */
-    private void report(
+    private void printIntervalSpeed(
             Output out,
-            AtomicLong bytes,
-            long start,
-            long end
-    ) throws Exception {
-
-        long lastBytes = 0;
-        long lastTime = System.nanoTime();
-
-        while (System.nanoTime() < end && !cancelled(out)) {
-
-            Thread.sleep(1000);
-
-            if (cancelled(out)) {
-                break;
-            }
-
-            long now = System.nanoTime();
-
-            long currentBytes = bytes.get();
-
-            double elapsedSeconds =
-                    (now - lastTime) / 1_000_000_000.0;
-
-            if (elapsedSeconds > 0) {
-
-                double mbps =
-                        (currentBytes - lastBytes)
-                                * 8.0 / elapsedSeconds / 1_000_000.0;
-
-                out.println(
-                        String.format(
-                                Locale.ROOT,
-                                "  %.1f Mbps",
-                                mbps
-                        )
-                );
-            }
-
-            lastBytes = currentBytes;
-            lastTime = now;
+            long bytes,
+            long nanos
+    ) {
+        if (nanos <= 0 || bytes < 0) {
+            return;
         }
 
-        long finish = Math.min(
-                System.nanoTime(),
-                end
-        );
+        double mbps = bytes * 8.0
+                / (nanos / 1_000_000_000.0)
+                / 1_000_000.0;
 
+        out.println(
+                String.format(Locale.ROOT, "  %.1f Mbps", mbps)
+        );
+    }
+
+    private void printFinalSpeed(
+            Output out,
+            long bytes,
+            long start,
+            long finish,
+            String label
+    ) {
         double seconds = Math.max(
                 0.001,
                 (finish - start) / 1_000_000_000.0
         );
 
-        double average =
-                bytes.get() * 8.0 / seconds / 1_000_000.0;
+        double average = bytes * 8.0
+                / seconds
+                / 1_000_000.0;
 
         out.println(
                 String.format(
                         Locale.ROOT,
-                        "Promedio: %.2f Mbps  (%.1f MB transferidos)",
+                        "%s promedio: %.2f Mbps (%.2f MB transferidos)",
+                        label,
                         average,
-                        bytes.get() / 1048576.0
+                        bytes / 1048576.0
                 )
         );
+    }
 
-        if (cancelled(out)) {
-            out.println("Prueba cancelada.");
+    private String cleanMessage(String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return "error de conexión desconocido";
         }
+        return message.trim();
     }
 }
