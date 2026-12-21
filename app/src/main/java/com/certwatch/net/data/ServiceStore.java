@@ -1,4 +1,3 @@
-
 package com.certwatch.net.data;
 
 import android.content.Context;
@@ -153,31 +152,39 @@ public final class ServiceStore {
         }
     }
 
-    public static boolean updateResult(Context c, ServiceEntry result) {
-        if (result == null || result.id == null) {
-            return false;
-        }
-
-        synchronized (LOCK) {
-            List<ServiceEntry> entries = loadLocked(c);
-
-            for (ServiceEntry current : entries) {
-                if (current.id.equals(result.id)) {
-                    current.status = result.status;
-                    current.responseMs = result.responseMs;
-                    current.lastCheck = result.lastCheck;
-                    current.checks = result.checks;
-                    current.failures = result.failures;
-
-                    saveLocked(c, entries);
-                    return true;
-                }
-            }
-
-            return false;
-        }
+    
+public static boolean updateResult(Context c, ServiceEntry result) {
+    if (result == null || result.id == null) {
+        return false;
     }
 
+    synchronized (LOCK) {
+        List<ServiceEntry> entries = loadLocked(c);
+
+        for (ServiceEntry current : entries) {
+            if (current.id.equals(result.id)) {
+
+                // Evita aplicar resultados de una configuración anterior.
+                if (!current.host.equalsIgnoreCase(result.host)
+                        || current.port != result.port
+                        || !current.protocol.equals(result.protocol)) {
+                    return false;
+                }
+
+                current.status = result.status;
+                current.responseMs = result.responseMs;
+                current.lastCheck = result.lastCheck;
+                current.checks = result.checks;
+                current.failures = result.failures;
+
+                saveLocked(c, entries);
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
     public static int intervalSeconds(Context c) {
         return Math.max(15, Math.min(3600,
                 prefs(c).getInt(KEY_INTERVAL, 60)));
