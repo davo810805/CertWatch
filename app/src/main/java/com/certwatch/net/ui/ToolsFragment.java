@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -78,7 +77,16 @@ public class ToolsFragment extends Fragment {
 
                 final NetTool tool = tools.get(position);
 
-                holder.ivIcon.setImageResource(tool.iconRes());
+                int icon = tool.iconRes();
+
+                if (icon > 0) {
+                    holder.ivIcon.setImageResource(icon);
+                    holder.ivIcon.setVisibility(View.VISIBLE);
+                } else {
+                    holder.ivIcon.setImageDrawable(null);
+                    holder.ivIcon.setVisibility(View.INVISIBLE);
+                }
+
                 holder.tvName.setText(tool.title());
                 holder.tvDesc.setText(tool.shortDesc());
 

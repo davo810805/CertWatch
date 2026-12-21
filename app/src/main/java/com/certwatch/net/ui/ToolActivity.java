@@ -1,4 +1,4 @@
-
+```java
 package com.certwatch.net.ui;
 
 import android.content.pm.PackageManager;
@@ -150,9 +150,6 @@ public class ToolActivity extends AppCompatActivity {
         });
     }
 
-    /**
-     * Construye un campo del formulario.
-     */
     private View buildField(Field field) {
 
         if (field.type == Field.SPINNER) {
@@ -240,9 +237,6 @@ public class ToolActivity extends AppCompatActivity {
         return layout;
     }
 
-    /**
-     * Recoge los valores introducidos en el formulario.
-     */
     private Map<String, String> collect() {
 
         Map<String, String> values = new HashMap<>();
@@ -278,9 +272,6 @@ public class ToolActivity extends AppCompatActivity {
         return values;
     }
 
-    /**
-     * Comprueba los permisos antes de iniciar la herramienta.
-     */
     private void requestAndRun() {
 
         if (running || isFinishing() || isDestroyed()) {
@@ -317,9 +308,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Comprueba nuevamente los permisos concedidos.
-     */
     private void onPermissionResult(Map<String, Boolean> results) {
 
         if (isFinishing() || isDestroyed()) {
@@ -371,9 +359,6 @@ public class ToolActivity extends AppCompatActivity {
         startRun();
     }
 
-    /**
-     * Inicia la herramienta en el ejecutor de segundo plano.
-     */
     private void startRun() {
 
         if (running || isFinishing() || isDestroyed()) {
@@ -505,12 +490,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Solicita la detención de la herramienta.
-     *
-     * Activa la bandera de cancelación e interrumpe
-     * el hilo de ejecución cuando ya está trabajando.
-     */
     private void stopRun() {
 
         if (!running) {
@@ -529,9 +508,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Añade resultados a la salida progresivamente.
-     */
     private void append(String text) {
 
         if (uiDestroyed || text == null || text.isEmpty()) {
@@ -555,10 +531,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Transfiere la salida acumulada a la pantalla.
-     * Este método se ejecuta en el hilo principal.
-     */
     private void flush() {
 
         if (uiDestroyed ||
@@ -628,3 +600,4 @@ public class ToolActivity extends AppCompatActivity {
         super.onDestroy();
     }
 }
+```
