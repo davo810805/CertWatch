@@ -60,6 +60,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".core.ServiceMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+
     </application>
 
 </manifest>
