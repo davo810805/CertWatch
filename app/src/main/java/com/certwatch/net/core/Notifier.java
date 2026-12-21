@@ -21,24 +21,27 @@ public final class Notifier {
 
     public static final String CH_ALERT = "ssl_alerts";
     public static final String CH_MON = "monitor";
+
     public static final int ID_FOREGROUND = 1;
 
     private Notifier() {}
 
-    /**
-     * Crea los canales de notificación.
-     * Puede invocarse varias veces sin duplicar canales.
-     */
+    // ---------------------------------------------
+    // CANALES
+    // ---------------------------------------------
+
     public static void createChannels(Context context) {
 
         if (context == null || Build.VERSION.SDK_INT < 26) {
             return;
         }
 
-        NotificationManager nm = (NotificationManager)
-                context.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationManager manager =
+                (NotificationManager) context.getSystemService(
+                        Context.NOTIFICATION_SERVICE
+                );
 
-        if (nm == null) {
+        if (manager == null) {
             return;
         }
 
@@ -52,26 +55,30 @@ public final class Notifier {
                 "Avisos cuando un certificado está por vencer, venció o es inválido"
         );
 
-        NotificationChannel mon = new NotificationChannel(
+        NotificationChannel monitor = new NotificationChannel(
                 CH_MON,
                 "Monitoreo en segundo plano",
                 NotificationManager.IMPORTANCE_LOW
         );
 
-        mon.setDescription(
+        monitor.setDescription(
                 "Notificación permanente mientras el monitoreo está activo"
         );
 
-        nm.createNotificationChannel(alert);
-        nm.createNotificationChannel(mon);
+        manager.createNotificationChannel(alert);
+        manager.createNotificationChannel(monitor);
     }
 
-    /**
-     * PendingIntent para abrir la actividad principal.
-     */
+    // ---------------------------------------------
+    // APERTURA DE LA APLICACIÓN
+    // ---------------------------------------------
+
     private static PendingIntent openApp(Context context) {
 
-        Intent intent = new Intent(context, MainActivity.class);
+        Intent intent = new Intent(
+                context,
+                MainActivity.class
+        );
 
         intent.setFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
@@ -87,10 +94,14 @@ public final class Notifier {
         );
     }
 
-    /**
-     * Construye la notificación permanente del servicio.
-     */
-    public static Notification foreground(Context context, String text) {
+    // ---------------------------------------------
+    // NOTIFICACIÓN PERMANENTE
+    // ---------------------------------------------
+
+    public static Notification foreground(
+            Context context,
+            String text
+    ) {
 
         createChannels(context);
 
@@ -98,7 +109,10 @@ public final class Notifier {
                 ? "Monitoreo activo"
                 : text;
 
-        return new NotificationCompat.Builder(context, CH_MON)
+        return new NotificationCompat.Builder(
+                context,
+                CH_MON
+        )
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("CertWatch")
                 .setContentText(message)
@@ -108,44 +122,59 @@ public final class Notifier {
                 )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setCategory(
+                        NotificationCompat.CATEGORY_SERVICE
+                )
                 .setContentIntent(openApp(context))
                 .build();
     }
 
-    /**
-     * Actualiza la notificación permanente del monitoreo.
-     */
-    public static void updateForeground(Context context, String text) {
+    // ---------------------------------------------
+    // ACTUALIZACIÓN DEL MONITOREO
+    // ---------------------------------------------
+
+    public static void updateForeground(
+            Context context,
+            String text
+    ) {
 
         if (context == null) {
             return;
         }
 
         try {
+
             createChannels(context);
 
-            NotificationManager nm = (NotificationManager)
-                    context.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager manager =
+                    (NotificationManager) context.getSystemService(
+                            Context.NOTIFICATION_SERVICE
+                    );
 
-            if (nm == null) {
+            if (manager == null) {
                 return;
             }
 
-            nm.notify(
+            manager.notify(
                     ID_FOREGROUND,
                     foreground(context, text)
             );
 
         } catch (SecurityException ignored) {
             // El sistema puede impedir publicar la notificación.
+        } catch (RuntimeException ignored) {
+            // Evitar que un error de notificación afecte al monitor.
         }
     }
 
-    /**
-     * Genera una alerta según el estado del certificado.
-     */
-    public static void alert(Context context, SiteEntry site) {
+    // ---------------------------------------------
+    // ALERTAS SSL
+    // ---------------------------------------------
+
+    public static void alert(
+            Context context,
+            SiteEntry site
+    ) {
 
         if (context == null || site == null) {
             return;
@@ -163,51 +192,82 @@ public final class Notifier {
         switch (site.status) {
 
             case SiteEntry.EXPIRED:
+
                 title = "Certificado VENCIDO";
-                text = siteTitle + " venció el "
+
+                text = siteTitle
+                        + " venció el "
                         + Fmt.day(site.notAfter);
+
                 break;
 
             case SiteEntry.CRITICAL:
+
                 title = "Certificado crítico";
-                text = siteTitle + " vence en "
-                        + site.daysLeft + " día(s) ("
-                        + Fmt.day(site.notAfter) + ")";
+
+                text = siteTitle
+                        + " vence en "
+                        + site.daysLeft
+                        + " día(s) ("
+                        + Fmt.day(site.notAfter)
+                        + ")";
+
                 break;
 
             case SiteEntry.WARNING:
+
                 title = "Certificado por vencer";
-                text = siteTitle + " vence en "
-                        + site.daysLeft + " días ("
-                        + Fmt.day(site.notAfter) + ")";
+
+                text = siteTitle
+                        + " vence en "
+                        + site.daysLeft
+                        + " días ("
+                        + Fmt.day(site.notAfter)
+                        + ")";
+
                 break;
 
             case SiteEntry.INVALID:
+
                 title = "Certificado inválido";
-                text = siteTitle + ": "
+
+                text = siteTitle
+                        + ": "
                         + safeError(site.error);
+
                 break;
 
             default:
+
                 title = "No se pudo verificar el SSL";
-                text = siteTitle + ": "
+
+                text = siteTitle
+                        + ": "
                         + safeError(site.error);
+
                 break;
         }
 
         try {
+
             createChannels(context);
 
-            NotificationManagerCompat nmc =
+            NotificationManagerCompat manager =
                     NotificationManagerCompat.from(context);
 
-            // Respeta la configuración y los permisos de notificaciones.
-            if (!nmc.areNotificationsEnabled()) {
+            /*
+             * Comprobar que las notificaciones estén habilitadas.
+             */
+
+            if (!manager.areNotificationsEnabled()) {
                 return;
             }
 
             Notification notification =
-                    new NotificationCompat.Builder(context, CH_ALERT)
+                    new NotificationCompat.Builder(
+                            context,
+                            CH_ALERT
+                    )
                             .setSmallIcon(R.drawable.ic_notif)
                             .setContentTitle(title)
                             .setContentText(text)
@@ -215,26 +275,51 @@ public final class Notifier {
                                     new NotificationCompat.BigTextStyle()
                                             .bigText(text)
                             )
-                            .setPriority(NotificationCompat.PRIORITY_HIGH)
+                            .setPriority(
+                                    NotificationCompat.PRIORITY_HIGH
+                            )
                             .setAutoCancel(true)
                             .setContentIntent(openApp(context))
                             .build();
 
-            // Evita IDs negativos y el valor reservado para foreground.
-            int notificationId = site.id.hashCode() & 0x7fffffff;
+            /*
+             * Generar un identificador seguro.
+             */
 
-            if (notificationId <= ID_FOREGROUND) {
+            int notificationId;
+
+            if (site.id == null || site.id.trim().isEmpty()) {
+
                 notificationId = ID_FOREGROUND + 1;
+
+            } else {
+
+                notificationId =
+                        site.id.hashCode() & 0x7fffffff;
+
+                if (notificationId <= ID_FOREGROUND) {
+                    notificationId = ID_FOREGROUND + 1;
+                }
             }
 
-            nmc.notify(notificationId, notification);
+            manager.notify(
+                    notificationId,
+                    notification
+            );
 
         } catch (SecurityException ignored) {
-            // El usuario puede haber revocado el permiso de notificaciones.
+            // El usuario puede haber revocado el permiso.
+        } catch (RuntimeException ignored) {
+            // No derribar el monitoreo por un error de notificación.
         }
     }
 
+    // ---------------------------------------------
+    // UTILIDADES
+    // ---------------------------------------------
+
     private static String safeError(String error) {
+
         return error == null || error.trim().isEmpty()
                 ? "No hay información adicional"
                 : error;
