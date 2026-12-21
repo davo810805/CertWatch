@@ -1,4 +1,4 @@
-
+```java
 package com.certwatch.net.tools;
 
 import java.io.IOException;
@@ -30,7 +30,7 @@ final class Probe {
      * OPEN: conexión establecida.
      * CLOSED: el destino rechazó activamente la conexión.
      * FILTERED: tiempo agotado o error de comunicación.
-     * ERROR: problema de permisos, seguridad o parámetros.
+     * ERROR: problema de permisos o parámetros.
      */
     static int tcp(
             InetAddress address,
@@ -51,7 +51,6 @@ final class Probe {
                     || port < 1
                     || port > 65535
                     || timeoutMs <= 0) {
-
                 return ERROR;
             }
 
@@ -95,12 +94,12 @@ final class Probe {
 
             String message = normalize(e.getMessage());
 
-            if (isConnectionRefused(message)) {
-                return CLOSED;
-            }
-
             if (isPermissionError(message)) {
                 return ERROR;
+            }
+
+            if (isConnectionRefused(message)) {
+                return CLOSED;
             }
 
             return FILTERED;
@@ -122,7 +121,6 @@ final class Probe {
         } finally {
 
             if (elapsedMs != null && elapsedMs.length > 0) {
-
                 elapsedMs[0] =
                         (System.nanoTime() - start) / 1_000_000L;
             }
@@ -164,15 +162,14 @@ final class Probe {
     /**
      * Comprueba si un host está activo.
      *
-     * Primero intenta un ping y después realiza conexiones
-     * TCP a puertos habituales.
+     * Primero intenta ping y después conexiones TCP
+     * a puertos habituales.
      */
     static boolean alive(String ip, int timeoutMs) {
 
         if (ip == null
                 || ip.trim().isEmpty()
                 || timeoutMs <= 0) {
-
             return false;
         }
 
@@ -225,3 +222,4 @@ final class Probe {
         return false;
     }
 }
+```
