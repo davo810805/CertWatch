@@ -24,13 +24,6 @@ final class ProcUtil {
     private ProcUtil() {
     }
 
-    /**
-     * Ejecuta un comando y devuelve su salida.
-     *
-     * El código de salida queda en exit[0].
-     * Si se agota el tiempo o se interrumpe la tarea,
-     * el código de salida permanece en -1.
-     */
     static String exec(
             String[] cmd,
             int timeoutMs,
@@ -51,11 +44,7 @@ final class ProcUtil {
         }
 
         for (String argument : cmd) {
-            if (argument == null) {
-                throw new IOException("Argumento de comando no válido.");
-            }
-
-            if (argument.indexOf('\u0000') >= 0) {
+            if (argument == null || argument.indexOf('\u0000') >= 0) {
                 throw new IOException("Argumento de comando no válido.");
             }
         }
@@ -92,19 +81,12 @@ final class ProcUtil {
                     int count;
 
                     while ((count = br.read(buffer)) != -1) {
-
                         synchronized (outputLock) {
-
                             int remaining = MAX_OUTPUT - output.length();
 
                             if (remaining > 0) {
                                 int toAppend = Math.min(count, remaining);
-
-                                output.append(
-                                        buffer,
-                                        0,
-                                        toAppend
-                                );
+                                output.append(buffer, 0, toAppend);
                             }
 
                             if (count > remaining) {
@@ -114,7 +96,7 @@ final class ProcUtil {
                     }
 
                 } catch (IOException ignored) {
-                    // El flujo puede cerrarse al terminar el proceso.
+                    // El flujo puede cerrarse al finalizar el proceso.
                 }
             }, "CertWatch-ProcessReader");
 
@@ -135,37 +117,27 @@ final class ProcUtil {
         } finally {
 
             if (process != null && !finished) {
-
                 process.destroy();
 
                 boolean stopped = false;
 
                 try {
-                    stopped = waitForStop(
-                            process,
-                            PROCESS_STOP_MS
-                    );
+                    stopped = waitForStop(process, PROCESS_STOP_MS);
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }
 
+                /*
+                 * No utilizamos destroyForcibly(), ya que no está
+                 * disponible en Android API 24.
+                 *
+                 * destroy() es compatible con API 24.
+                 */
                 if (!stopped) {
-
-                    /*
-                     * Android API 24 dispone de destroyForcibly().
-                     * Se utiliza como último recurso.
-                     */
-                    try {
-                        process.destroyForcibly();
-                    } catch (Exception ignored) {
-                        process.destroy();
-                    }
+                    process.destroy();
 
                     try {
-                        waitForStop(
-                                process,
-                                PROCESS_STOP_MS
-                        );
+                        waitForStop(process, PROCESS_STOP_MS);
                     } catch (InterruptedException e) {
                         interrupted = true;
                     }
@@ -173,17 +145,14 @@ final class ProcUtil {
             }
 
             if (reader != null) {
-
                 try {
                     reader.join(READER_JOIN_MS);
-
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }
             }
 
             if (process != null) {
-
                 closeQuietly(process.getInputStream());
                 closeQuietly(process.getErrorStream());
                 closeQuietly(process.getOutputStream());
@@ -200,12 +169,10 @@ final class ProcUtil {
 
         if (finished && !interrupted
                 && exit != null && exit.length > 0) {
-
             exit[0] = code;
         }
 
         synchronized (outputLock) {
-
             String result = output.toString();
 
             if (truncated[0]) {
@@ -217,10 +184,6 @@ final class ProcUtil {
         }
     }
 
-    /**
-     * Espera la finalización del proceso mediante sondeo.
-     * Compatible con Android API 24.
-     */
     private static boolean waitForExit(
             Process process,
             int timeoutMs
@@ -230,7 +193,6 @@ final class ProcUtil {
         long start = System.nanoTime();
 
         while (true) {
-
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException();
             }
@@ -238,7 +200,6 @@ final class ProcUtil {
             try {
                 process.exitValue();
                 return true;
-
             } catch (IllegalThreadStateException ignored) {
                 // El proceso continúa ejecutándose.
             }
@@ -251,9 +212,6 @@ final class ProcUtil {
         }
     }
 
-    /**
-     * Espera un tiempo limitado para comprobar si el proceso terminó.
-     */
     private static boolean waitForStop(
             Process process,
             int timeoutMs
@@ -263,11 +221,9 @@ final class ProcUtil {
         long start = System.nanoTime();
 
         while (true) {
-
             try {
                 process.exitValue();
                 return true;
-
             } catch (IllegalThreadStateException ignored) {
                 // Todavía está ejecutándose.
             }
@@ -280,9 +236,6 @@ final class ProcUtil {
         }
     }
 
-    /**
-     * Convierte milisegundos a nanosegundos.
-     */
     private static final class TimeUnitHelper {
 
         private TimeUnitHelper() {
@@ -293,26 +246,19 @@ final class ProcUtil {
         }
     }
 
-    /**
-     * Cierra un flujo sin propagar excepciones.
-     */
     private static void closeQuietly(Closeable stream) {
-
         if (stream == null) {
             return;
         }
 
         try {
             stream.close();
-
         } catch (IOException ignored) {
         }
     }
 
     /**
      * Ejecuta un único ping ICMP.
-     *
-     * Devuelve true si el host responde.
      */
     static boolean pingOnce(String ip, int waitSec) {
 
@@ -322,11 +268,9 @@ final class ProcUtil {
 
         String host = ip.trim();
 
-        // Evita argumentos inesperados.
         if (host.startsWith("-")
                 || host.matches(".*\\s+.*")
                 || host.indexOf('\u0000') >= 0) {
-
             return false;
         }
 
@@ -334,17 +278,12 @@ final class ProcUtil {
             return false;
         }
 
-        int wait = Math.max(
-                1,
-                Math.min(waitSec, 30)
-        );
-
+        int wait = Math.max(1, Math.min(waitSec, 30));
         int timeoutMs = (wait + 2) * 1000;
 
         int[] exitCode = new int[1];
 
         try {
-
             exec(
                     new String[]{
                             "ping",
