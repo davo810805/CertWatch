@@ -38,6 +38,15 @@ public class SshTerminalView extends View {
 
     private static final int MAX_SCROLLBACK_LINES = 2000;
 
+    // Controles de cadenas ANSI:
+    // 1 OSC, 2 DCS, 3 APC, 4 PM, 5 SOS.
+    private static final int STRING_NONE = 0;
+    private static final int STRING_OSC = 1;
+    private static final int STRING_DCS = 2;
+    private static final int STRING_APC = 3;
+    private static final int STRING_PM = 4;
+    private static final int STRING_SOS = 5;
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint backgroundPaint = new Paint();
     private final Rect textBounds = new Rect();
@@ -75,14 +84,27 @@ public class SshTerminalView extends View {
 
     private boolean cursorVisible = true;
     private boolean alternateMode;
+
     private boolean escapeMode;
     private boolean csiMode;
     private boolean escapeIntermediate;
 
+    // Modos de terminal DEC.
+    private boolean applicationCursorMode;
+    private boolean autoWrapMode = true;
+    private boolean originMode;
+
+    // El ajuste de línea se produce al recibir el siguiente carácter.
+    private boolean pendingWrap;
+
+    // Procesamiento de cadenas OSC/DCS/APC/PM/SOS.
+    private int stringControlMode = STRING_NONE;
+    private boolean stringEscapePending;
+
     // 0 = vista en vivo; valores mayores = líneas anteriores.
     private int scrollOffset;
 
-    // Variables para los gestos táctiles.
+    // Gestos táctiles.
     private float touchDownY;
     private float lastTouchY;
     private float touchRemainder;
@@ -183,7 +205,6 @@ public class SshTerminalView extends View {
         });
     }
 
-    // Limpia la pantalla visible, pero conserva el historial.
     public void clear() {
         post(() -> {
             resetScreen();
@@ -222,9 +243,17 @@ public class SshTerminalView extends View {
 
         cursorVisible = true;
 
+        applicationCursorMode = false;
+        autoWrapMode = true;
+        originMode = false;
+        pendingWrap = false;
+
         escapeMode = false;
         csiMode = false;
         escapeIntermediate = false;
+
+        stringControlMode = STRING_NONE;
+        stringEscapePending = false;
 
         escapeBuffer.setLength(0);
     }
@@ -240,6 +269,14 @@ public class SshTerminalView extends View {
     }
 
     private void processCharacter(char c) {
+
+        // Si estamos dentro de una cadena de control,
+        // ignoramos su contenido hasta recibir su terminador.
+        if (stringControlMode != STRING_NONE) {
+            processStringControl(c);
+            return;
+        }
+
         if (escapeMode) {
             processEscape(c);
             return;
@@ -255,16 +292,19 @@ public class SshTerminalView extends View {
 
             case '\r':
                 cursorX = 0;
+                pendingWrap = false;
                 return;
 
             case '\n':
             case '\u000B':
             case '\u000C':
+                pendingWrap = false;
                 lineFeed();
                 return;
 
             case '\b':
                 cursorX = Math.max(0, cursorX - 1);
+                pendingWrap = false;
                 return;
 
             case '\t':
@@ -272,6 +312,7 @@ public class SshTerminalView extends View {
                         columns - 1,
                         ((cursorX / 8) + 1) * 8
                 );
+                pendingWrap = false;
                 return;
 
             case '\u0007':
@@ -284,11 +325,52 @@ public class SshTerminalView extends View {
         }
     }
 
-    private void putCharacter(char c) {
-        if (cursorX >= columns) {
-            cursorX = 0;
-            lineFeed();
+    private void processStringControl(char c) {
+
+        // OSC también puede terminar con BEL.
+        if (stringControlMode == STRING_OSC && c == '\u0007') {
+            finishStringControl();
+            return;
         }
+
+        // ST = ESC \
+        if (stringEscapePending) {
+            if (c == '\\') {
+                finishStringControl();
+                return;
+            }
+
+            // Si aparece otro ESC, seguimos esperando ST.
+            if (c == '\u001B') {
+                stringEscapePending = true;
+                return;
+            }
+
+            stringEscapePending = false;
+        }
+
+        if (c == '\u001B') {
+            stringEscapePending = true;
+        }
+    }
+
+    private void finishStringControl() {
+        stringControlMode = STRING_NONE;
+        stringEscapePending = false;
+    }
+
+    private void putCharacter(char c) {
+
+        if (pendingWrap) {
+            if (autoWrapMode) {
+                cursorX = 0;
+                lineFeed();
+            }
+
+            pendingWrap = false;
+        }
+
+        cursorX = Math.max(0, Math.min(columns - 1, cursorX));
 
         Cell cell = screen.get(cursorY)[cursorX];
 
@@ -297,7 +379,11 @@ public class SshTerminalView extends View {
         cell.background = background;
         cell.bold = bold;
 
-        cursorX++;
+        if (cursorX == columns - 1) {
+            pendingWrap = autoWrapMode;
+        } else {
+            cursorX++;
+        }
     }
 
     private void lineFeed() {
@@ -314,14 +400,17 @@ public class SshTerminalView extends View {
         } else if (cursorY > 0) {
             cursorY--;
         }
+
+        pendingWrap = false;
     }
 
     private void processEscape(char c) {
+
         if (!csiMode) {
+
             if (escapeIntermediate) {
                 escapeIntermediate = false;
-                escapeMode = false;
-                escapeBuffer.setLength(0);
+                finishEscape();
                 return;
             }
 
@@ -329,6 +418,31 @@ public class SshTerminalView extends View {
                 switch (c) {
                     case '[':
                         csiMode = true;
+                        return;
+
+                    case ']':
+                        stringControlMode = STRING_OSC;
+                        finishEscape();
+                        return;
+
+                    case 'P':
+                        stringControlMode = STRING_DCS;
+                        finishEscape();
+                        return;
+
+                    case '_':
+                        stringControlMode = STRING_APC;
+                        finishEscape();
+                        return;
+
+                    case '^':
+                        stringControlMode = STRING_PM;
+                        finishEscape();
+                        return;
+
+                    case 'X':
+                        stringControlMode = STRING_SOS;
+                        finishEscape();
                         return;
 
                     case '7':
@@ -342,6 +456,7 @@ public class SshTerminalView extends View {
                         return;
 
                     case 'D':
+                        pendingWrap = false;
                         lineFeed();
                         finishEscape();
                         return;
@@ -353,6 +468,7 @@ public class SshTerminalView extends View {
 
                     case 'E':
                         cursorX = 0;
+                        pendingWrap = false;
                         lineFeed();
                         finishEscape();
                         return;
@@ -412,7 +528,6 @@ public class SshTerminalView extends View {
         alternateMode = false;
         alternateScreen.clear();
 
-        // Un reinicio completo del terminal también reinicia el historial.
         scrollback.clear();
         scrollOffset = 0;
 
@@ -442,67 +557,115 @@ public class SshTerminalView extends View {
 
         int first = getParameter(values, 0, 1);
 
+        int verticalMinimum = originMode ? scrollTop : 0;
+        int verticalMaximum = originMode ? scrollBottom : rows - 1;
+
         switch (command) {
             case 'A':
-                cursorY = Math.max(0, cursorY - first);
+                cursorY = Math.max(
+                        verticalMinimum,
+                        cursorY - first
+                );
+                pendingWrap = false;
                 break;
 
             case 'B':
             case 'e':
-                cursorY = Math.min(rows - 1, cursorY + first);
+                cursorY = Math.min(
+                        verticalMaximum,
+                        cursorY + first
+                );
+                pendingWrap = false;
                 break;
 
             case 'C':
             case 'a':
                 cursorX = Math.min(columns - 1, cursorX + first);
+                pendingWrap = false;
                 break;
 
             case 'D':
                 cursorX = Math.max(0, cursorX - first);
+                pendingWrap = false;
                 break;
 
             case 'E':
-                cursorY = Math.min(rows - 1, cursorY + first);
+                cursorY = Math.min(
+                        verticalMaximum,
+                        cursorY + first
+                );
                 cursorX = 0;
+                pendingWrap = false;
                 break;
 
             case 'F':
-                cursorY = Math.max(0, cursorY - first);
+                cursorY = Math.max(
+                        verticalMinimum,
+                        cursorY - first
+                );
                 cursorX = 0;
+                pendingWrap = false;
                 break;
 
             case 'H':
             case 'f':
                 cursorY = getParameter(values, 0, 1) - 1;
                 cursorX = getParameter(values, 1, 1) - 1;
+
+                if (originMode) {
+                    cursorY += scrollTop;
+                    cursorY = Math.max(
+                            scrollTop,
+                            Math.min(scrollBottom, cursorY)
+                    );
+                } else {
+                    cursorY = Math.max(
+                            0,
+                            Math.min(rows - 1, cursorY)
+                    );
+                }
+
+                cursorX = Math.max(
+                        0,
+                        Math.min(columns - 1, cursorX)
+                );
+
+                pendingWrap = false;
                 break;
 
             case 'J':
                 clearDisplay(getParameter(values, 0, 0));
+                pendingWrap = false;
                 break;
 
             case 'K':
                 clearLine(getParameter(values, 0, 0));
+                pendingWrap = false;
                 break;
 
             case 'X':
                 eraseCharacters(first);
+                pendingWrap = false;
                 break;
 
             case '@':
                 insertCharacters(first);
+                pendingWrap = false;
                 break;
 
             case 'P':
                 deleteCharacters(first);
+                pendingWrap = false;
                 break;
 
             case 'L':
                 insertLines(first);
+                pendingWrap = false;
                 break;
 
             case 'M':
                 deleteLines(first);
+                pendingWrap = false;
                 break;
 
             case 'S':
@@ -535,10 +698,26 @@ public class SshTerminalView extends View {
             case 'G':
             case '`':
                 cursorX = first - 1;
+                pendingWrap = false;
                 break;
 
             case 'd':
                 cursorY = first - 1;
+
+                if (originMode) {
+                    cursorY += scrollTop;
+                    cursorY = Math.max(
+                            scrollTop,
+                            Math.min(scrollBottom, cursorY)
+                    );
+                } else {
+                    cursorY = Math.max(
+                            0,
+                            Math.min(rows - 1, cursorY)
+                    );
+                }
+
+                pendingWrap = false;
                 break;
 
             case 'r':
@@ -593,6 +772,22 @@ public class SshTerminalView extends View {
                 int mode = Integer.parseInt(value);
 
                 switch (mode) {
+                    case 1:
+                        applicationCursorMode = enabled;
+                        break;
+
+                    case 6:
+                        originMode = enabled;
+                        cursorX = 0;
+                        cursorY = enabled ? scrollTop : 0;
+                        pendingWrap = false;
+                        break;
+
+                    case 7:
+                        autoWrapMode = enabled;
+                        pendingWrap = false;
+                        break;
+
                     case 25:
                         cursorVisible = enabled;
                         break;
@@ -636,6 +831,7 @@ public class SshTerminalView extends View {
         background = savedBackground;
         bold = savedBold;
 
+        pendingWrap = false;
         clampCursor();
     }
 
@@ -661,6 +857,7 @@ public class SshTerminalView extends View {
             cursorX = 0;
             cursorY = 0;
             scrollOffset = 0;
+            pendingWrap = false;
 
         } else if (!enabled && alternateMode) {
             screen.clear();
@@ -674,6 +871,8 @@ public class SshTerminalView extends View {
 
             cursorX = alternateSavedCursorX;
             cursorY = alternateSavedCursorY;
+
+            pendingWrap = false;
 
             clampCursor();
             clampScrollOffset();
@@ -696,7 +895,8 @@ public class SshTerminalView extends View {
         }
 
         cursorX = 0;
-        cursorY = 0;
+        cursorY = originMode ? scrollTop : 0;
+        pendingWrap = false;
     }
 
     private void scrollRegionUp(int count) {
@@ -735,8 +935,6 @@ public class SshTerminalView extends View {
             scrollback.remove(0);
         }
 
-        // Si se está consultando el historial, mantener la vista
-        // sobre las líneas anteriores mientras llega nueva salida.
         if (scrollOffset > 0) {
             scrollOffset = Math.min(
                     scrollOffset + 1,
@@ -765,7 +963,10 @@ public class SshTerminalView extends View {
             return;
         }
 
-        count = Math.max(1, Math.min(count, scrollBottom - cursorY + 1));
+        count = Math.max(
+                1,
+                Math.min(count, scrollBottom - cursorY + 1)
+        );
 
         for (int i = 0; i < count; i++) {
             screen.remove(scrollBottom);
@@ -778,7 +979,10 @@ public class SshTerminalView extends View {
             return;
         }
 
-        count = Math.max(1, Math.min(count, scrollBottom - cursorY + 1));
+        count = Math.max(
+                1,
+                Math.min(count, scrollBottom - cursorY + 1)
+        );
 
         for (int i = 0; i < count; i++) {
             screen.remove(cursorY);
@@ -966,6 +1170,7 @@ public class SshTerminalView extends View {
             scrollBottom = rows - 1;
         }
 
+        clampCursor();
         clampScrollOffset();
         invalidate();
 
@@ -993,7 +1198,6 @@ public class SshTerminalView extends View {
         }
     }
 
-    // Desplaza la vista por el historial.
     private void scrollHistory(int lines) {
         if (alternateMode || scrollback.isEmpty()) {
             return;
@@ -1007,7 +1211,6 @@ public class SshTerminalView extends View {
         invalidate();
     }
 
-    // Devuelve la línea correspondiente a la posición visible.
     private Cell[] getVisibleLine(int row) {
         if (alternateMode || scrollOffset == 0) {
             return screen.get(row);
@@ -1037,8 +1240,6 @@ public class SshTerminalView extends View {
     }
 
     private void clearDisplay(int mode) {
-        // Los modos 2 y 3 limpian la pantalla visible.
-        // El historial se conserva deliberadamente.
         if (mode == 2 || mode == 3) {
             for (int i = 0; i < rows; i++) {
                 screen.set(i, createEmptyLine());
@@ -1103,7 +1304,7 @@ public class SshTerminalView extends View {
     }
 
     // ---------------------------------------------------------
-    // SISTEMA DE COLORES ANSI
+    // COLORES ANSI
     // ---------------------------------------------------------
 
     private void applyColors(String[] values) {
@@ -1152,9 +1353,7 @@ public class SshTerminalView extends View {
 
                 int colorMode = parseColorNumber(values[i + 1], -1);
 
-                // ANSI 256 colores: 38;5;n o 48;5;n
                 if (colorMode == 5 && i + 2 < values.length) {
-
                     int colorIndex =
                             parseColorNumber(values[i + 2], -1);
 
@@ -1170,9 +1369,7 @@ public class SshTerminalView extends View {
 
                     i += 2;
 
-                // RGB de 24 bits: 38;2;r;g;b o 48;2;r;g;b
                 } else if (colorMode == 2 && i + 4 < values.length) {
-
                     int red = parseColorNumber(values[i + 2], -1);
                     int green = parseColorNumber(values[i + 3], -1);
                     int blue = parseColorNumber(values[i + 4], -1);
@@ -1216,7 +1413,6 @@ public class SshTerminalView extends View {
             return palette[index];
         }
 
-        // Cubo de colores xterm: índices 16 a 231.
         if (index <= 231) {
             int value = index - 16;
 
@@ -1235,7 +1431,6 @@ public class SshTerminalView extends View {
             );
         }
 
-        // Escala de grises xterm: índices 232 a 255.
         int gray = 8 + (index - 232) * 10;
 
         return Color.rgb(gray, gray, gray);
@@ -1248,7 +1443,7 @@ public class SshTerminalView extends View {
     }
 
     // ---------------------------------------------------------
-    // DIBUJADO DEL TERMINAL
+    // DIBUJADO
     // ---------------------------------------------------------
 
     @Override
@@ -1298,7 +1493,6 @@ public class SshTerminalView extends View {
 
         paint.setFakeBoldText(false);
 
-        // El cursor solo se muestra en la vista en vivo.
         if (scrollOffset == 0
                 && cursorVisible
                 && isFocused()) {
@@ -1345,7 +1539,7 @@ public class SshTerminalView extends View {
     }
 
     // ---------------------------------------------------------
-    // GESTOS TÁCTILES E HISTORIAL
+    // GESTOS E HISTORIAL
     // ---------------------------------------------------------
 
     @Override
@@ -1495,27 +1689,33 @@ public class SshTerminalView extends View {
                 break;
 
             case KeyEvent.KEYCODE_DPAD_UP:
-                value = "\u001B[A";
+                value = applicationCursorMode
+                        ? "\u001BOA" : "\u001B[A";
                 break;
 
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                value = "\u001B[B";
+                value = applicationCursorMode
+                        ? "\u001BOB" : "\u001B[B";
                 break;
 
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                value = "\u001B[C";
+                value = applicationCursorMode
+                        ? "\u001BOC" : "\u001B[C";
                 break;
 
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                value = "\u001B[D";
+                value = applicationCursorMode
+                        ? "\u001BOD" : "\u001B[D";
                 break;
 
             case KeyEvent.KEYCODE_MOVE_HOME:
-                value = "\u001B[H";
+                value = applicationCursorMode
+                        ? "\u001BOH" : "\u001B[H";
                 break;
 
             case KeyEvent.KEYCODE_MOVE_END:
-                value = "\u001B[F";
+                value = applicationCursorMode
+                        ? "\u001BOF" : "\u001B[F";
                 break;
 
             case KeyEvent.KEYCODE_PAGE_UP:
