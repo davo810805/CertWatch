@@ -348,6 +348,7 @@ public class ToolActivity extends AppCompatActivity {
 
     /**
      * Muestra todo el resultado en una ventana independiente.
+     * La ventana tiene desplazamiento vertical y botón para copiar.
      */
     private void showFullOutputDialog() {
 
@@ -355,7 +356,7 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        String result = tvOut.getText().toString();
+        final String result = tvOut.getText().toString();
 
         if (result.trim().isEmpty()
                 || "Los resultados aparecerán aquí.".equals(result.trim())) {
@@ -368,6 +369,7 @@ public class ToolActivity extends AppCompatActivity {
         dialogScroll.setFillViewport(true);
         dialogScroll.setVerticalScrollBarEnabled(true);
         dialogScroll.setHorizontalScrollBarEnabled(false);
+        dialogScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
 
         TextView fullText = new TextView(this);
 
@@ -376,6 +378,7 @@ public class ToolActivity extends AppCompatActivity {
         fullText.setTextIsSelectable(true);
         fullText.setGravity(Gravity.START);
         fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
+        fullText.setLineSpacing(Ui.dp(this, 2), 1.0f);
 
         TypedValue textColor = new TypedValue();
 
@@ -404,20 +407,15 @@ public class ToolActivity extends AppCompatActivity {
                 )
         );
 
-        int maxHeight = (int) (
-                getResources().getDisplayMetrics().heightPixels * 0.70f
-        );
-
-        dialogScroll.setLayoutParams(
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        maxHeight
-                )
-        );
-
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Resultado completo")
-                .setView(dialogScroll)
+                .setView(
+                        dialogScroll,
+                        Ui.dp(this, 8),
+                        Ui.dp(this, 4),
+                        Ui.dp(this, 8),
+                        Ui.dp(this, 4)
+                )
                 .setNeutralButton("Copiar", (d, which) ->
                         Ui.copy(
                                 this,
@@ -427,6 +425,23 @@ public class ToolActivity extends AppCompatActivity {
                 )
                 .setPositiveButton("Cerrar", null)
                 .create();
+
+        dialog.setOnShowListener(d -> {
+
+            if (dialog.getWindow() != null) {
+
+                int screenHeight = getResources()
+                        .getDisplayMetrics()
+                        .heightPixels;
+
+                int dialogHeight = (int) (screenHeight * 0.78f);
+
+                dialog.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dialogHeight
+                );
+            }
+        });
 
         dialog.show();
     }
