@@ -108,6 +108,8 @@ public class DnsTool extends NetTool {
                 "Quad9 (9.9.9.9)",
                 "OpenDNS (208.67.222.222)",
                 "AdGuard (94.140.14.14)"
+                "Etecsa01 (200.55.128.3)"
+                "Etecsa02 (200.55.128.4)"
         ));
 
         fields.add(Field.text(
