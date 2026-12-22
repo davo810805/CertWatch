@@ -3,12 +3,8 @@ package com.certwatch.net.ui;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RadialGradient;
-import android.graphics.RectF;
-import android.graphics.Shader;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -39,8 +35,8 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import android.graphics.drawable.GradientDrawable;
-
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -52,14 +48,13 @@ import java.util.concurrent.RejectedExecutionException;
 /**
  * Pantalla de herramientas de CertWatch.
  *
- * Conserva el funcionamiento genérico de las herramientas.
- *
  * Para emailrelay incorpora:
  * - Pestaña Correo / Relay.
  * - Pestaña Listas negras DNSBL.
  * - Consulta DNSBL en segundo plano.
- * - Resultados visuales con bombillas.
- * - Informe completo para copiar o compartir.
+ * - Resultados visuales sin bombillas.
+ * - Información del proveedor y zona DNSBL.
+ * - Copiar, compartir y exportar informes TXT.
  *
  * Compatible con Java 8 y Android API 24+.
  */
@@ -73,9 +68,9 @@ public class ToolActivity extends AppCompatActivity {
     private static final int COLOR_GREEN = 0xFF16A34A;
     private static final int COLOR_YELLOW = 0xFFF4B400;
 
-    private static final int BG_RED = 0xFFE9AAAA;
-    private static final int BG_GREEN = 0xFFA9D6B0;
-    private static final int BG_YELLOW = 0xFFF0D99B;
+    private static final int BG_RED = 0xFFFFE0E0;
+    private static final int BG_GREEN = 0xFFE0F2E4;
+    private static final int BG_YELLOW = 0xFFFFF2CC;
 
     private NetTool tool;
 
@@ -103,6 +98,7 @@ public class ToolActivity extends AppCompatActivity {
 
     private boolean blacklistRunning;
     private String blacklistReport = "";
+    private String pendingExportContent = "";
 
     private volatile boolean cancelled;
     private volatile boolean uiDestroyed;
@@ -121,6 +117,15 @@ public class ToolActivity extends AppCompatActivity {
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(),
                     this::onPermissionResult
+            );
+
+    /**
+     * Selector para guardar el informe como archivo TXT.
+     */
+    private final ActivityResultLauncher<String> exportLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument("text/plain"),
+                    this::writeExportFile
             );
 
     @Override
@@ -155,19 +160,11 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Comprueba si la herramienta actual es Correo / Relay.
-     */
     private boolean isEmailRelayTool() {
         return tool != null
                 && "emailrelay".equalsIgnoreCase(tool.id());
     }
 
-    /**
-     * Configura las pestañas de Correo / Relay y Listas negras.
-     *
-     * Para el resto de herramientas las pestañas permanecen ocultas.
-     */
     private void initializeMailTabs() {
 
         mailTabs = findViewById(R.id.mailTabs);
@@ -231,9 +228,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Inicializa el funcionamiento genérico de las herramientas.
-     */
     private void initializeGenericTool() {
 
         TextView description = findViewById(R.id.tvDesc);
@@ -247,8 +241,6 @@ public class ToolActivity extends AppCompatActivity {
         progress = findViewById(R.id.progress);
         btnRun = findViewById(R.id.btnRun);
 
-        // Permite abrir el resultado completo al tocar el texto,
-        // el área de resultados o el mensaje de ayuda.
         View resultHint = findViewById(R.id.tvResultHint);
 
         View.OnClickListener openResult =
@@ -346,10 +338,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Muestra todo el resultado en una ventana independiente.
-     * La ventana tiene desplazamiento vertical y botón para copiar.
-     */
     private void showFullOutputDialog() {
 
         if (tvOut == null || isFinishing() || isDestroyed()) {
@@ -881,9 +869,6 @@ public class ToolActivity extends AppCompatActivity {
     // LISTAS NEGRAS DNSBL
     // =========================================================
 
-    /**
-     * Construye el formulario y los controles de DNSBL.
-     */
     private void initializeBlacklist() {
 
         blacklistForm = findViewById(R.id.blacklistForm);
@@ -929,6 +914,10 @@ public class ToolActivity extends AppCompatActivity {
         blacklistResults.removeAllViews();
     }
 
+    /**
+     * Crea los campos evitando que el ejemplo se monte
+     * sobre la etiqueta del campo.
+     */
     private TextInputEditText createBlacklistInput(
             String hint,
             String placeholder,
@@ -942,6 +931,7 @@ public class ToolActivity extends AppCompatActivity {
         );
 
         layout.setHint(hint);
+        layout.setPlaceholderText(placeholder);
 
         LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(
@@ -958,7 +948,10 @@ public class ToolActivity extends AppCompatActivity {
 
         editText.setSingleLine(true);
         editText.setInputType(inputType);
-        editText.setHint(placeholder);
+
+        // El ejemplo se configura en TextInputLayout,
+        // no directamente en el EditText.
+        editText.setHint(null);
 
         layout.addView(editText);
         blacklistForm.addView(layout);
@@ -967,7 +960,7 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     /**
-     * Añade acciones para copiar y compartir el informe DNSBL.
+     * Botones para copiar, exportar y compartir el informe.
      */
     private void addBlacklistActionButtons() {
 
@@ -977,7 +970,8 @@ public class ToolActivity extends AppCompatActivity {
         actions.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
 
         MaterialButton copy = new MaterialButton(this);
-        copy.setText("Copiar informe");
+        copy.setText("Copiar");
+
         copy.setOnClickListener(v -> {
 
             if (blacklistReport.isEmpty()) {
@@ -991,40 +985,13 @@ public class ToolActivity extends AppCompatActivity {
             }
         });
 
+        MaterialButton export = new MaterialButton(this);
+        export.setText("Exportar TXT");
+
+        export.setOnClickListener(v -> exportBlacklistReport());
+
         MaterialButton share = new MaterialButton(this);
         share.setText("Compartir");
-
-        LinearLayout.LayoutParams buttonParams =
-                new LinearLayout.LayoutParams(
-                        0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1
-                );
-
-        buttonParams.setMargins(
-                Ui.dp(this, 4),
-                0,
-                Ui.dp(this, 4),
-                0
-        );
-
-        actions.addView(copy, buttonParams);
-
-        LinearLayout.LayoutParams shareParams =
-                new LinearLayout.LayoutParams(
-                        0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1
-                );
-
-        shareParams.setMargins(
-                Ui.dp(this, 4),
-                0,
-                Ui.dp(this, 4),
-                0
-        );
-
-        actions.addView(share, shareParams);
 
         share.setOnClickListener(v -> {
 
@@ -1038,7 +1005,106 @@ public class ToolActivity extends AppCompatActivity {
             }
         });
 
+        actions.addView(copy, createActionButtonParams());
+        actions.addView(export, createActionButtonParams());
+        actions.addView(share, createActionButtonParams());
+
         blacklistForm.addView(actions);
+    }
+
+    private LinearLayout.LayoutParams createActionButtonParams() {
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+
+        params.setMargins(
+                Ui.dp(this, 3),
+                0,
+                Ui.dp(this, 3),
+                0
+        );
+
+        return params;
+    }
+
+    /**
+     * Abre el selector del sistema para guardar el informe TXT.
+     */
+    private void exportBlacklistReport() {
+
+        if (blacklistReport == null ||
+                blacklistReport.trim().isEmpty()) {
+
+            Ui.toast(this, "Todavía no hay un informe disponible");
+            return;
+        }
+
+        pendingExportContent = blacklistReport;
+
+        try {
+
+            exportLauncher.launch("CertWatch_Listas_Negras.txt");
+
+        } catch (Exception e) {
+
+            Ui.toast(
+                    this,
+                    "No se pudo abrir el selector para guardar el archivo."
+            );
+        }
+    }
+
+    /**
+     * Escribe el contenido del informe en el archivo seleccionado.
+     */
+    private void writeExportFile(Uri uri) {
+
+        if (uri == null) {
+            return;
+        }
+
+        if (pendingExportContent == null ||
+                pendingExportContent.trim().isEmpty()) {
+
+            Ui.toast(this, "No hay contenido para exportar");
+            return;
+        }
+
+        try (OutputStream outputStream =
+                     getContentResolver().openOutputStream(uri, "w")) {
+
+            if (outputStream == null) {
+                throw new IllegalStateException(
+                        "No se pudo abrir el archivo"
+                );
+            }
+
+            outputStream.write(
+                    pendingExportContent.getBytes(StandardCharsets.UTF_8)
+            );
+
+            outputStream.flush();
+
+            Ui.toast(this, "Informe TXT guardado correctamente");
+
+        } catch (Exception e) {
+
+            Ui.toast(
+                    this,
+                    "Error al guardar el informe: "
+                            + (e.getMessage() == null
+                            ? "error de escritura"
+                            : e.getMessage())
+            );
+
+        } finally {
+
+            pendingExportContent = "";
+        }
     }
 
     /**
@@ -1152,7 +1218,7 @@ public class ToolActivity extends AppCompatActivity {
 
                         addBlacklistMessage(
                                 "NO CONCLUYENTE",
-                                COLOR_YELLOW,
+                                "No se obtuvo información del proveedor.",
                                 BG_YELLOW
                         );
                     }
@@ -1182,9 +1248,8 @@ public class ToolActivity extends AppCompatActivity {
 
     /**
      * Presenta el resumen y los resultados visuales.
-     *
-     * No muestra nombres de proveedores junto a las bombillas.
-     * Los nombres se conservan en result.toText().
+     * No utiliza bombillas ni dibujos decorativos.
+     * Cada resultado incluye proveedor y zona DNSBL.
      */
     private void showBlacklistResult(DnsblChecker.Result result) {
 
@@ -1211,7 +1276,7 @@ public class ToolActivity extends AppCompatActivity {
 
             addBlacklistMessage(
                     "NO CONCLUYENTE",
-                    COLOR_YELLOW,
+                    "No se recibieron resultados de los proveedores consultados.",
                     BG_YELLOW
             );
 
@@ -1225,7 +1290,8 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "EN LISTA NEGRA",
                         entry.ip,
-                        COLOR_RED,
+                        entry.provider,
+                        entry.zone,
                         BG_RED
                 );
 
@@ -1234,7 +1300,8 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "NO EN LISTA NEGRA",
                         entry.ip,
-                        COLOR_GREEN,
+                        entry.provider,
+                        entry.zone,
                         BG_GREEN
                 );
 
@@ -1243,7 +1310,8 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "NO CONCLUYENTE",
                         entry.ip,
-                        COLOR_YELLOW,
+                        entry.provider,
+                        entry.zone,
                         BG_YELLOW
                 );
             }
@@ -1251,256 +1319,114 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     /**
-     * Crea una fila horizontal con bombilla y recuadro.
-     *
-     * El proveedor no aparece en pantalla.
+     * Crea una tarjeta de resultado sin bombillas.
      */
     private void addBlacklistEntry(
             String status,
             String ip,
-            int bulbColor,
+            String provider,
+            String zone,
             int backgroundColor
     ) {
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout.LayoutParams rowParams =
+        card.setPadding(
+                Ui.dp(this, 14),
+                Ui.dp(this, 12),
+                Ui.dp(this, 14),
+                Ui.dp(this, 12)
+        );
+
+        LinearLayout.LayoutParams cardParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                 );
 
-        rowParams.setMargins(
+        cardParams.setMargins(
                 0,
                 Ui.dp(this, 5),
                 0,
                 Ui.dp(this, 5)
         );
 
-        row.setLayoutParams(rowParams);
+        card.setLayoutParams(cardParams);
 
-        BulbView bulb = new BulbView(this, bulbColor);
+        android.graphics.drawable.GradientDrawable background =
+                new android.graphics.drawable.GradientDrawable();
 
-        row.addView(
-                bulb,
-                new LinearLayout.LayoutParams(
-                        Ui.dp(this, 48),
-                        Ui.dp(this, 52)
-                )
+        background.setColor(backgroundColor);
+        background.setCornerRadius(Ui.dp(this, 9));
+        background.setStroke(
+                Ui.dp(this, 1),
+                0xFF777777
         );
 
-        TextView label = new TextView(this);
+        card.setBackground(background);
 
-        String text = status;
+        TextView statusView = new TextView(this);
 
-        if (ip != null && !ip.trim().isEmpty()) {
-            text += "\nIP: " + ip;
-        }
-
-        label.setText(text);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(17);
-        label.setGravity(Gravity.CENTER);
-        label.setTypeface(
+        statusView.setText(status);
+        statusView.setTextColor(Color.BLACK);
+        statusView.setTextSize(16);
+        statusView.setTypeface(
                 android.graphics.Typeface.DEFAULT,
                 android.graphics.Typeface.BOLD
         );
 
-        label.setPadding(
-                Ui.dp(this, 8),
-                Ui.dp(this, 12),
-                Ui.dp(this, 8),
-                Ui.dp(this, 12)
+        statusView.setGravity(Gravity.START);
+
+        card.addView(statusView);
+
+        addResultDetail(card, "IP", ip);
+        addResultDetail(card, "Proveedor", provider);
+        addResultDetail(card, "Lista DNSBL", zone);
+
+        blacklistResults.addView(card);
+    }
+
+    private void addResultDetail(
+            LinearLayout card,
+            String title,
+            String value
+    ) {
+
+        if (value == null || value.trim().isEmpty()) {
+            return;
+        }
+
+        TextView detail = new TextView(this);
+
+        detail.setText(title + ": " + value);
+        detail.setTextColor(Color.BLACK);
+        detail.setTextSize(14);
+        detail.setGravity(Gravity.START);
+        detail.setPadding(
+                0,
+                Ui.dp(this, 4),
+                0,
+                0
         );
 
-        GradientDrawable background = new GradientDrawable();
-
-        background.setColor(backgroundColor);
-        background.setCornerRadius(Ui.dp(this, 8));
-        background.setStroke(
-                Ui.dp(this, 2),
-                Color.BLACK
-        );
-
-        label.setBackground(background);
-
-        LinearLayout.LayoutParams labelParams =
-                new LinearLayout.LayoutParams(
-                        0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1
-                );
-
-        labelParams.leftMargin = Ui.dp(this, 5);
-
-        row.addView(label, labelParams);
-
-        blacklistResults.addView(row);
+        card.addView(detail);
     }
 
     private void addBlacklistMessage(
             String message,
-            int bulbColor,
+            String detail,
             int backgroundColor
     ) {
 
         addBlacklistEntry(
                 message,
                 "",
-                bulbColor,
+                "",
+                detail,
                 backgroundColor
         );
-    }
-
-    /**
-     * Bombilla dibujada mediante Canvas.
-     * Incluye brillo exterior, cuerpo y base.
-     */
-    private static final class BulbView extends View {
-
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        private final int bulbColor;
-
-        BulbView(
-                android.content.Context context,
-                int color
-        ) {
-            super(context);
-
-            bulbColor = color;
-
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-
-            float centerX = getWidth() / 2f;
-            float centerY = getHeight() * 0.40f;
-
-            float radius = Math.min(
-                    Ui.dp(getContext(), 13),
-                    getWidth() * 0.29f
-            );
-
-            paint.setStyle(Paint.Style.FILL);
-
-            paint.setShader(
-                    new RadialGradient(
-                            centerX,
-                            centerY,
-                            radius * 2.0f,
-                            new int[]{
-                                    bulbColor,
-                                    bulbColor & 0x66FFFFFF,
-                                    Color.TRANSPARENT
-                            },
-                            new float[]{0f, 0.48f, 1f},
-                            Shader.TileMode.CLAMP
-                    )
-            );
-
-            canvas.drawCircle(
-                    centerX,
-                    centerY,
-                    radius * 2.0f,
-                    paint
-            );
-
-            paint.setShader(null);
-            paint.setColor(bulbColor);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShadowLayer(
-                    Ui.dp(getContext(), 7),
-                    0,
-                    0,
-                    bulbColor
-            );
-
-            canvas.drawCircle(
-                    centerX,
-                    centerY,
-                    radius,
-                    paint
-            );
-
-            paint.clearShadowLayer();
-
-            paint.setColor(Color.BLACK);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 2));
-
-            canvas.drawCircle(
-                    centerX,
-                    centerY,
-                    radius,
-                    paint
-            );
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.WHITE);
-            paint.setAlpha(170);
-
-            canvas.drawCircle(
-                    centerX - radius * 0.32f,
-                    centerY - radius * 0.35f,
-                    radius * 0.22f,
-                    paint
-            );
-
-            float baseTop = centerY + radius * 0.75f;
-            float baseBottom = baseTop + Ui.dp(getContext(), 10);
-
-            paint.setColor(0xFF777777);
-            paint.setStyle(Paint.Style.FILL);
-
-            RectF base = new RectF(
-                    centerX - radius * 0.48f,
-                    baseTop,
-                    centerX + radius * 0.48f,
-                    baseBottom
-            );
-
-            canvas.drawRoundRect(
-                    base,
-                    Ui.dp(getContext(), 2),
-                    Ui.dp(getContext(), 2),
-                    paint
-            );
-
-            paint.setColor(Color.BLACK);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 2));
-
-            canvas.drawRoundRect(
-                    base,
-                    Ui.dp(getContext(), 2),
-                    Ui.dp(getContext(), 2),
-                    paint
-            );
-
-            paint.setStyle(Paint.Style.FILL);
-
-            for (int i = 1; i <= 2; i++) {
-
-                float y = baseTop + Ui.dp(getContext(), i * 3);
-
-                paint.setColor(Color.BLACK);
-                paint.setStrokeWidth(Ui.dp(getContext(), 1));
-
-                canvas.drawLine(
-                        centerX - radius * 0.42f,
-                        y,
-                        centerX + radius * 0.42f,
-                        y,
-                        paint
-                );
-            }
-        }
     }
 
     // =========================================================
