@@ -109,7 +109,12 @@ public class DnsTool extends NetTool {
                 "OpenDNS (208.67.222.222)",
                 "AdGuard (94.140.14.14)",
                 "Etecsa01 (200.55.128.3)",
-                "Etecsa02 (200.55.128.4)"
+                "Etecsa02 (200.55.128.4)",
+                "Etecsa03 (200.55.128.10)",
+                "Etecsa04 (200.55.128.11)",
+                "Desoft01 (200.55.184.52)",
+                "Desoft02 (200.55.138.202)",
+                "DesoftVPN (192.168.44.244)"
         ));
 
         fields.add(Field.text(
