@@ -34,11 +34,7 @@ public class SshTerminalView extends View {
         int foreground = Color.rgb(220, 220, 220);
         int background = Color.BLACK;
         boolean bold;
-
-        // Una celda puede ocupar una o dos columnas.
         int width = 1;
-
-        // La segunda columna de un carácter ancho.
         boolean continuation;
     }
 
@@ -117,8 +113,6 @@ public class SshTerminalView extends View {
 
     private final StringBuilder escapeBuffer = new StringBuilder();
 
-    // Conserva un sustituto alto si el siguiente bloque recibido
-    // contiene la segunda mitad del carácter Unicode.
     private char pendingHighSurrogate;
 
     private final int[] palette = {
@@ -274,10 +268,6 @@ public class SshTerminalView extends View {
         return line;
     }
 
-    // ---------------------------------------------------------
-    // PROCESAMIENTO DE CARACTERES Y UNICODE
-    // ---------------------------------------------------------
-
     private void processCharacter(char c) {
 
         if (stringControlMode != STRING_NONE) {
@@ -290,7 +280,6 @@ public class SshTerminalView extends View {
             return;
         }
 
-        // Completa pares sustitutos recibidos en bloques separados.
         if (pendingHighSurrogate != 0) {
             if (Character.isLowSurrogate(c)) {
                 int codePoint = Character.toCodePoint(
@@ -373,13 +362,11 @@ public class SshTerminalView extends View {
 
         int width = getCharacterWidth(codePoint);
 
-        // Caracteres combinados: no ocupan una columna propia.
         if (width == 0) {
             appendCombiningCharacter(value);
             return;
         }
 
-        // Secuencias con ZWJ: intenta mantener el símbolo unido.
         if (isJoinerContinuation(codePoint)) {
             appendCombiningCharacter(value);
             return;
@@ -398,12 +385,10 @@ public class SshTerminalView extends View {
             return 0;
         }
 
-        // Zero Width Joiner y Zero Width Non-Joiner.
         if (codePoint == 0x200D || codePoint == 0x200C) {
             return 0;
         }
 
-        // Selectores de variación.
         if (codePoint >= 0xFE00 && codePoint <= 0xFE0F) {
             return 0;
         }
@@ -412,7 +397,6 @@ public class SshTerminalView extends View {
             return 0;
         }
 
-        // Modificadores de tono de piel.
         if (codePoint >= 0x1F3FB && codePoint <= 0x1F3FF) {
             return 0;
         }
@@ -423,14 +407,9 @@ public class SshTerminalView extends View {
     private boolean isWideCodePoint(int c) {
 
         return
-                // Hangul Jamo.
                 (c >= 0x1100 && c <= 0x115F)
-
-                // Ángulos y símbolos CJK.
                 || c == 0x2329
                 || c == 0x232A
-
-                // CJK y caracteres de ancho completo.
                 || (c >= 0x2E80 && c <= 0xA4CF)
                 || (c >= 0xAC00 && c <= 0xD7A3)
                 || (c >= 0xF900 && c <= 0xFAFF)
@@ -438,14 +417,8 @@ public class SshTerminalView extends View {
                 || (c >= 0xFE30 && c <= 0xFE6F)
                 || (c >= 0xFF00 && c <= 0xFF60)
                 || (c >= 0xFFE0 && c <= 0xFFE6)
-
-                // Caracteres suplementarios CJK.
                 || (c >= 0x20000 && c <= 0x3FFFD)
-
-                // Símbolos y emojis habituales.
                 || (c >= 0x1F000 && c <= 0x1FAFF)
-
-                // Símbolos adicionales de presentación ancha.
                 || (c >= 0x2600 && c <= 0x27BF);
     }
 
@@ -514,8 +487,6 @@ public class SshTerminalView extends View {
 
         cursorX = Math.max(0, Math.min(columns - 1, cursorX));
 
-        // Un carácter de dos columnas no debe quedar cortado
-        // en el extremo derecho de la pantalla.
         if (width == 2 && cursorX == columns - 1) {
             if (autoWrapMode) {
                 cursorX = 0;
@@ -662,10 +633,6 @@ public class SshTerminalView extends View {
 
         pendingWrap = false;
     }
-
-    // ---------------------------------------------------------
-    // SECUENCIAS DE ESCAPE
-    // ---------------------------------------------------------
 
     private void processStringControl(char c) {
 
@@ -828,10 +795,6 @@ public class SshTerminalView extends View {
         resetScreen();
         invalidate();
     }
-
-    // ---------------------------------------------------------
-    // COMANDOS CSI
-    // ---------------------------------------------------------
 
     private void executeCsi(String sequence) {
         if (sequence.isEmpty()) {
@@ -1181,10 +1144,6 @@ public class SshTerminalView extends View {
         pendingWrap = false;
     }
 
-    // ---------------------------------------------------------
-    // DESPLAZAMIENTO Y EDICIÓN DE LÍNEAS
-    // ---------------------------------------------------------
-
     private void scrollRegionUp(int count) {
         count = Math.max(1, Math.min(count, rows));
 
@@ -1400,10 +1359,6 @@ public class SshTerminalView extends View {
         return resized;
     }
 
-    // ---------------------------------------------------------
-    // REDIMENSIONAMIENTO
-    // ---------------------------------------------------------
-
     private void resizeTerminal(int newColumns, int newRows) {
         if (newColumns < 1 || newRows < 1) {
             return;
@@ -1534,10 +1489,6 @@ public class SshTerminalView extends View {
         return createEmptyLine();
     }
 
-    // ---------------------------------------------------------
-    // BORRADO DE PANTALLA
-    // ---------------------------------------------------------
-
     private void clearDisplay(int mode) {
         if (mode == 2 || mode == 3) {
             for (int i = 0; i < rows; i++) {
@@ -1603,10 +1554,6 @@ public class SshTerminalView extends View {
             );
         }
     }
-
-    // ---------------------------------------------------------
-    // COLORES ANSI
-    // ---------------------------------------------------------
 
     private void applyColors(String[] values) {
         if (values.length == 0) {
@@ -1743,10 +1690,6 @@ public class SshTerminalView extends View {
         bold = false;
     }
 
-    // ---------------------------------------------------------
-    // DIBUJADO
-    // ---------------------------------------------------------
-
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -1782,8 +1725,6 @@ public class SshTerminalView extends View {
                     );
                 }
 
-                // Las celdas de continuación solo dibujan
-                // su fondo. El carácter se dibuja una sola vez.
                 if (cell.continuation) {
                     continue;
                 }
@@ -1848,10 +1789,6 @@ public class SshTerminalView extends View {
 
         resizeTerminal(newColumns, newRows);
     }
-
-    // ---------------------------------------------------------
-    // GESTOS E HISTORIAL
-    // ---------------------------------------------------------
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
@@ -1930,10 +1867,6 @@ public class SshTerminalView extends View {
         }
     }
 
-    // ---------------------------------------------------------
-    // TECLADO E IME
-    // ---------------------------------------------------------
-
     @Override
     public boolean onCheckIsTextEditor() {
         return true;
@@ -1950,12 +1883,37 @@ public class SshTerminalView extends View {
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
 
         return new BaseInputConnection(this, false) {
+
             @Override
             public boolean commitText(
                     CharSequence text,
                     int newCursorPosition
             ) {
-                sendInput(text.toString());
+                if (text != null && text.length() > 0) {
+                    sendInput(text.toString());
+                }
+                return true;
+            }
+
+            @Override
+            public boolean deleteSurroundingText(
+                    int beforeLength,
+                    int afterLength
+            ) {
+                if (beforeLength > 0) {
+                    sendInput("\u007F");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean deleteSurroundingTextInCodePoints(
+                    int beforeLength,
+                    int afterLength
+            ) {
+                if (beforeLength > 0) {
+                    sendInput("\u007F");
+                }
                 return true;
             }
 
