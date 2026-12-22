@@ -210,9 +210,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         terminalPanel.setVisibility(View.GONE);
     }
 
-    /**
-     * Actualiza el tamaño de la terminal remota.
-     */
     private void updateRemoteTerminalSize(int columns, int rows) {
 
         ChannelShell current = channel;
@@ -324,22 +321,21 @@ public class SshTerminalActivity extends AppCompatActivity {
                         port
                 );
 
-                newSession.setPassword(password);
-
                 Properties config = new Properties();
 
                 config.put("StrictHostKeyChecking", "ask");
 
+                // Desactivar autenticación mediante clave pública.
+                config.put("PubkeyAuthentication", "no");
+
                 // Utilizar exclusivamente autenticación por contraseña.
-                config.put(
-                        "PreferredAuthentications",
-                        "password"
-                );
+                config.put("PreferredAuthentications", "password");
 
                 // Limitar a un intento de autenticación.
                 config.put("MaxAuthTries", "1");
 
                 newSession.setConfig(config);
+                newSession.setPassword(password);
                 newSession.setUserInfo(new SshUserInfo(password));
 
                 newSession.connect(15000);
@@ -660,10 +656,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /**
-     * Gestiona la autenticación y la confirmación
-     * de la identidad del servidor SSH.
-     */
     private class SshUserInfo implements UserInfo {
 
         private final String password;
