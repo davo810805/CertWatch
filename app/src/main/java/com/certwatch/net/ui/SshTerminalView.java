@@ -747,11 +747,13 @@ public class SshTerminalView extends View {
                         finishEscape();
                         return;
 
+                    // DECKPAM: activar teclado numérico de aplicación.
                     case '=':
                         applicationKeypadMode = true;
                         finishEscape();
                         return;
 
+                    // DECKPNM: volver al teclado numérico normal.
                     case '>':
                         applicationKeypadMode = false;
                         finishEscape();
@@ -2003,51 +2005,68 @@ public class SshTerminalView extends View {
         return true;
     }
 
+    /*
+     * Traduce las teclas del bloque numérico al formato VT100.
+     * En modo normal envía caracteres; en modo aplicación
+     * utiliza las secuencias ESC O correspondientes.
+     */
     private String getKeypadInput(int keyCode) {
-        if (applicationKeypadMode) {
-            switch (keyCode) {
-                case KeyEvent.KEYCODE_NUMPAD_0: return "\u001BOp";
-                case KeyEvent.KEYCODE_NUMPAD_1: return "\u001BOq";
-                case KeyEvent.KEYCODE_NUMPAD_2: return "\u001BOr";
-                case KeyEvent.KEYCODE_NUMPAD_3: return "\u001BOs";
-                case KeyEvent.KEYCODE_NUMPAD_4: return "\u001BOt";
-                case KeyEvent.KEYCODE_NUMPAD_5: return "\u001BOu";
-                case KeyEvent.KEYCODE_NUMPAD_6: return "\u001BOv";
-                case KeyEvent.KEYCODE_NUMPAD_7: return "\u001BOw";
-                case KeyEvent.KEYCODE_NUMPAD_8: return "\u001BOx";
-                case KeyEvent.KEYCODE_NUMPAD_9: return "\u001BOy";
-                case KeyEvent.KEYCODE_NUMPAD_DOT: return "\u001BOn";
-                case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return "\u001BOo";
-                case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return "\u001BOj";
-                case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return "\u001BOm";
-                case KeyEvent.KEYCODE_NUMPAD_ADD: return "\u001BOk";
-                case KeyEvent.KEYCODE_NUMPAD_ENTER: return "\u001BOM";
-                case KeyEvent.KEYCODE_NUMPAD_COMMA: return "\u001BOl";
-                case KeyEvent.KEYCODE_NUMPAD_EQUALS: return "\u001BOX";
-                default:
-                    return null;
-            }
-        }
 
         switch (keyCode) {
-            case KeyEvent.KEYCODE_NUMPAD_0: return "0";
-            case KeyEvent.KEYCODE_NUMPAD_1: return "1";
-            case KeyEvent.KEYCODE_NUMPAD_2: return "2";
-            case KeyEvent.KEYCODE_NUMPAD_3: return "3";
-            case KeyEvent.KEYCODE_NUMPAD_4: return "4";
-            case KeyEvent.KEYCODE_NUMPAD_5: return "5";
-            case KeyEvent.KEYCODE_NUMPAD_6: return "6";
-            case KeyEvent.KEYCODE_NUMPAD_7: return "7";
-            case KeyEvent.KEYCODE_NUMPAD_8: return "8";
-            case KeyEvent.KEYCODE_NUMPAD_9: return "9";
-            case KeyEvent.KEYCODE_NUMPAD_DOT: return ".";
-            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return "/";
-            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return "*";
-            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return "-";
-            case KeyEvent.KEYCODE_NUMPAD_ADD: return "+";
-            case KeyEvent.KEYCODE_NUMPAD_ENTER: return "\r";
-            case KeyEvent.KEYCODE_NUMPAD_COMMA: return ",";
-            case KeyEvent.KEYCODE_NUMPAD_EQUALS: return "=";
+            case KeyEvent.KEYCODE_NUMPAD_0:
+                return applicationKeypadMode ? "\u001BOp" : "0";
+
+            case KeyEvent.KEYCODE_NUMPAD_1:
+                return applicationKeypadMode ? "\u001BOq" : "1";
+
+            case KeyEvent.KEYCODE_NUMPAD_2:
+                return applicationKeypadMode ? "\u001BOr" : "2";
+
+            case KeyEvent.KEYCODE_NUMPAD_3:
+                return applicationKeypadMode ? "\u001BOs" : "3";
+
+            case KeyEvent.KEYCODE_NUMPAD_4:
+                return applicationKeypadMode ? "\u001BOt" : "4";
+
+            case KeyEvent.KEYCODE_NUMPAD_5:
+                return applicationKeypadMode ? "\u001BOu" : "5";
+
+            case KeyEvent.KEYCODE_NUMPAD_6:
+                return applicationKeypadMode ? "\u001BOv" : "6";
+
+            case KeyEvent.KEYCODE_NUMPAD_7:
+                return applicationKeypadMode ? "\u001BOw" : "7";
+
+            case KeyEvent.KEYCODE_NUMPAD_8:
+                return applicationKeypadMode ? "\u001BOx" : "8";
+
+            case KeyEvent.KEYCODE_NUMPAD_9:
+                return applicationKeypadMode ? "\u001BOy" : "9";
+
+            case KeyEvent.KEYCODE_NUMPAD_DOT:
+                return applicationKeypadMode ? "\u001BOn" : ".";
+
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE:
+                return applicationKeypadMode ? "\u001BOo" : "/";
+
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY:
+                return applicationKeypadMode ? "\u001BOj" : "*";
+
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT:
+                return applicationKeypadMode ? "\u001BOm" : "-";
+
+            case KeyEvent.KEYCODE_NUMPAD_ADD:
+                return applicationKeypadMode ? "\u001BOk" : "+";
+
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                return applicationKeypadMode ? "\u001BOM" : "\r";
+
+            case KeyEvent.KEYCODE_NUMPAD_COMMA:
+                return applicationKeypadMode ? "\u001BOl" : ",";
+
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS:
+                return applicationKeypadMode ? "\u001BOX" : "=";
+
             default:
                 return null;
         }
@@ -2055,14 +2074,6 @@ public class SshTerminalView extends View {
 
     private void handleKey(KeyEvent event) {
         int keyCode = event.getKeyCode();
-
-        String keypadValue = getKeypadInput(keyCode);
-
-        if (keypadValue != null) {
-            sendInput(keypadValue);
-            return;
-        }
-
         int unicode = event.getUnicodeChar();
 
         boolean ctrl = event.isCtrlPressed();
@@ -2071,169 +2082,174 @@ public class SshTerminalView extends View {
 
         String value = null;
 
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_ENTER:
-                value = "\r";
-                break;
+        // Primero se comprueba si la tecla pertenece al bloque numérico.
+        value = getKeypadInput(keyCode);
 
-            case KeyEvent.KEYCODE_DEL:
-                value = "\u007F";
-                break;
+        if (value == null) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_ENTER:
+                    value = "\r";
+                    break;
 
-            case KeyEvent.KEYCODE_FORWARD_DEL:
-                value = "\u001B[3~";
-                break;
+                case KeyEvent.KEYCODE_DEL:
+                    value = "\u007F";
+                    break;
 
-            case KeyEvent.KEYCODE_TAB:
-                value = shift ? "\u001B[Z" : "\t";
-                break;
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                    value = "\u001B[3~";
+                    break;
 
-            case KeyEvent.KEYCODE_DPAD_UP:
-                value = applicationCursorMode
-                        ? "\u001BOA" : "\u001B[A";
-                break;
+                case KeyEvent.KEYCODE_TAB:
+                    value = shift ? "\u001B[Z" : "\t";
+                    break;
 
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                value = applicationCursorMode
-                        ? "\u001BOB" : "\u001B[B";
-                break;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    value = applicationCursorMode
+                            ? "\u001BOA" : "\u001B[A";
+                    break;
 
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                value = applicationCursorMode
-                        ? "\u001BOC" : "\u001B[C";
-                break;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    value = applicationCursorMode
+                            ? "\u001BOB" : "\u001B[B";
+                    break;
 
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                value = applicationCursorMode
-                        ? "\u001BOD" : "\u001B[D";
-                break;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    value = applicationCursorMode
+                            ? "\u001BOC" : "\u001B[C";
+                    break;
 
-            case KeyEvent.KEYCODE_MOVE_HOME:
-                value = applicationCursorMode
-                        ? "\u001BOH" : "\u001B[H";
-                break;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    value = applicationCursorMode
+                            ? "\u001BOD" : "\u001B[D";
+                    break;
 
-            case KeyEvent.KEYCODE_MOVE_END:
-                value = applicationCursorMode
-                        ? "\u001BOF" : "\u001B[F";
-                break;
+                case KeyEvent.KEYCODE_MOVE_HOME:
+                    value = applicationCursorMode
+                            ? "\u001BOH" : "\u001B[H";
+                    break;
 
-            case KeyEvent.KEYCODE_PAGE_UP:
-                value = "\u001B[5~";
-                break;
+                case KeyEvent.KEYCODE_MOVE_END:
+                    value = applicationCursorMode
+                            ? "\u001BOF" : "\u001B[F";
+                    break;
 
-            case KeyEvent.KEYCODE_PAGE_DOWN:
-                value = "\u001B[6~";
-                break;
+                case KeyEvent.KEYCODE_PAGE_UP:
+                    value = "\u001B[5~";
+                    break;
 
-            case KeyEvent.KEYCODE_INSERT:
-                value = "\u001B[2~";
-                break;
+                case KeyEvent.KEYCODE_PAGE_DOWN:
+                    value = "\u001B[6~";
+                    break;
 
-            case KeyEvent.KEYCODE_ESCAPE:
-                value = "\u001B";
-                break;
+                case KeyEvent.KEYCODE_INSERT:
+                    value = "\u001B[2~";
+                    break;
 
-            case KeyEvent.KEYCODE_F1:
-                value = "\u001BOP";
-                break;
+                case KeyEvent.KEYCODE_ESCAPE:
+                    value = "\u001B";
+                    break;
 
-            case KeyEvent.KEYCODE_F2:
-                value = "\u001BOQ";
-                break;
+                case KeyEvent.KEYCODE_F1:
+                    value = "\u001BOP";
+                    break;
 
-            case KeyEvent.KEYCODE_F3:
-                value = "\u001BOR";
-                break;
+                case KeyEvent.KEYCODE_F2:
+                    value = "\u001BOQ";
+                    break;
 
-            case KeyEvent.KEYCODE_F4:
-                value = "\u001BOS";
-                break;
+                case KeyEvent.KEYCODE_F3:
+                    value = "\u001BOR";
+                    break;
 
-            case KeyEvent.KEYCODE_F5:
-                value = "\u001B[15~";
-                break;
+                case KeyEvent.KEYCODE_F4:
+                    value = "\u001BOS";
+                    break;
 
-            case KeyEvent.KEYCODE_F6:
-                value = "\u001B[17~";
-                break;
+                case KeyEvent.KEYCODE_F5:
+                    value = "\u001B[15~";
+                    break;
 
-            case KeyEvent.KEYCODE_F7:
-                value = "\u001B[18~";
-                break;
+                case KeyEvent.KEYCODE_F6:
+                    value = "\u001B[17~";
+                    break;
 
-            case KeyEvent.KEYCODE_F8:
-                value = "\u001B[19~";
-                break;
+                case KeyEvent.KEYCODE_F7:
+                    value = "\u001B[18~";
+                    break;
 
-            case KeyEvent.KEYCODE_F9:
-                value = "\u001B[20~";
-                break;
+                case KeyEvent.KEYCODE_F8:
+                    value = "\u001B[19~";
+                    break;
 
-            case KeyEvent.KEYCODE_F10:
-                value = "\u001B[21~";
-                break;
+                case KeyEvent.KEYCODE_F9:
+                    value = "\u001B[20~";
+                    break;
 
-            case KeyEvent.KEYCODE_F11:
-                value = "\u001B[23~";
-                break;
+                case KeyEvent.KEYCODE_F10:
+                    value = "\u001B[21~";
+                    break;
 
-            case KeyEvent.KEYCODE_F12:
-                value = "\u001B[24~";
-                break;
+                case KeyEvent.KEYCODE_F11:
+                    value = "\u001B[23~";
+                    break;
 
-            default:
-                if (ctrl) {
-                    int character = unicode;
+                case KeyEvent.KEYCODE_F12:
+                    value = "\u001B[24~";
+                    break;
 
-                    if (character >= 'a' && character <= 'z') {
-                        character = character - 'a' + 1;
+                default:
+                    if (ctrl) {
+                        int character = unicode;
 
-                    } else if (character >= 'A' && character <= 'Z') {
-                        character = character - 'A' + 1;
+                        if (character >= 'a' && character <= 'z') {
+                            character = character - 'a' + 1;
 
-                    } else {
-                        switch (character) {
-                            case ' ':
-                            case '2':
-                                character = 0;
-                                break;
+                        } else if (character >= 'A' && character <= 'Z') {
+                            character = character - 'A' + 1;
 
-                            case '[':
-                                character = 27;
-                                break;
+                        } else {
+                            switch (character) {
+                                case ' ':
+                                case '2':
+                                    character = 0;
+                                    break;
 
-                            case '\\':
-                                character = 28;
-                                break;
+                                case '[':
+                                    character = 27;
+                                    break;
 
-                            case ']':
-                                character = 29;
-                                break;
+                                case '\\':
+                                    character = 28;
+                                    break;
 
-                            case '^':
-                                character = 30;
-                                break;
+                                case ']':
+                                    character = 29;
+                                    break;
 
-                            case '_':
-                                character = 31;
-                                break;
+                                case '^':
+                                    character = 30;
+                                    break;
 
-                            default:
-                                character = -1;
-                                break;
+                                case '_':
+                                    character = 31;
+                                    break;
+
+                                default:
+                                    character = -1;
+                                    break;
+                            }
                         }
+
+                        if (character >= 0 && character <= 31) {
+                            value = String.valueOf((char) character);
+                        }
+
+                    } else if (unicode != 0) {
+                        value = new String(Character.toChars(unicode));
                     }
 
-                    if (character >= 0 && character <= 31) {
-                        value = String.valueOf((char) character);
-                    }
-
-                } else if (unicode != 0) {
-                    value = new String(Character.toChars(unicode));
-                }
-
-                break;
+                    break;
+            }
         }
 
         if (value != null) {
