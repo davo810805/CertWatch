@@ -281,7 +281,6 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Muestra la ayuda inicial de CertWatch.
-     * Posteriormente podremos ampliar este manual por secciones.
      */
     private void showHelp() {
 
@@ -336,18 +335,16 @@ public class MainActivity extends AppCompatActivity {
 
         String author =
                 "David Vázquez Méndez\n\n" +
-                "Especialista en sistemas de cómputo, " +
+                "Especialista en sistemas de computo, " +
                 "redes e infraestructura.\n\n" +
-                "Correo electrónico:\n" +
-                "david810805@gmail.com\n\n" +
-                "Teléfono:\n" +
-                "+53 53604959";
+                "Correo: david810805@gmail.com\n\n" +
+                "Teléfono: +53 53604959";
 
         showInformationDialog("Autor", author);
     }
 
     /**
-     * Muestra el nombre, icono y versión instalada.
+     * Muestra el logo oficial, nombre, versión y datos del desarrollador.
      */
     private void showAbout() {
 
@@ -367,22 +364,87 @@ public class MainActivity extends AppCompatActivity {
         } catch (PackageManager.NameNotFoundException ignored) {
         }
 
-        String about =
-                getString(R.string.app_name) + "\n\n" +
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(
+                dp(24),
+                dp(20),
+                dp(24),
+                dp(20)
+        );
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_certwatch_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("Logo oficial de CertWatch");
+
+        LinearLayout.LayoutParams logoParams =
+                new LinearLayout.LayoutParams(dp(112), dp(112));
+
+        logoParams.gravity = Gravity.CENTER;
+        logoParams.bottomMargin = dp(18);
+
+        content.addView(logo, logoParams);
+
+        TextView appName = new TextView(this);
+        appName.setText(getString(R.string.app_name));
+        appName.setTextSize(22);
+        appName.setTypeface(null, android.graphics.Typeface.BOLD);
+        appName.setGravity(Gravity.CENTER);
+        appName.setTextColor(
+                ContextCompat.getColor(this, R.color.brand)
+        );
+
+        content.addView(
+                appName,
+                new LinearLayout.LayoutParams(-1, -2)
+        );
+
+        TextView details = new TextView(this);
+        details.setText(
                 "Versión " + version + "\n\n" +
                 "Aplicación de seguridad, supervisión " +
                 "y diagnóstico de redes.\n\n" +
-                "Desarrollado por:\n" +
-                "David Vázquez Méndez";
+                "DESARROLLADOR\n\n" +
+                "David Vázquez Méndez\n" +
+                "Especialista en sistemas de computo, " +
+                "redes e infraestructura.\n\n" +
+                "Correo: david810805@gmail.com\n\n" +
+                "Teléfono: +53 53604959"
+        );
+
+        details.setTextSize(14);
+        details.setGravity(Gravity.CENTER);
+        details.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
+        details.setPadding(0, dp(12), 0, 0);
+        details.setTextIsSelectable(true);
+
+        content.addView(
+                details,
+                new LinearLayout.LayoutParams(-1, -2)
+        );
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Acerca de CertWatch")
-                .setIcon(getApplicationInfo().icon)
-                .setMessage(about)
+                .setView(scroll)
                 .setPositiveButton("Cerrar", null)
                 .create();
 
         dialog.show();
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(
+                    getResources().getDisplayMetrics().widthPixels
+                            - dp(40),
+                    -2
+            );
+        }
     }
 
     /**
