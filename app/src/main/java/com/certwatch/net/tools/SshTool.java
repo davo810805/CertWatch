@@ -49,7 +49,7 @@ public class SshTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return R.drawable.ic_terminal;
+        return 0;
     }
 
     @Override
