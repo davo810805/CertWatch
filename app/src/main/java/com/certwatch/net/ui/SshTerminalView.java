@@ -13,10 +13,12 @@ import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +53,7 @@ public class SshTerminalView extends View {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint backgroundPaint = new Paint();
+    private final Paint selectionPaint = new Paint();
     private final Rect textBounds = new Rect();
 
     private final List<Cell[]> screen = new ArrayList<>();
@@ -97,7 +100,6 @@ public class SshTerminalView extends View {
     private boolean originMode;
 
     private boolean pendingWrap;
-
     private boolean bracketedPasteMode;
 
     private int stringControlMode = STRING_NONE;
@@ -106,11 +108,22 @@ public class SshTerminalView extends View {
     private int scrollOffset;
 
     private float touchDownY;
+    private float touchDownX;
     private float lastTouchY;
     private float touchRemainder;
     private boolean touchMoved;
 
+    private boolean selectionActive;
+    private boolean selectionStarted;
+    private int selectionStartX;
+    private int selectionStartY;
+    private int selectionEndX;
+    private int selectionEndY;
+
     private static final float TOUCH_THRESHOLD = 12f;
+
+    private final int longPressTimeout =
+            ViewConfiguration.getLongPressTimeout();
 
     private float characterWidth;
     private float characterHeight;
@@ -171,6 +184,8 @@ public class SshTerminalView extends View {
 
         characterWidth = paint.measureText("M");
         characterHeight = textSize * 1.35f;
+
+        selectionPaint.setColor(Color.rgb(55, 95, 145));
 
         scrollBottom = rows - 1;
 
@@ -263,6 +278,8 @@ public class SshTerminalView extends View {
         pendingHighSurrogate = 0;
 
         escapeBuffer.setLength(0);
+
+        clearSelection();
     }
 
     private Cell[] createEmptyLine() {
@@ -1124,6 +1141,7 @@ public class SshTerminalView extends View {
             cursorY = 0;
             scrollOffset = 0;
             pendingWrap = false;
+            clearSelection();
 
         } else if (!enabled && alternateMode) {
             screen.clear();
@@ -1142,6 +1160,7 @@ public class SshTerminalView extends View {
 
             clampCursor();
             clampScrollOffset();
+            clearSelection();
         }
     }
 
@@ -1441,6 +1460,7 @@ public class SshTerminalView extends View {
 
         pendingWrap = false;
 
+        clearSelection();
         clampCursor();
         clampScrollOffset();
         invalidate();
@@ -1711,6 +1731,165 @@ public class SshTerminalView extends View {
         bold = false;
     }
 
+    /*
+     * Selección de texto.
+     */
+
+    private void clearSelection() {
+        selectionActive = false;
+        selectionStarted = false;
+
+        selectionStartX = 0;
+        selectionStartY = 0;
+        selectionEndX = 0;
+        selectionEndY = 0;
+    }
+
+    private int getCellX(float x) {
+        if (characterWidth <= 0) {
+            return 0;
+        }
+
+        return Math.max(
+                0,
+                Math.min(columns - 1, (int) (x / characterWidth))
+        );
+    }
+
+    private int getCellY(float y) {
+        if (characterHeight <= 0) {
+            return 0;
+        }
+
+        return Math.max(
+                0,
+                Math.min(rows - 1, (int) (y / characterHeight))
+        );
+    }
+
+    private void startSelection(float x, float y) {
+        selectionActive = true;
+        selectionStarted = true;
+
+        selectionStartX = getCellX(x);
+        selectionStartY = getCellY(y);
+
+        selectionEndX = selectionStartX;
+        selectionEndY = selectionStartY;
+
+        invalidate();
+    }
+
+    private void updateSelection(float x, float y) {
+        if (!selectionActive) {
+            return;
+        }
+
+        selectionEndX = getCellX(x);
+        selectionEndY = getCellY(y);
+
+        invalidate();
+    }
+
+    private boolean isCellSelected(int x, int y) {
+        if (!selectionActive) {
+            return false;
+        }
+
+        int start = selectionStartY * columns + selectionStartX;
+        int end = selectionEndY * columns + selectionEndX;
+        int current = y * columns + x;
+
+        if (start > end) {
+            int temporary = start;
+            start = end;
+            end = temporary;
+        }
+
+        return current >= start && current <= end;
+    }
+
+    private void copySelection() {
+        if (!selectionActive) {
+            return;
+        }
+
+        int start = selectionStartY * columns + selectionStartX;
+        int end = selectionEndY * columns + selectionEndX;
+
+        if (start > end) {
+            int temporary = start;
+            start = end;
+            end = temporary;
+        }
+
+        StringBuilder copied = new StringBuilder();
+
+        int firstRow = start / columns;
+        int lastRow = end / columns;
+
+        for (int y = firstRow; y <= lastRow; y++) {
+            Cell[] line = getVisibleLine(y);
+
+            int firstColumn = y == firstRow
+                    ? start % columns : 0;
+
+            int lastColumn = y == lastRow
+                    ? end % columns : columns - 1;
+
+            StringBuilder lineText = new StringBuilder();
+
+            for (int x = firstColumn; x <= lastColumn; x++) {
+                Cell cell = line[x];
+
+                if (cell == null || cell.continuation) {
+                    continue;
+                }
+
+                lineText.append(
+                        cell.value == null ? " " : cell.value
+                );
+            }
+
+            int length = lineText.length();
+
+            while (length > 0
+                    && lineText.charAt(length - 1) == ' ') {
+                length--;
+            }
+
+            if (length > 0) {
+                copied.append(lineText, 0, length);
+            }
+
+            if (y < lastRow) {
+                copied.append('\n');
+            }
+        }
+
+        String text = copied.toString();
+
+        if (text.trim().isEmpty()) {
+            return;
+        }
+
+        ClipboardManager clipboard =
+                (ClipboardManager) getContext()
+                        .getSystemService(Context.CLIPBOARD_SERVICE);
+
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(
+                    ClipData.newPlainText("SSH terminal", text)
+            );
+
+            Toast.makeText(
+                    getContext(),
+                    "Texto copiado",
+                    Toast.LENGTH_SHORT
+            ).show();
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -1746,6 +1925,16 @@ public class SshTerminalView extends View {
                     );
                 }
 
+                if (isCellSelected(x, y)) {
+                    canvas.drawRect(
+                            left,
+                            top,
+                            left + characterWidth,
+                            top + characterHeight,
+                            selectionPaint
+                    );
+                }
+
                 if (cell.continuation) {
                     continue;
                 }
@@ -1768,7 +1957,8 @@ public class SshTerminalView extends View {
 
         if (scrollOffset == 0
                 && cursorVisible
-                && isFocused()) {
+                && isFocused()
+                && !selectionActive) {
 
             paint.setColor(Color.WHITE);
 
@@ -1817,16 +2007,42 @@ public class SshTerminalView extends View {
 
             case MotionEvent.ACTION_DOWN:
                 touchDownY = event.getY();
+                touchDownX = event.getX();
                 lastTouchY = touchDownY;
                 touchRemainder = 0;
                 touchMoved = false;
+
+                if (selectionActive) {
+                    clearSelection();
+                    invalidate();
+                }
 
                 requestFocus();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
+                float currentX = event.getX();
                 float currentY = event.getY();
-                float totalMovement = Math.abs(currentY - touchDownY);
+
+                float totalMovement = Math.max(
+                        Math.abs(currentY - touchDownY),
+                        Math.abs(currentX - touchDownX)
+                );
+
+                if (!selectionStarted
+                        && event.getEventTime() - event.getDownTime()
+                        >= longPressTimeout
+                        && !alternateMode) {
+
+                    startSelection(touchDownX, touchDownY);
+                }
+
+                if (selectionStarted) {
+                    updateSelection(currentX, currentY);
+                    touchMoved = true;
+                    lastTouchY = currentY;
+                    return true;
+                }
 
                 if (totalMovement > TOUCH_THRESHOLD) {
                     touchMoved = true;
@@ -1853,7 +2069,19 @@ public class SshTerminalView extends View {
                 return true;
 
             case MotionEvent.ACTION_UP:
-                if (!touchMoved) {
+                if (!selectionStarted
+                        && !alternateMode
+                        && event.getEventTime() - event.getDownTime()
+                        >= longPressTimeout) {
+
+                    startSelection(touchDownX, touchDownY);
+                }
+
+                if (selectionStarted) {
+                    updateSelection(event.getX(), event.getY());
+                    copySelection();
+
+                } else if (!touchMoved) {
                     showKeyboard();
                 }
 
@@ -1862,6 +2090,7 @@ public class SshTerminalView extends View {
 
             case MotionEvent.ACTION_CANCEL:
                 touchMoved = false;
+                selectionStarted = false;
                 return true;
 
             default:
@@ -1911,6 +2140,7 @@ public class SshTerminalView extends View {
                     int newCursorPosition
             ) {
                 if (text != null && text.length() > 0) {
+                    clearSelection();
                     sendInput(text.toString());
                 }
                 return true;
@@ -1922,6 +2152,7 @@ public class SshTerminalView extends View {
                     int afterLength
             ) {
                 if (beforeLength > 0) {
+                    clearSelection();
                     sendInput("\u007F");
                 }
                 return true;
@@ -1933,6 +2164,7 @@ public class SshTerminalView extends View {
                     int afterLength
             ) {
                 if (beforeLength > 0) {
+                    clearSelection();
                     sendInput("\u007F");
                 }
                 return true;
@@ -1942,6 +2174,11 @@ public class SshTerminalView extends View {
             public boolean performContextMenuAction(int id) {
                 if (id == android.R.id.paste) {
                     pasteFromClipboard();
+                    return true;
+                }
+
+                if (id == android.R.id.copy) {
+                    copySelection();
                     return true;
                 }
 
@@ -2405,6 +2642,8 @@ public class SshTerminalView extends View {
         }
 
         if (value != null) {
+            clearSelection();
+
             /*
              * Las secuencias modificadas ya incluyen sus propios
              * códigos de control. No se antepone otro ESC.
