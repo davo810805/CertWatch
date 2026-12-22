@@ -1,7 +1,7 @@
-
 package com.certwatch.net;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
@@ -27,6 +27,7 @@ import androidx.fragment.app.FragmentManager;
 
 import com.certwatch.net.ui.CertsFragment;
 import com.certwatch.net.ui.EventsFragment;
+import com.certwatch.net.ui.HelpActivity;
 import com.certwatch.net.ui.MonitorFragment;
 import com.certwatch.net.ui.ServicesFragment;
 import com.certwatch.net.ui.ToolsFragment;
@@ -134,7 +135,7 @@ public class MainActivity extends AppCompatActivity {
             int id = item.getItemId();
 
             if (id == MENU_HELP) {
-                showHelp();
+                startActivity(new Intent(MainActivity.this, HelpActivity.class));
                 return true;
             }
 
@@ -277,55 +278,6 @@ public class MainActivity extends AppCompatActivity {
         if (id == R.id.nav_services) return new ServicesFragment();
 
         return null;
-    }
-
-    /**
-     * Muestra la ayuda inicial de CertWatch.
-     */
-    private void showHelp() {
-
-        String help =
-                "BIENVENIDO A CERTWATCH\n\n" +
-
-                "CertWatch es una aplicación diseñada para " +
-                "la supervisión de certificados digitales, " +
-                "servicios y redes.\n\n" +
-
-                "1. MONITOREO\n\n" +
-                "Permite supervisar los elementos configurados " +
-                "y consultar su estado.\n\n" +
-
-                "2. CERTIFICADOS\n\n" +
-                "Permite consultar los certificados registrados, " +
-                "su información y su estado de validez.\n\n" +
-
-                "3. VERIFICAR\n\n" +
-                "Permite comprobar certificados SSL/TLS y " +
-                "consultar información relacionada con su seguridad.\n\n" +
-
-                "4. EVENTOS\n\n" +
-                "Permite consultar los acontecimientos y avisos " +
-                "generados por la aplicación.\n\n" +
-
-                "5. REDES\n\n" +
-                "Reúne herramientas de diagnóstico y análisis " +
-                "de redes, direcciones IP, DNS, Wi-Fi, puertos, " +
-                "equipos y conectividad.\n\n" +
-
-                "6. SERVICIO\n\n" +
-                "Permite consultar y gestionar las funciones " +
-                "relacionadas con los servicios supervisados.\n\n" +
-
-                "NOTIFICACIONES\n\n" +
-                "CertWatch puede generar notificaciones para " +
-                "informar sobre cambios o incidencias detectadas. " +
-                "Es necesario conceder los permisos correspondientes.\n\n" +
-
-                "CONSEJO\n\n" +
-                "Consulta los resultados de cada herramienta " +
-                "para conocer los detalles de las comprobaciones.";
-
-        showInformationDialog("Ayuda de CertWatch", help);
     }
 
     /**
