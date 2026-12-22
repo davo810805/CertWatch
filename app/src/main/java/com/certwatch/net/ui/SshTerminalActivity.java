@@ -51,7 +51,9 @@ public class SshTerminalActivity extends AppCompatActivity {
     private volatile OutputStream outputStream;
 
     private volatile boolean connected = false;
+    private volatile boolean connecting = false;
     private volatile boolean reading = false;
+    private volatile boolean activityDestroyed = false;
 
     private Thread readerThread;
 
@@ -199,19 +201,26 @@ public class SshTerminalActivity extends AppCompatActivity {
                 this::sendTerminalInput
         );
 
-        // Notifica al servidor cuando cambia el tamaño de la terminal.
         terminalView.setOnTerminalSizeChangedListener(
-                (columns, rows) -> updateRemoteTerminalSize(columns, rows)
+                (columns, rows) ->
+                        updateRemoteTerminalSize(columns, rows)
         );
 
         terminalPanel.setVisibility(View.GONE);
     }
 
+    /**
+     * Actualiza el tamaño de la terminal remota.
+     */
     private void updateRemoteTerminalSize(int columns, int rows) {
 
         ChannelShell current = channel;
 
-        if (!connected || current == null || !current.isConnected()) {
+        if (!connected
+                || current == null
+                || !current.isConnected()
+                || columns < 1
+                || rows < 1) {
             return;
         }
 
@@ -264,6 +273,10 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void connect() {
 
+        if (connecting || connected || activityDestroyed) {
+            return;
+        }
+
         final String host = etHost.getText().toString().trim();
         final String username = etUsername.getText().toString().trim();
         final String password = etPassword.getText().toString();
@@ -289,6 +302,7 @@ public class SshTerminalActivity extends AppCompatActivity {
             return;
         }
 
+        connecting = true;
         btnConnect.setEnabled(false);
 
         terminalView.clear();
@@ -320,12 +334,14 @@ public class SshTerminalActivity extends AppCompatActivity {
                 );
 
                 newSession.setConfig(config);
-
-                newSession.setUserInfo(
-                        new SshUserInfo(password)
-                );
+                newSession.setUserInfo(new SshUserInfo(password));
 
                 newSession.connect(15000);
+
+                if (activityDestroyed) {
+                    newSession.disconnect();
+                    return;
+                }
 
                 newChannel = (ChannelShell)
                         newSession.openChannel("shell");
@@ -345,14 +361,26 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 newChannel.connect(10000);
 
+                if (activityDestroyed) {
+                    newChannel.disconnect();
+                    newSession.disconnect();
+                    return;
+                }
+
                 session = newSession;
                 channel = newChannel;
                 outputStream = out;
 
                 connected = true;
+                connecting = false;
                 reading = true;
 
                 runOnUiThread(() -> {
+
+                    if (activityDestroyed || isFinishing()) {
+                        closeConnection();
+                        return;
+                    }
 
                     connectionPanel.setVisibility(View.GONE);
                     terminalPanel.setVisibility(View.VISIBLE);
@@ -360,6 +388,10 @@ public class SshTerminalActivity extends AppCompatActivity {
                     terminalView.requestFocus();
 
                     terminalView.post(() -> {
+
+                        if (!connected || activityDestroyed) {
+                            return;
+                        }
 
                         updateRemoteTerminalSize(
                                 terminalView.getTerminalColumns(),
@@ -391,20 +423,22 @@ public class SshTerminalActivity extends AppCompatActivity {
                 }
 
                 closeConnection();
+                connecting = false;
 
-                runOnUiThread(() -> {
+                if (!activityDestroyed) {
+                    runOnUiThread(() -> {
 
-                    if (!isFinishing() && !isDestroyed()) {
-                        btnConnect.setEnabled(true);
+                        if (!isFinishing() && !isDestroyed()) {
+                            btnConnect.setEnabled(true);
 
-                        terminalView.write(
-                                "\r\nError SSH: "
-                                        + errorMessage(e)
-                                        + "\r\n"
-                        );
-                    }
-                });
-
+                            terminalView.write(
+                                    "\r\nError SSH: "
+                                            + errorMessage(e)
+                                            + "\r\n"
+                            );
+                        }
+                    });
+                }
             }
 
         }, "CertWatch-SSH-Connect").start();
@@ -428,27 +462,39 @@ public class SshTerminalActivity extends AppCompatActivity {
                     final String output =
                             new String(buffer, 0, count);
 
-                    if (!isFinishing() && !isDestroyed()) {
-                        terminalView.write(output);
+                    if (!activityDestroyed) {
+                        runOnUiThread(() -> {
+                            if (connected && !activityDestroyed) {
+                                terminalView.write(output);
+                            }
+                        });
                     }
                 }
 
             } catch (Exception e) {
 
-                if (reading && !isFinishing() && !isDestroyed()) {
-                    terminalView.write(
-                            "\r\nConexión interrumpida: "
-                                    + errorMessage(e)
-                                    + "\r\n"
-                    );
+                if (reading && !activityDestroyed) {
+                    runOnUiThread(() -> {
+                        if (connected && !activityDestroyed) {
+                            terminalView.write(
+                                    "\r\nConexión interrumpida: "
+                                            + errorMessage(e)
+                                            + "\r\n"
+                            );
+                        }
+                    });
                 }
 
             } finally {
 
-                if (reading) {
+                if (reading && !activityDestroyed) {
                     runOnUiThread(() -> {
 
-                        if (!isFinishing() && !isDestroyed()) {
+                        if (reading
+                                && connected
+                                && !activityDestroyed
+                                && !isFinishing()) {
+
                             terminalView.write(
                                     "\r\nSesión SSH finalizada.\r\n"
                             );
@@ -466,49 +512,62 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void sendTerminalInput(String text) {
 
-        if (!connected || text == null || text.isEmpty()) {
+        if (!connected
+                || text == null
+                || text.isEmpty()
+                || activityDestroyed) {
             return;
         }
 
-        inputExecutor.execute(() -> {
+        try {
+            inputExecutor.execute(() -> {
 
-            OutputStream out = outputStream;
+                OutputStream out = outputStream;
 
-            if (!connected || out == null) {
-                return;
-            }
-
-            try {
-
-                synchronized (out) {
-
-                    out.write(
-                            text.getBytes(StandardCharsets.UTF_8)
-                    );
-
-                    out.flush();
+                if (!connected || out == null || activityDestroyed) {
+                    return;
                 }
 
-            } catch (Exception e) {
+                try {
 
-                if (connected && !isFinishing() && !isDestroyed()) {
-                    runOnUiThread(() ->
-                            terminalView.write(
-                                    "\r\nError enviando datos: "
-                                            + errorMessage(e)
-                                            + "\r\n"
-                            )
-                    );
+                    synchronized (out) {
+
+                        if (!connected || activityDestroyed) {
+                            return;
+                        }
+
+                        out.write(
+                                text.getBytes(StandardCharsets.UTF_8)
+                        );
+
+                        out.flush();
+                    }
+
+                } catch (Exception e) {
+
+                    if (connected && !activityDestroyed) {
+                        runOnUiThread(() -> {
+                            if (connected && !activityDestroyed) {
+                                terminalView.write(
+                                        "\r\nError enviando datos: "
+                                                + errorMessage(e)
+                                                + "\r\n"
+                                );
+                            }
+                        });
+                    }
                 }
-            }
-        });
+            });
+
+        } catch (Exception ignored) {
+        }
     }
 
     private void disconnect() {
 
         closeConnection();
 
-        if (isFinishing() || isDestroyed()) {
+        if (activityDestroyed || isFinishing()) {
             return;
         }
 
@@ -558,6 +617,10 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void showMessage(String message) {
 
+        if (activityDestroyed || isFinishing()) {
+            return;
+        }
+
         new AlertDialog.Builder(this)
                 .setMessage(message)
                 .setPositiveButton("Aceptar", null)
@@ -574,6 +637,9 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+
+        activityDestroyed = true;
+        connecting = false;
 
         closeConnection();
 
@@ -622,7 +688,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
             runOnUiThread(() -> {
 
-                if (isFinishing() || isDestroyed()) {
+                if (activityDestroyed || isFinishing() || isDestroyed()) {
                     latch.countDown();
                     return;
                 }
@@ -659,7 +725,9 @@ public class SshTerminalActivity extends AppCompatActivity {
         public void showMessage(String message) {
 
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) {
+                if (!activityDestroyed
+                        && !isFinishing()
+                        && !isDestroyed()) {
                     SshTerminalActivity.this.showMessage(message);
                 }
             });
