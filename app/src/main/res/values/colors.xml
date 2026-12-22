@@ -8,7 +8,8 @@
     <!-- Estados originales -->
     <color name="st_ok">#2E7D32</color>
     <color name="st_warn">#F9A825</color>
-    <color name="st_crit">#EF6C00</color>
+    <color name="st_crit">#F44336</color>
+     <color name="st_crit2">#EF6C00</color>
     <color name="st_bad">#C62828</color>
     <color name="st_unknown">#757575</color>
 
