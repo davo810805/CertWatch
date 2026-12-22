@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -16,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.certwatch.net.R;
 import com.certwatch.net.tools.NetTool;
+import com.certwatch.net.tools.SshTool;
 import com.certwatch.net.tools.ToolRegistry;
 
 import java.util.List;
@@ -96,15 +98,29 @@ public class ToolsFragment extends Fragment {
                         return;
                     }
 
-                    Intent intent = new Intent(
-                            v.getContext(),
-                            ToolActivity.class
-                    );
+                    Intent intent;
 
-                    intent.putExtra(
-                            ToolActivity.EXTRA_TOOL,
-                            tool.id()
-                    );
+                    // La consola SSH utiliza una pantalla independiente.
+                    if (SshTool.ID.equals(tool.id())) {
+
+                        intent = new Intent(
+                                v.getContext(),
+                                SshTerminalActivity.class
+                        );
+
+                    } else {
+
+                        // Las demás herramientas mantienen su navegación.
+                        intent = new Intent(
+                                v.getContext(),
+                                ToolActivity.class
+                        );
+
+                        intent.putExtra(
+                                ToolActivity.EXTRA_TOOL,
+                                tool.id()
+                        );
+                    }
 
                     startActivity(intent);
                 });
