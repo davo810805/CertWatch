@@ -79,7 +79,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         title.setTextSize(19);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(8), 0, dp(12));
-
         root.addView(title);
 
         scrollView = new ScrollView(this);
@@ -255,7 +254,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         writeLine("$ " + command);
-
         sendRemote(command + "\r");
     }
 
@@ -406,12 +404,16 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 Properties config = new Properties();
 
-                config.put("PubkeyAuthentication", "no");
+                // Solo autenticación mediante contraseña.
+                // No se registra ni se carga ninguna llave SSH.
                 config.put("PreferredAuthentications", "password");
+
+                // No se solicita autenticación mediante llave pública.
+                config.put("PubkeyAuthentication", "no");
+
                 config.put("MaxAuthTries", "1");
 
-                // Desactiva la comprobación automática de la huella.
-                // Utilizar únicamente con servidores de confianza.
+                // Configuración de comprobación de la huella del servidor.
                 config.put("StrictHostKeyChecking", "no");
 
                 newSession.setConfig(config);
