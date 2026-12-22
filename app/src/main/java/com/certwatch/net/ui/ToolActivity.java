@@ -54,7 +54,7 @@ import java.util.concurrent.RejectedExecutionException;
  * - Consulta DNSBL en segundo plano.
  * - Resultados visuales sin bombillas.
  * - Información del proveedor y zona DNSBL.
- * - Copiar, compartir y exportar informes TXT.
+ * - Copiar, exportar y limpiar informes TXT.
  *
  * Compatible con Java 8 y Android API 24+.
  */
@@ -63,10 +63,6 @@ public class ToolActivity extends AppCompatActivity {
     public static final String EXTRA_TOOL = "tool";
 
     private static final int MAX_CHARS = 250_000;
-
-    private static final int COLOR_RED = 0xFFE53935;
-    private static final int COLOR_GREEN = 0xFF16A34A;
-    private static final int COLOR_YELLOW = 0xFFF4B400;
 
     private static final int BG_RED = 0xFFFFE0E0;
     private static final int BG_GREEN = 0xFFE0F2E4;
@@ -352,7 +348,6 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        // Vuelca primero cualquier resultado que todavía esté pendiente.
         flush();
 
         final String result = tvOut.getText().toString();
@@ -379,7 +374,6 @@ public class ToolActivity extends AppCompatActivity {
         fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
         fullText.setLineSpacing(Ui.dp(this, 2), 1.0f);
 
-        // Obtiene el color real del tema, compatible con modo claro y oscuro.
         int textColor = MaterialColors.getColor(
                 this,
                 com.google.android.material.R.attr.colorOnSurface,
@@ -967,7 +961,7 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     /**
-     * Botones para copiar, exportar y compartir el informe.
+     * Botones para copiar, exportar y limpiar los resultados DNSBL.
      */
     private void addBlacklistActionButtons() {
 
@@ -981,9 +975,13 @@ public class ToolActivity extends AppCompatActivity {
 
         copy.setOnClickListener(v -> {
 
-            if (blacklistReport.isEmpty()) {
+            if (blacklistReport == null ||
+                    blacklistReport.trim().isEmpty()) {
+
                 Ui.toast(this, "Todavía no hay un informe disponible");
+
             } else {
+
                 Ui.copy(
                         this,
                         "Informe de listas negras",
@@ -993,30 +991,50 @@ public class ToolActivity extends AppCompatActivity {
         });
 
         MaterialButton export = new MaterialButton(this);
-        export.setText("Exportar TXT");
+        export.setText("Exportar");
 
         export.setOnClickListener(v -> exportBlacklistReport());
 
-        MaterialButton share = new MaterialButton(this);
-        share.setText("Compartir");
+        MaterialButton clear = new MaterialButton(this);
+        clear.setText("Limpiar");
 
-        share.setOnClickListener(v -> {
-
-            if (blacklistReport.isEmpty()) {
-                Ui.toast(this, "Todavía no hay un informe disponible");
-            } else {
-                shareReport(
-                        "Informe de listas negras DNSBL",
-                        blacklistReport
-                );
-            }
-        });
+        clear.setOnClickListener(v -> clearBlacklistResults());
 
         actions.addView(copy, createActionButtonParams());
         actions.addView(export, createActionButtonParams());
-        actions.addView(share, createActionButtonParams());
+        actions.addView(clear, createActionButtonParams());
 
         blacklistForm.addView(actions);
+    }
+
+    /**
+     * Limpia los resultados y el informe de listas negras.
+     * Conserva los campos IP/dominio y servidor DNS.
+     */
+    private void clearBlacklistResults() {
+
+        if (blacklistRunning) {
+            Ui.toast(
+                    this,
+                    "Espera a que termine la comprobación antes de limpiar."
+            );
+            return;
+        }
+
+        blacklistReport = "";
+        pendingExportContent = "";
+
+        if (blacklistResults != null) {
+            blacklistResults.removeAllViews();
+        }
+
+        if (tvBlacklistSummary != null) {
+            tvBlacklistSummary.setText(
+                    "Introduce una IP o dominio para consultar las listas negras."
+            );
+        }
+
+        Ui.toast(this, "Resultados de listas negras limpiados");
     }
 
     private LinearLayout.LayoutParams createActionButtonParams() {
