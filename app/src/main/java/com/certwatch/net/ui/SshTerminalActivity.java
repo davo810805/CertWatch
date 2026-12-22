@@ -2,33 +2,32 @@
 package com.certwatch.net.ui;
 
 import android.app.AlertDialog;
-import android.content.Context;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.jcraft.jsch.Channel;
 import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
 
-import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,21 +37,17 @@ public class SshTerminalActivity extends AppCompatActivity {
     private EditText etPort;
     private EditText etUsername;
     private EditText etPassword;
-    private EditText etCommand;
 
-    private TextView tvTerminal;
-    private ScrollView terminalScroll;
+    private SshTerminalView terminalView;
 
     private Button btnConnect;
     private Button btnDisconnect;
-    private Button btnSend;
 
     private LinearLayout connectionPanel;
     private LinearLayout terminalPanel;
 
     private volatile Session session;
     private volatile ChannelShell channel;
-    private volatile InputStream inputStream;
     private volatile OutputStream outputStream;
 
     private volatile boolean connected = false;
@@ -60,9 +55,11 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private Thread readerThread;
 
+    private final ExecutorService inputExecutor =
+            Executors.newSingleThreadExecutor();
+
     private static final int BLUE = Color.rgb(11, 95, 165);
     private static final int BACKGROUND = Color.rgb(18, 22, 28);
-    private static final int GREEN = Color.rgb(90, 220, 130);
     private static final int WHITE = Color.WHITE;
 
     @Override
@@ -112,6 +109,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 "Puerto SSH",
                 InputType.TYPE_CLASS_NUMBER
         );
+
         etPort.setText("22");
 
         etUsername = createInput(
@@ -131,12 +129,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         connectionPanel.addView(btnConnect);
 
         btnConnect.setOnClickListener(v -> connect());
-
-        btnDisconnect = createButton("Desconectar", Color.DKGRAY);
-        connectionPanel.addView(btnDisconnect);
-
-        btnDisconnect.setVisibility(View.GONE);
-        btnDisconnect.setOnClickListener(v -> disconnect());
     }
 
     private void createTerminalPanel(LinearLayout root) {
@@ -155,63 +147,58 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         root.addView(terminalPanel, panelParams);
 
-        terminalScroll = new ScrollView(this);
-        terminalScroll.setFillViewport(true);
-        terminalScroll.setBackgroundColor(Color.BLACK);
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout.LayoutParams scrollParams =
+        terminalPanel.addView(
+                toolbar,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(52)
+                )
+        );
+
+        TextView status = new TextView(this);
+        status.setText("Terminal SSH");
+        status.setTextColor(WHITE);
+        status.setTextSize(15);
+
+        toolbar.addView(
+                status,
+                new LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1
+                )
+        );
+
+        btnDisconnect = createButton("Desconectar", Color.DKGRAY);
+
+        LinearLayout.LayoutParams disconnectParams =
+                new LinearLayout.LayoutParams(
+                        dp(140),
+                        dp(44)
+                );
+
+        toolbar.addView(btnDisconnect, disconnectParams);
+
+        btnDisconnect.setOnClickListener(v -> disconnect());
+
+        terminalView = new SshTerminalView(this);
+
+        LinearLayout.LayoutParams terminalParams =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         0,
                         1
                 );
 
-        terminalPanel.addView(terminalScroll, scrollParams);
+        terminalPanel.addView(terminalView, terminalParams);
 
-        tvTerminal = new TextView(this);
-        tvTerminal.setTextColor(GREEN);
-        tvTerminal.setTextSize(13);
-        tvTerminal.setPadding(dp(10), dp(10), dp(10), dp(10));
-        tvTerminal.setTextIsSelectable(true);
-        tvTerminal.setTypeface(
-                android.graphics.Typeface.MONOSPACE
+        terminalView.setOnTerminalInputListener(
+                this::sendTerminalInput
         );
-
-        terminalScroll.addView(tvTerminal);
-
-        LinearLayout commandRow = new LinearLayout(this);
-        commandRow.setOrientation(LinearLayout.HORIZONTAL);
-        commandRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        terminalPanel.addView(commandRow);
-
-        etCommand = new EditText(this);
-        etCommand.setSingleLine(true);
-        etCommand.setTextColor(WHITE);
-        etCommand.setHintTextColor(Color.LTGRAY);
-        etCommand.setHint("Escribe un comando...");
-        etCommand.setTextSize(14);
-        etCommand.setInputType(
-                InputType.TYPE_CLASS_TEXT
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        );
-
-        LinearLayout.LayoutParams inputParams =
-                new LinearLayout.LayoutParams(0, dp(52), 1);
-
-        commandRow.addView(etCommand, inputParams);
-
-        btnSend = createButton("Enviar", BLUE);
-
-        LinearLayout.LayoutParams sendParams =
-                new LinearLayout.LayoutParams(
-                        dp(90),
-                        dp(48)
-                );
-
-        commandRow.addView(btnSend, sendParams);
-
-        btnSend.setOnClickListener(v -> sendCommand());
 
         terminalPanel.setVisibility(View.GONE);
     }
@@ -249,19 +236,10 @@ public class SshTerminalActivity extends AppCompatActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setTextColor(WHITE);
+
         button.setBackgroundTintList(
                 android.content.res.ColorStateList.valueOf(color)
         );
-
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        dp(48)
-                );
-
-        params.bottomMargin = dp(8);
-
-        button.setLayoutParams(params);
 
         return button;
     }
@@ -294,15 +272,20 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         btnConnect.setEnabled(false);
-        appendTerminal("Conectando con " + host + "...\n");
+
+        terminalView.clear();
+        terminalView.write("Conectando con " + host + "...\r\n");
 
         new Thread(() -> {
+
+            Session newSession = null;
+            ChannelShell newChannel = null;
 
             try {
 
                 JSch jsch = new JSch();
 
-                Session newSession = jsch.getSession(
+                newSession = jsch.getSession(
                         username,
                         host,
                         port
@@ -311,8 +294,12 @@ public class SshTerminalActivity extends AppCompatActivity {
                 newSession.setPassword(password);
 
                 Properties config = new Properties();
+
                 config.put("StrictHostKeyChecking", "ask");
-                config.put("PreferredAuthentications", "password,keyboard-interactive");
+                config.put(
+                        "PreferredAuthentications",
+                        "password,keyboard-interactive"
+                );
 
                 newSession.setConfig(config);
 
@@ -322,21 +309,26 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 newSession.connect(15000);
 
-                Channel newChannel = newSession.openChannel("shell");
+                newChannel = (ChannelShell)
+                        newSession.openChannel("shell");
 
-                ChannelShell shell = (ChannelShell) newChannel;
+                newChannel.setPty(true);
 
-                shell.setPty(true);
-                shell.setPtyType("xterm-256color", 120, 40, 0, 0);
+                newChannel.setPtyType(
+                        "xterm-256color",
+                        80,
+                        24,
+                        0,
+                        0
+                );
 
-                InputStream in = shell.getInputStream();
-                OutputStream out = shell.getOutputStream();
+                java.io.InputStream in = newChannel.getInputStream();
+                OutputStream out = newChannel.getOutputStream();
 
-                shell.connect(10000);
+                newChannel.connect(10000);
 
                 session = newSession;
-                channel = shell;
-                inputStream = in;
+                channel = newChannel;
                 outputStream = out;
 
                 connected = true;
@@ -346,62 +338,101 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     connectionPanel.setVisibility(View.GONE);
                     terminalPanel.setVisibility(View.VISIBLE);
-                    btnDisconnect.setVisibility(View.VISIBLE);
 
-                    appendTerminal(
-                            "\nConexión SSH establecida.\n"
-                    );
+                    terminalView.requestFocus();
+
+                    terminalView.post(() -> {
+
+                        ChannelShell current = channel;
+
+                        if (connected && current != null
+                                && current.isConnected()) {
+
+                            try {
+                                current.setPtySize(
+                                        terminalView.getTerminalColumns(),
+                                        terminalView.getTerminalRows(),
+                                        0,
+                                        0
+                                );
+                            } catch (Exception ignored) {
+                            }
+                        }
+
+                        terminalView.write(
+                                "\r\nConexión SSH establecida.\r\n"
+                        );
+                    });
                 });
 
-                startReader();
+                startReader(in);
 
             } catch (Exception e) {
+
+                if (newChannel != null) {
+                    try {
+                        newChannel.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (newSession != null) {
+                    try {
+                        newSession.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
 
                 closeConnection();
 
                 runOnUiThread(() -> {
-                    btnConnect.setEnabled(true);
-                    appendTerminal(
-                            "\nError SSH: " + e.getMessage() + "\n"
-                    );
+
+                    if (!isFinishing() && !isDestroyed()) {
+                        btnConnect.setEnabled(true);
+
+                        terminalView.write(
+                                "\r\nError SSH: "
+                                        + errorMessage(e)
+                                        + "\r\n"
+                        );
+                    }
                 });
+
             }
 
         }, "CertWatch-SSH-Connect").start();
     }
 
-    private void startReader() {
+    private void startReader(java.io.InputStream input) {
 
         readerThread = new Thread(() -> {
 
-            byte[] buffer = new byte[4096];
+            char[] buffer = new char[4096];
 
-            try {
+            try (Reader reader = new InputStreamReader(
+                    input,
+                    StandardCharsets.UTF_8
+            )) {
 
                 int count;
 
-                while (reading
-                        && inputStream != null
-                        && (count = inputStream.read(buffer)) != -1) {
+                while (reading && (count = reader.read(buffer)) != -1) {
 
-                    final String output = new String(
-                            buffer,
-                            0,
-                            count,
-                            StandardCharsets.UTF_8
-                    );
+                    final String output =
+                            new String(buffer, 0, count);
 
-                    runOnUiThread(() -> appendTerminal(output));
+                    if (!isFinishing() && !isDestroyed()) {
+                        terminalView.write(output);
+                    }
                 }
 
             } catch (Exception e) {
 
-                if (reading) {
-                    runOnUiThread(() ->
-                            appendTerminal(
-                                    "\nConexión interrumpida: "
-                                            + e.getMessage() + "\n"
-                            )
+                if (reading && !isFinishing() && !isDestroyed()) {
+                    terminalView.write(
+                            "\r\nConexión interrumpida: "
+                                    + errorMessage(e)
+                                    + "\r\n"
                     );
                 }
 
@@ -409,8 +440,14 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 if (reading) {
                     runOnUiThread(() -> {
-                        appendTerminal("\nSesión SSH finalizada.\n");
-                        disconnect();
+
+                        if (!isFinishing() && !isDestroyed()) {
+                            terminalView.write(
+                                    "\r\nSesión SSH finalizada.\r\n"
+                            );
+
+                            disconnect();
+                        }
                     });
                 }
             }
@@ -420,64 +457,58 @@ public class SshTerminalActivity extends AppCompatActivity {
         readerThread.start();
     }
 
-    private void sendCommand() {
+    private void sendTerminalInput(String text) {
 
-        if (!connected || outputStream == null) {
+        if (!connected || text == null || text.isEmpty()) {
             return;
         }
 
-        String command = etCommand.getText().toString();
+        inputExecutor.execute(() -> {
 
-        if (command.trim().isEmpty()) {
-            return;
-        }
+            OutputStream out = outputStream;
 
-        try {
+            if (!connected || out == null) {
+                return;
+            }
 
-            outputStream.write(
-                    (command + "\n").getBytes(StandardCharsets.UTF_8)
-            );
+            try {
 
-            outputStream.flush();
+                synchronized (out) {
 
-            etCommand.setText("");
+                    out.write(
+                            text.getBytes(StandardCharsets.UTF_8)
+                    );
 
-        } catch (Exception e) {
+                    out.flush();
+                }
 
-            appendTerminal(
-                    "\nError enviando comando: "
-                            + e.getMessage() + "\n"
-            );
-        }
-    }
+            } catch (Exception e) {
 
-    private void appendTerminal(String text) {
-
-        if (tvTerminal == null) {
-            return;
-        }
-
-        tvTerminal.append(text);
-
-        terminalScroll.post(() ->
-                terminalScroll.fullScroll(View.FOCUS_DOWN)
-        );
+                if (connected && !isFinishing() && !isDestroyed()) {
+                    runOnUiThread(() ->
+                            terminalView.write(
+                                    "\r\nError enviando datos: "
+                                            + errorMessage(e)
+                                            + "\r\n"
+                            )
+                    );
+                }
+            }
+        });
     }
 
     private void disconnect() {
 
-        reading = false;
-        connected = false;
-
         closeConnection();
+
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
 
         connectionPanel.setVisibility(View.VISIBLE);
         terminalPanel.setVisibility(View.GONE);
 
-        btnDisconnect.setVisibility(View.GONE);
         btnConnect.setEnabled(true);
-
-        appendTerminal("\nDesconectado.\n");
     }
 
     private void closeConnection() {
@@ -490,8 +521,6 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         channel = null;
         session = null;
-
-        inputStream = null;
         outputStream = null;
 
         if (currentChannel != null) {
@@ -509,6 +538,17 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
     }
 
+    private String errorMessage(Exception e) {
+
+        String message = e.getMessage();
+
+        if (message == null || message.trim().isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+
+        return message;
+    }
+
     private void showMessage(String message) {
 
         new AlertDialog.Builder(this)
@@ -518,6 +558,7 @@ public class SshTerminalActivity extends AppCompatActivity {
     }
 
     private int dp(int value) {
+
         return (int) (
                 value * getResources()
                         .getDisplayMetrics().density + 0.5f
@@ -526,13 +567,17 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+
         closeConnection();
+
+        inputExecutor.shutdownNow();
+
         super.onDestroy();
     }
 
     /**
-     * Gestiona la confirmación de la clave del servidor SSH.
-     * La conexión no continúa si el usuario rechaza la clave.
+     * Gestiona la autenticación y la confirmación
+     * de la identidad del servidor SSH.
      */
     private class SshUserInfo implements UserInfo {
 
@@ -589,10 +634,13 @@ public class SshTerminalActivity extends AppCompatActivity {
             });
 
             try {
+
                 if (!latch.await(60, TimeUnit.SECONDS)) {
                     return false;
                 }
+
             } catch (InterruptedException e) {
+
                 Thread.currentThread().interrupt();
                 return false;
             }
@@ -602,9 +650,12 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         @Override
         public void showMessage(String message) {
-            runOnUiThread(() ->
-                    SshTerminalActivity.this.showMessage(message)
-            );
+
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    SshTerminalActivity.this.showMessage(message);
+                }
+            });
         }
     }
 }
