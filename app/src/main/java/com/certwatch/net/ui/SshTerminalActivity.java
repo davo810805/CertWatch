@@ -1,526 +1,278 @@
 
 package com.certwatch.net.ui;
 
-import android.content.Context;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.view.WindowManager;
-import android.view.inputmethod.InputMethodManager;
+import android.text.InputType;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-
-import com.jcraft.jsch.ChannelShell;
-import com.jcraft.jsch.JSch;
-import com.jcraft.jsch.Session;
-import com.jcraft.jsch.UserInfo;
-import com.jcraft.jsch.UIKeyboardInteractive;
-
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Properties;
 
 public class SshTerminalActivity extends AppCompatActivity {
 
-    private SshTerminalView terminal;
+    private static final String TERMUX_PACKAGE = "com.termux";
+    private static final String TERMUX_SERVICE =
+            "com.termux.app.RunCommandService";
+    private static final String TERMUX_ACTION =
+            "com.termux.RUN_COMMAND";
 
-    private final StringBuilder localInput = new StringBuilder();
+    private static final String TERMUX_SSH_PATH =
+            "/data/data/com.termux/files/usr/bin/ssh";
 
-    private volatile Session session;
-    private volatile ChannelShell channel;
-    private volatile InputStream sshInput;
-    private volatile OutputStream sshOutput;
+    private static final String TERMUX_HOME =
+            "/data/data/com.termux/files/home";
 
-    private volatile boolean connected = false;
-    private volatile boolean awaitingPassword = false;
-
-    private String username;
-    private String host;
-    private int port = 22;
-
-    private int terminalColumns = 80;
-    private int terminalRows = 24;
+    private EditText serverField;
+    private EditText portField;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+        String userHost =
+                getIntent().getStringExtra("ssh_user_host");
+
+        int port = getIntent().getIntExtra("ssh_port", 22);
+
+        if (userHost != null && !userHost.trim().isEmpty()) {
+            launchTermux(userHost.trim(), port);
+        } else {
+            showConnectionDialog();
+        }
+    }
+
+    private void showConnectionDialog() {
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        int padding = dp(20);
+        layout.setPadding(padding, dp(8), padding, 0);
+
+        TextView description = new TextView(this);
+        description.setText(
+                "Introduce el usuario y servidor. " +
+                "Termux solicitará la contraseña."
         );
 
-        terminal = new SshTerminalView(this);
-        setContentView(terminal);
+        layout.addView(description);
 
-        terminal.setOnTerminalInputListener(this::processInput);
+        serverField = new EditText(this);
+        serverField.setSingleLine(true);
+        serverField.setHint("usuario@servidor");
+        serverField.setInputType(
+                InputType.TYPE_CLASS_TEXT |
+                InputType.TYPE_TEXT_VARIATION_URI
+        );
 
-        terminal.setOnTerminalSizeChangedListener((columns, rows) -> {
-            terminalColumns = columns;
-            terminalRows = rows;
-
-            ChannelShell current = channel;
-
-            if (connected && current != null && current.isConnected()) {
-                try {
-                    current.setPtySize(
-                            columns,
-                            rows,
-                            columns * 8,
-                            rows * 16
-                    );
-                } catch (Exception ignored) {
-                }
-            }
-        });
-
-        terminal.write("CertWatch SSH Terminal\r\n");
-        terminal.write("----------------------\r\n");
-        terminal.write("Escribe: ssh usuario@servidor -p 22\r\n\r\n");
-
-        terminal.post(() -> {
-            terminal.requestFocus();
-
-            InputMethodManager imm =
-                    (InputMethodManager) getSystemService(
-                            Context.INPUT_METHOD_SERVICE
-                    );
-
-            if (imm != null) {
-                imm.showSoftInput(
-                        terminal,
-                        InputMethodManager.SHOW_IMPLICIT
-                );
-            }
-        });
-    }
-
-    private void processInput(String data) {
-
-        if (data == null || data.isEmpty()) {
-            return;
-        }
-
-        if (connected) {
-            sendRemote(data);
-            return;
-        }
-
-        for (int i = 0; i < data.length(); i++) {
-
-            char c = data.charAt(i);
-
-            if (awaitingPassword) {
-                processPasswordCharacter(c);
-            } else {
-                processLocalCharacter(c);
-            }
-        }
-    }
-
-    private void processLocalCharacter(char c) {
-
-        if (c == '\r' || c == '\n') {
-            terminal.write("\r\n");
-            executeLocalCommand();
-            return;
-        }
-
-        if (c == '\b' || c == 127) {
-
-            if (localInput.length() > 0) {
-                localInput.deleteCharAt(localInput.length() - 1);
-                terminal.write("\b \b");
-            }
-
-            return;
-        }
-
-        if (Character.isISOControl(c)) {
-            return;
-        }
-
-        localInput.append(c);
-        terminal.write(String.valueOf(c));
-    }
-
-    private void processPasswordCharacter(char c) {
-
-        if (c == '\r' || c == '\n') {
-
-            String password = localInput.toString();
-            localInput.setLength(0);
-
-            awaitingPassword = false;
-
-            terminal.write("\r\nConectando...\r\n");
-
-            connectInBackground(password);
-            return;
-        }
-
-        if (c == '\b' || c == 127) {
-
-            if (localInput.length() > 0) {
-                localInput.deleteCharAt(localInput.length() - 1);
-            }
-
-            return;
-        }
-
-        if (!Character.isISOControl(c)) {
-            localInput.append(c);
-        }
-    }
-
-    private void executeLocalCommand() {
-
-        String command = localInput.toString().trim();
-        localInput.setLength(0);
-
-        if (command.isEmpty()) {
-            return;
-        }
-
-        if (command.equalsIgnoreCase("clear")) {
-            terminal.clear();
-            return;
-        }
-
-        if (command.equalsIgnoreCase("exit")) {
-            disconnect();
-            terminal.write("Sesión cerrada.\r\n");
-            return;
-        }
-
-        if (command.equalsIgnoreCase("help")) {
-            terminal.write("Comandos disponibles:\r\n");
-            terminal.write("ssh usuario@servidor -p 22\r\n");
-            terminal.write("clear\r\n");
-            terminal.write("exit\r\n");
-            return;
-        }
-
-        if (command.startsWith("ssh ")) {
-            parseSshCommand(command.substring(4).trim());
-            return;
-        }
-
-        terminal.write("Comando no reconocido.\r\n");
-        terminal.write("Escribe help para ver los comandos.\r\n");
-    }
-
-    private void parseSshCommand(String arguments) {
-
-        String[] parts = arguments.split("\\s+");
-
-        if (parts.length == 0 || !parts[0].contains("@")) {
-            terminal.write("Uso: ssh usuario@servidor -p 22\r\n");
-            return;
-        }
-
-        String[] userHost = parts[0].split("@", 2);
-
-        if (userHost.length != 2
-                || userHost[0].isEmpty()
-                || userHost[1].isEmpty()) {
-
-            terminal.write("Usuario o servidor incorrecto.\r\n");
-            return;
-        }
-
-        username = userHost[0];
-        host = userHost[1];
-        port = 22;
-
-        for (int i = 1; i < parts.length; i++) {
-
-            if (parts[i].equals("-p")) {
-
-                if (i + 1 >= parts.length) {
-                    terminal.write("Falta indicar el puerto.\r\n");
-                    return;
-                }
-
-                try {
-                    port = Integer.parseInt(parts[++i]);
-
-                    if (port < 1 || port > 65535) {
-                        throw new NumberFormatException();
-                    }
-
-                } catch (NumberFormatException e) {
-                    terminal.write("Puerto incorrecto.\r\n");
-                    return;
-                }
-            }
-        }
-
-        terminal.write(username + "@" + host + "'s password: ");
-        awaitingPassword = true;
-    }
-
-    private void connectInBackground(final String password) {
-
-        new Thread(() -> {
-
-            Session newSession = null;
-            ChannelShell newChannel = null;
-
-            try {
-
-                JSch jsch = new JSch();
-
-                // No se cargan identidades ni archivos de autenticación.
-                newSession = jsch.getSession(username, host, port);
-
-                Properties config = new Properties();
-
-                // Únicamente contraseña y autenticación interactiva.
-                config.put(
-                        "PreferredAuthentications",
-                        "keyboard-interactive,password"
+        LinearLayout.LayoutParams fieldParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
                 );
 
-                // No se comprueba ni almacena la identidad del servidor.
-                config.put(
-                        "StrictHostKeyChecking",
-                        "no"
-                );
+        fieldParams.topMargin = dp(12);
 
-                newSession.setConfig(config);
-                newSession.setPassword(password);
-                newSession.setUserInfo(new PasswordUserInfo(password));
+        layout.addView(serverField, fieldParams);
 
-                newSession.connect(15000);
+        portField = new EditText(this);
+        portField.setSingleLine(true);
+        portField.setHint("Puerto");
+        portField.setText("22");
+        portField.setInputType(InputType.TYPE_CLASS_NUMBER);
 
-                newChannel = (ChannelShell)
-                        newSession.openChannel("shell");
+        layout.addView(portField, fieldParams);
 
-                newChannel.setPty(true);
-                newChannel.setPtyType("xterm-256color");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Conectar por SSH con Termux")
+                .setView(layout)
+                .setNegativeButton(
+                        "Cancelar",
+                        (d, which) -> finish()
+                )
+                .setPositiveButton("Conectar", null)
+                .create();
 
-                newChannel.setPtySize(
-                        terminalColumns,
-                        terminalRows,
-                        terminalColumns * 8,
-                        terminalRows * 16
-                );
+        dialog.setOnShowListener(ignored ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(v -> {
 
-                InputStream input = newChannel.getInputStream();
-                OutputStream output = newChannel.getOutputStream();
+                            String userHost =
+                                    serverField.getText()
+                                            .toString().trim();
 
-                newChannel.connect(10000);
+                            String portText =
+                                    portField.getText()
+                                            .toString().trim();
 
-                session = newSession;
-                channel = newChannel;
-                sshInput = input;
-                sshOutput = output;
+                            if (!isValidUserHost(userHost)) {
+                                serverField.setError(
+                                        "Usa usuario@servidor"
+                                );
+                                return;
+                            }
 
-                connected = true;
+                            int port;
 
-                runOnUiThread(() ->
-                        terminal.write("\r\nConectado correctamente.\r\n")
-                );
+                            try {
+                                port = Integer.parseInt(portText);
 
-                startReader();
+                                if (port < 1 || port > 65535) {
+                                    throw new NumberFormatException();
+                                }
 
-            } catch (Exception e) {
+                            } catch (NumberFormatException e) {
+                                portField.setError(
+                                        "Puerto inválido (1-65535)"
+                                );
+                                return;
+                            }
 
-                connected = false;
+                            dialog.dismiss();
+                            launchTermux(userHost, port);
+                        })
+        );
 
-                if (newChannel != null) {
-                    newChannel.disconnect();
-                }
-
-                if (newSession != null) {
-                    newSession.disconnect();
-                }
-
-                session = null;
-                channel = null;
-                sshInput = null;
-                sshOutput = null;
-
-                runOnUiThread(() -> {
-                    terminal.write("\r\nError SSH: ");
-                    terminal.write(
-                            e.getMessage() == null
-                                    ? "Error de conexión"
-                                    : e.getMessage()
-                    );
-                    terminal.write("\r\n");
-                });
-            }
-
-        }).start();
+        dialog.show();
     }
 
-    private static class PasswordUserInfo
-            implements UserInfo, UIKeyboardInteractive {
+    private boolean isValidUserHost(String value) {
 
-        private final String password;
-
-        PasswordUserInfo(String password) {
-            this.password = password;
-        }
-
-        @Override
-        public String getPassword() {
-            return password;
-        }
-
-        @Override
-        public String getPassphrase() {
-            return null;
-        }
-
-        @Override
-        public boolean promptPassword(String message) {
-            return true;
-        }
-
-        @Override
-        public boolean promptPassphrase(String message) {
+        if (value.isEmpty()
+                || value.contains(" ")
+                || !value.contains("@")) {
             return false;
         }
 
-        @Override
-        public boolean promptYesNo(String message) {
-            return false;
-        }
+        int separator = value.indexOf('@');
 
-        @Override
-        public void showMessage(String message) {
-        }
-
-        @Override
-        public String[] promptKeyboardInteractive(
-                String destination,
-                String name,
-                String instruction,
-                String[] prompts,
-                boolean[] echo
-        ) {
-
-            if (prompts == null || prompts.length == 0) {
-                return null;
-            }
-
-            String[] answers = new String[prompts.length];
-
-            for (int i = 0; i < prompts.length; i++) {
-
-                String prompt = prompts[i].toLowerCase();
-
-                if (prompt.contains("password")
-                        || prompt.contains("contraseña")) {
-
-                    answers[i] = password;
-
-                } else {
-                    return null;
-                }
-            }
-
-            return answers;
-        }
+        return separator > 0
+                && separator < value.length() - 1
+                && value.indexOf('@', separator + 1) == -1;
     }
 
-    private void startReader() {
+    private void launchTermux(String userHost, int port) {
 
-        Thread reader = new Thread(() -> {
+        Intent command = new Intent(TERMUX_ACTION);
 
-            byte[] buffer = new byte[8192];
+        command.setComponent(
+                new ComponentName(
+                        TERMUX_PACKAGE,
+                        TERMUX_SERVICE
+                )
+        );
 
-            try {
+        command.putExtra(
+                "com.termux.RUN_COMMAND_PATH",
+                TERMUX_SSH_PATH
+        );
 
-                int count;
-
-                while (connected
-                        && sshInput != null
-                        && (count = sshInput.read(buffer)) != -1) {
-
-                    String received = new String(
-                            buffer,
-                            0,
-                            count,
-                            StandardCharsets.UTF_8
-                    );
-
-                    runOnUiThread(() -> terminal.write(received));
+        command.putExtra(
+                "com.termux.RUN_COMMAND_ARGUMENTS",
+                new String[]{
+                        "-p",
+                        String.valueOf(port),
+                        userHost
                 }
+        );
 
-            } catch (Exception e) {
+        command.putExtra(
+                "com.termux.RUN_COMMAND_WORKDIR",
+                TERMUX_HOME
+        );
 
-                if (connected) {
-                    runOnUiThread(() ->
-                            terminal.write(
-                                    "\r\nConexión SSH interrumpida.\r\n"
-                            )
-                    );
-                }
+        command.putExtra(
+                "com.termux.RUN_COMMAND_BACKGROUND",
+                false
+        );
 
-            } finally {
-                connected = false;
-            }
-        });
-
-        reader.setDaemon(true);
-        reader.start();
-    }
-
-    private void sendRemote(String data) {
-
-        if (!connected || sshOutput == null) {
-            return;
-        }
+        command.putExtra(
+                "com.termux.RUN_COMMAND_SESSION_ACTION",
+                "0"
+        );
 
         try {
 
-            synchronized (this) {
-                sshOutput.write(
-                        data.getBytes(StandardCharsets.UTF_8)
-                );
-                sshOutput.flush();
-            }
+            startService(command);
+            finish();
+
+        } catch (SecurityException e) {
+
+            showSetupError(
+                    "Android no ha concedido a CertWatch " +
+                    "el permiso para ejecutar comandos en Termux. " +
+                    "Concede el permiso correspondiente."
+            );
 
         } catch (Exception e) {
 
-            runOnUiThread(() ->
-                    terminal.write("\r\nError enviando datos SSH.\r\n")
+            if (!isTermuxInstalled()) {
+
+                showSetupError(
+                        "No se encuentra Termux. " +
+                        "Instálalo y vuelve a intentarlo."
+                );
+
+            } else {
+
+                showSetupError(
+                        "No se pudo abrir Termux. Comprueba que " +
+                        "allow-external-apps esté activado " +
+                        "en termux.properties. Detalle: "
+                        + safeMessage(e)
+                );
+            }
+        }
+    }
+
+    private boolean isTermuxInstalled() {
+
+        try {
+            getPackageManager().getPackageInfo(
+                    TERMUX_PACKAGE,
+                    PackageManager.GET_ACTIVITIES
             );
+
+            return true;
+
+        } catch (Exception ignored) {
+            return false;
         }
     }
 
-    private void disconnect() {
+    private void showSetupError(String message) {
 
-        connected = false;
-        awaitingPassword = false;
-
-        try {
-            if (channel != null) {
-                channel.disconnect();
-            }
-        } catch (Exception ignored) {
-        }
-
-        try {
-            if (session != null) {
-                session.disconnect();
-            }
-        } catch (Exception ignored) {
-        }
-
-        channel = null;
-        session = null;
-        sshInput = null;
-        sshOutput = null;
-
-        localInput.setLength(0);
+        new AlertDialog.Builder(this)
+                .setTitle("No se pudo iniciar Termux")
+                .setMessage(message)
+                .setPositiveButton(
+                        "Aceptar",
+                        (dialog, which) -> finish()
+                )
+                .setOnCancelListener(dialog -> finish())
+                .show();
     }
 
-    @Override
-    protected void onDestroy() {
-        disconnect();
-        super.onDestroy();
+    private String safeMessage(Exception e) {
+
+        String message = e.getMessage();
+
+        return message == null || message.trim().isEmpty()
+                ? e.getClass().getSimpleName()
+                : message;
+    }
+
+    private int dp(int value) {
+
+        return Math.round(
+                value * getResources()
+                        .getDisplayMetrics().density
+        );
     }
 }
