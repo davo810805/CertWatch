@@ -1,14 +1,12 @@
 
 package com.certwatch.net.ui;
 
-import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -45,11 +43,14 @@ public class SshTerminalActivity extends AppCompatActivity {
     private volatile boolean destroyed;
 
     private boolean updatingScreen;
+    private boolean awaitingPassword;
+
     private int changeStart;
     private int changeBefore;
     private int changeCount;
 
     private final StringBuilder pendingCommand = new StringBuilder();
+    private final StringBuilder pendingPassword = new StringBuilder();
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
@@ -105,10 +106,11 @@ public class SshTerminalActivity extends AppCompatActivity {
                 android.text.InputType.TYPE_CLASS_TEXT
                         | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                         | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_AUTO_CORRECT
         );
         terminal.setImeOptions(
-                EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                        | EditorInfo.IME_FLAG_NO_ENTER_ACTION
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        | android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
         );
 
         scrollView.addView(terminal);
@@ -165,9 +167,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                     restoreScreen();
 
                     if (connected) {
-                        sendRemote(
-                                inserted.replace("\n", "\r")
-                        );
+                        sendRemote(inserted.replace("\n", "\r"));
                     } else {
                         processLocalInput(inserted);
                     }
@@ -178,8 +178,10 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     if (connected) {
                         sendRemote(repeat("\u007f", changeBefore));
+                    } else if (awaitingPassword) {
+                        deleteCharacters(pendingPassword, changeBefore);
                     } else {
-                        deletePendingCharacters(changeBefore);
+                        deleteCharacters(pendingCommand, changeBefore);
                     }
                 }
             }
@@ -262,14 +264,14 @@ public class SshTerminalActivity extends AppCompatActivity {
             return false;
         });
 
-        terminal.requestFocus();
-
         writeLine("CERTWATCH SSH");
         writeLine("Consola directa");
         writeLine("----------------------------------------");
         writeLine("Conecta con:");
         writeLine("ssh usuario@servidor -p 22");
         writeLine("");
+
+        terminal.requestFocus();
     }
 
     private void showLastConnection() {
@@ -285,8 +287,6 @@ public class SshTerminalActivity extends AppCompatActivity {
             writeLine("Último servidor: "
                     + user + "@" + host + " -p " + port);
         }
-
-        terminal.requestFocus();
     }
 
     private void processLocalInput(String input) {
@@ -298,6 +298,37 @@ public class SshTerminalActivity extends AppCompatActivity {
         for (int i = 0; i < input.length(); i++) {
 
             char character = input.charAt(i);
+
+            if (awaitingPassword) {
+
+                if (character == '\n' || character == '\r') {
+
+                    String password = pendingPassword.toString();
+                    pendingPassword.setLength(0);
+                    awaitingPassword = false;
+
+                    writeLine("");
+
+                    if (password.isEmpty()) {
+                        writeLine("Contraseña vacía.");
+                        return;
+                    }
+
+                    connectInBackground(
+                            pendingHost,
+                            pendingUsername,
+                            pendingPort,
+                            password
+                    );
+
+                } else if (character >= 32) {
+
+                    // No se muestra ni se imprime la contraseña.
+                    pendingPassword.append(character);
+                }
+
+                continue;
+            }
 
             if (character == '\n' || character == '\r') {
 
@@ -342,6 +373,10 @@ public class SshTerminalActivity extends AppCompatActivity {
         writeLine("No conectado. Escribe:");
         writeLine("ssh usuario@servidor -p 22");
     }
+
+    private String pendingHost;
+    private String pendingUsername;
+    private int pendingPort = 22;
 
     private void parseConnectionCommand(String command) {
 
@@ -408,7 +443,9 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         connecting = true;
 
-        writeLine("Conectando con " + host + "...");
+        pendingHost = host;
+        pendingUsername = username;
+        pendingPort = port;
 
         getSharedPreferences(PREFS, MODE_PRIVATE)
                 .edit()
@@ -417,51 +454,11 @@ public class SshTerminalActivity extends AppCompatActivity {
                 .putInt("port", port)
                 .apply();
 
-        requestPassword(host, username, port);
-    }
+        writeLine("Contraseña:");
+        awaitingPassword = true;
+        pendingPassword.setLength(0);
 
-    private void requestPassword(
-            String host,
-            String username,
-            int port
-    ) {
-
-        EditText passwordInput = new EditText(this);
-        passwordInput.setSingleLine(true);
-        passwordInput.setHint("Contraseña SSH");
-        passwordInput.setInputType(
-                android.text.InputType.TYPE_CLASS_TEXT
-                        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        );
-
-        new AlertDialog.Builder(this)
-                .setTitle("Contraseña SSH")
-                .setMessage(username + "@" + host)
-                .setView(passwordInput)
-                .setCancelable(false)
-                .setPositiveButton("Conectar", (dialog, which) -> {
-
-                    String password =
-                            passwordInput.getText().toString();
-
-                    if (password.isEmpty()) {
-                        connecting = false;
-                        writeLine("Contraseña vacía.");
-                        return;
-                    }
-
-                    connectInBackground(
-                            host,
-                            username,
-                            port,
-                            password
-                    );
-                })
-                .setNegativeButton("Cancelar", (dialog, which) -> {
-                    connecting = false;
-                    writeLine("Conexión cancelada.");
-                })
-                .show();
+        terminal.requestFocus();
     }
 
     private void connectInBackground(
@@ -470,6 +467,8 @@ public class SshTerminalActivity extends AppCompatActivity {
             int port,
             String password
     ) {
+
+        writeLine("Conectando con " + host + "...");
 
         executor.execute(() -> {
 
@@ -489,10 +488,8 @@ public class SshTerminalActivity extends AppCompatActivity {
                 Properties config = new Properties();
 
                 // Autenticación mediante contraseña.
-                // No se añade ni se carga ninguna identidad SSH.
+                // No se carga ni registra ninguna llave.
                 config.put("PreferredAuthentications", "password");
-
-                // Acepta la huella del servidor sin mostrar confirmación.
                 config.put("StrictHostKeyChecking", "no");
 
                 newSession.setConfig(config);
@@ -524,7 +521,6 @@ public class SshTerminalActivity extends AppCompatActivity {
                 connecting = false;
 
                 runOnUiThread(() -> {
-                    writeLine("");
                     writeLine("Conexión SSH establecida.");
                     writeLine("----------------------------------------");
                     terminal.requestFocus();
@@ -669,14 +665,17 @@ public class SshTerminalActivity extends AppCompatActivity {
         });
     }
 
-    private void deletePendingCharacters(int count) {
+    private void deleteCharacters(
+            StringBuilder builder,
+            int count
+    ) {
 
-        int remove = Math.min(count, pendingCommand.length());
+        int remove = Math.min(count, builder.length());
 
         if (remove > 0) {
-            pendingCommand.delete(
-                    pendingCommand.length() - remove,
-                    pendingCommand.length()
+            builder.delete(
+                    builder.length() - remove,
+                    builder.length()
             );
         }
     }
@@ -685,7 +684,6 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         updatingScreen = true;
 
-        terminal.setText(terminal.getText().toString());
         terminal.setSelection(terminal.length());
 
         updatingScreen = false;
@@ -754,6 +752,9 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         connected = false;
         connecting = false;
+        awaitingPassword = false;
+
+        pendingPassword.setLength(0);
 
         ChannelShell currentChannel = channel;
         Session currentSession = session;
