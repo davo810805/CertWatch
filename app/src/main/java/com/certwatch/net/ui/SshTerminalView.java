@@ -36,12 +36,16 @@ public class SshTerminalView extends View {
         boolean bold;
     }
 
+    private static final int MAX_SCROLLBACK_LINES = 2000;
+    private static final int TOUCH_SLOP_DP = 12;
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint backgroundPaint = new Paint();
     private final Rect textBounds = new Rect();
 
     private final List<Cell[]> screen = new ArrayList<>();
     private final List<Cell[]> alternateScreen = new ArrayList<>();
+    private final List<Cell[]> scrollback = new ArrayList<>();
 
     private OnTerminalInputListener inputListener;
     private OnTerminalSizeChangedListener sizeChangedListener;
@@ -79,6 +83,15 @@ public class SshTerminalView extends View {
     private float characterWidth;
     private float characterHeight;
     private float textSize = 16f;
+
+    // Cero significa que se muestra la salida actual.
+    private int scrollOffset;
+
+    // Control de desplazamiento táctil.
+    private float touchDownY;
+    private float lastTouchY;
+    private float accumulatedTouch;
+    private boolean touchMoved;
 
     private final StringBuilder escapeBuffer = new StringBuilder();
 
@@ -169,6 +182,7 @@ public class SshTerminalView extends View {
         });
     }
 
+    // Limpia la pantalla actual, pero conserva el historial.
     public void clear() {
         post(() -> {
             resetScreen();
@@ -395,6 +409,11 @@ public class SshTerminalView extends View {
     private void resetTerminal() {
         alternateMode = false;
         alternateScreen.clear();
+
+        // Un reinicio completo del terminal también reinicia el historial.
+        scrollback.clear();
+        scrollOffset = 0;
+
         resetScreen();
         invalidate();
     }
@@ -685,8 +704,35 @@ public class SshTerminalView extends View {
                 return;
             }
 
+            // Solo se guarda historial al desplazar toda la pantalla
+            // principal. No se guarda la pantalla alternativa ni
+            // los desplazamientos de regiones parciales.
+            if (!alternateMode
+                    && scrollTop == 0
+                    && scrollBottom == rows - 1) {
+
+                addToScrollback(screen.get(scrollTop));
+            }
+
             screen.remove(scrollTop);
             screen.add(scrollBottom, createEmptyLine());
+        }
+    }
+
+    private void addToScrollback(Cell[] line) {
+        scrollback.add(copyLine(line));
+
+        if (scrollback.size() > MAX_SCROLLBACK_LINES) {
+            scrollback.remove(0);
+        }
+
+        // Si el usuario está leyendo el historial, mantenemos
+        // visible la misma zona mientras llegan nuevas líneas.
+        if (scrollOffset > 0) {
+            scrollOffset = Math.min(
+                    scrollOffset + 1,
+                    scrollback.size()
+            );
         }
     }
 
@@ -784,7 +830,9 @@ public class SshTerminalView extends View {
         Cell[] copy = new Cell[columns];
 
         for (int i = 0; i < columns; i++) {
-            copy[i] = copyCell(original[i]);
+            copy[i] = i < original.length
+                    ? copyCell(original[i])
+                    : new Cell();
         }
 
         return copy;
@@ -846,6 +894,13 @@ public class SshTerminalView extends View {
             );
         }
 
+        // El historial conserva todas sus filas al cambiar el tamaño.
+        List<Cell[]> resizedScrollback = resizeBuffer(
+                scrollback,
+                newColumns,
+                scrollback.size()
+        );
+
         screen.clear();
         screen.addAll(resizedScreen);
 
@@ -853,6 +908,9 @@ public class SshTerminalView extends View {
             alternateScreen.clear();
             alternateScreen.addAll(resizedAlternate);
         }
+
+        scrollback.clear();
+        scrollback.addAll(resizedScrollback);
 
         columns = newColumns;
         rows = newRows;
@@ -877,6 +935,8 @@ public class SshTerminalView extends View {
             scrollBottom = rows - 1;
         }
 
+        scrollOffset = Math.min(scrollOffset, scrollback.size());
+
         invalidate();
 
         if (sizeChangedListener != null) {
@@ -893,6 +953,7 @@ public class SshTerminalView extends View {
     }
 
     private void clearDisplay(int mode) {
+        // J2 y J3 limpian la pantalla visible, pero no el historial.
         if (mode == 2 || mode == 3) {
             for (int i = 0; i < rows; i++) {
                 screen.set(i, createEmptyLine());
@@ -957,7 +1018,7 @@ public class SshTerminalView extends View {
     }
 
     // ---------------------------------------------------------
-    // SISTEMA DE COLORES ANSI
+    // COLORES ANSI, 256 COLORES Y RGB
     // ---------------------------------------------------------
 
     private void applyColors(String[] values) {
@@ -997,7 +1058,6 @@ public class SshTerminalView extends View {
                 background = Color.BLACK;
 
             } else if (code == 38 || code == 48) {
-
                 boolean foregroundColor = code == 38;
 
                 if (i + 1 >= values.length) {
@@ -1006,9 +1066,7 @@ public class SshTerminalView extends View {
 
                 int colorMode = parseColorNumber(values[i + 1], -1);
 
-                // ANSI 256 colores: 38;5;n o 48;5;n
                 if (colorMode == 5 && i + 2 < values.length) {
-
                     int colorIndex =
                             parseColorNumber(values[i + 2], -1);
 
@@ -1024,9 +1082,7 @@ public class SshTerminalView extends View {
 
                     i += 2;
 
-                // RGB de 24 bits: 38;2;r;g;b o 48;2;r;g;b
                 } else if (colorMode == 2 && i + 4 < values.length) {
-
                     int red = parseColorNumber(values[i + 2], -1);
                     int green = parseColorNumber(values[i + 3], -1);
                     int blue = parseColorNumber(values[i + 4], -1);
@@ -1070,7 +1126,6 @@ public class SshTerminalView extends View {
             return palette[index];
         }
 
-        // Cubo de colores xterm: índices 16 a 231.
         if (index <= 231) {
             int value = index - 16;
 
@@ -1089,7 +1144,6 @@ public class SshTerminalView extends View {
             );
         }
 
-        // Escala de grises xterm: índices 232 a 255.
         int gray = 8 + (index - 232) * 10;
 
         return Color.rgb(gray, gray, gray);
@@ -1102,7 +1156,68 @@ public class SshTerminalView extends View {
     }
 
     // ---------------------------------------------------------
-    // DIBUJADO DEL TERMINAL
+    // HISTORIAL Y DESPLAZAMIENTO
+    // ---------------------------------------------------------
+
+    private void scrollHistory(int lines) {
+        if (alternateMode || lines == 0) {
+            return;
+        }
+
+        int maximum = scrollback.size();
+
+        scrollOffset = Math.max(
+                0,
+                Math.min(maximum, scrollOffset + lines)
+        );
+
+        invalidate();
+    }
+
+    private Cell[] getVisibleLine(int screenRow) {
+        if (alternateMode || scrollOffset == 0) {
+            return screen.get(screenRow);
+        }
+
+        int totalLines = scrollback.size() + rows;
+
+        int start = Math.max(
+                0,
+                totalLines - rows - scrollOffset
+        );
+
+        int index = start + screenRow;
+
+        if (index < scrollback.size()) {
+            return scrollback.get(index);
+        }
+
+        int liveIndex = index - scrollback.size();
+
+        if (liveIndex >= 0 && liveIndex < screen.size()) {
+            return screen.get(liveIndex);
+        }
+
+        return createEmptyLine();
+    }
+
+    private void scrollByTouch(float distance) {
+        if (characterHeight <= 0) {
+            return;
+        }
+
+        accumulatedTouch += distance;
+
+        int lines = (int) (accumulatedTouch / characterHeight);
+
+        if (lines != 0) {
+            scrollHistory(lines);
+            accumulatedTouch -= lines * characterHeight;
+        }
+    }
+
+    // ---------------------------------------------------------
+    // DIBUJADO
     // ---------------------------------------------------------
 
     @Override
@@ -1116,7 +1231,7 @@ public class SshTerminalView extends View {
         }
 
         for (int y = 0; y < rows; y++) {
-            Cell[] line = screen.get(y);
+            Cell[] line = getVisibleLine(y);
 
             for (int x = 0; x < columns; x++) {
                 Cell cell = line[x];
@@ -1152,7 +1267,11 @@ public class SshTerminalView extends View {
 
         paint.setFakeBoldText(false);
 
-        if (cursorVisible && isFocused()) {
+        // El cursor solo aparece cuando se muestra la pantalla actual.
+        if (scrollOffset == 0
+                && cursorVisible
+                && isFocused()) {
+
             paint.setColor(Color.WHITE);
 
             float left = cursorX * characterWidth;
@@ -1194,25 +1313,72 @@ public class SshTerminalView extends View {
         resizeTerminal(newColumns, newRows);
     }
 
+    // ---------------------------------------------------------
+    // CONTROL TÁCTIL
+    // ---------------------------------------------------------
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            requestFocus();
+        switch (event.getAction()) {
+            case MotionEvent.ACTION_DOWN:
+                touchDownY = event.getY();
+                lastTouchY = touchDownY;
+                accumulatedTouch = 0;
+                touchMoved = false;
 
-            InputMethodManager imm =
-                    (InputMethodManager) getContext()
-                            .getSystemService(Context.INPUT_METHOD_SERVICE);
+                requestFocus();
+                return true;
 
-            if (imm != null) {
-                imm.showSoftInput(
-                        this,
-                        InputMethodManager.SHOW_IMPLICIT
-                );
-            }
+            case MotionEvent.ACTION_MOVE:
+                float currentY = event.getY();
 
-            return true;
+                if (Math.abs(currentY - touchDownY)
+                        > TOUCH_SLOP_DP * getResources()
+                        .getDisplayMetrics().density) {
+
+                    touchMoved = true;
+                }
+
+                if (touchMoved) {
+                    float distance = lastTouchY - currentY;
+                    scrollByTouch(distance);
+                }
+
+                lastTouchY = currentY;
+                return true;
+
+            case MotionEvent.ACTION_UP:
+                if (!touchMoved) {
+                    // Un toque abre el teclado.
+                    InputMethodManager imm =
+                            (InputMethodManager) getContext()
+                                    .getSystemService(
+                                            Context.INPUT_METHOD_SERVICE
+                                    );
+
+                    if (imm != null) {
+                        imm.showSoftInput(
+                                this,
+                                InputMethodManager.SHOW_IMPLICIT
+                        );
+                    }
+                }
+
+                performClick();
+                return true;
+
+            case MotionEvent.ACTION_CANCEL:
+                accumulatedTouch = 0;
+                return true;
+
+            default:
+                return true;
         }
+    }
 
+    @Override
+    public boolean performClick() {
+        super.performClick();
         return true;
     }
 
