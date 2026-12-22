@@ -371,12 +371,14 @@ public class SshTerminalView extends View {
                 escapeBuffer.append(c);
                 executeCsi(escapeBuffer.toString());
                 finishEscape();
+
             } else if (c >= 0x20 && c <= 0x3F) {
                 escapeBuffer.append(c);
 
                 if (escapeBuffer.length() > 128) {
                     finishEscape();
                 }
+
             } else {
                 finishEscape();
             }
@@ -942,6 +944,7 @@ public class SshTerminalView extends View {
     private void sendStatusReport(int mode) {
         if (mode == 5) {
             sendInput("\u001B[0n");
+
         } else if (mode == 6) {
             sendInput(
                     "\u001B["
@@ -953,6 +956,10 @@ public class SshTerminalView extends View {
         }
     }
 
+    // ---------------------------------------------------------
+    // SISTEMA DE COLORES ANSI
+    // ---------------------------------------------------------
+
     private void applyColors(String[] values) {
         if (values.length == 0) {
             resetColors();
@@ -960,15 +967,7 @@ public class SshTerminalView extends View {
         }
 
         for (int i = 0; i < values.length; i++) {
-            int code;
-
-            try {
-                code = values[i].isEmpty()
-                        ? 0
-                        : Integer.parseInt(values[i]);
-            } catch (NumberFormatException e) {
-                continue;
-            }
+            int code = parseColorNumber(values[i], 0);
 
             if (code == 0) {
                 resetColors();
@@ -997,26 +996,103 @@ public class SshTerminalView extends View {
             } else if (code == 49) {
                 background = Color.BLACK;
 
-            } else if ((code == 38 || code == 48)
-                    && i + 2 < values.length
-                    && "5".equals(values[i + 1])) {
+            } else if (code == 38 || code == 48) {
 
-                try {
-                    int colorIndex = Integer.parseInt(values[i + 2]);
+                boolean foregroundColor = code == 38;
 
-                    if (colorIndex >= 0 && colorIndex <= 15) {
-                        if (code == 38) {
-                            foreground = palette[colorIndex];
+                if (i + 1 >= values.length) {
+                    continue;
+                }
+
+                int colorMode = parseColorNumber(values[i + 1], -1);
+
+                // ANSI 256 colores: 38;5;n o 48;5;n
+                if (colorMode == 5 && i + 2 < values.length) {
+
+                    int colorIndex =
+                            parseColorNumber(values[i + 2], -1);
+
+                    if (colorIndex >= 0 && colorIndex <= 255) {
+                        int color = get256Color(colorIndex);
+
+                        if (foregroundColor) {
+                            foreground = color;
                         } else {
-                            background = palette[colorIndex];
+                            background = color;
                         }
                     }
 
                     i += 2;
-                } catch (NumberFormatException ignored) {
+
+                // RGB de 24 bits: 38;2;r;g;b o 48;2;r;g;b
+                } else if (colorMode == 2 && i + 4 < values.length) {
+
+                    int red = parseColorNumber(values[i + 2], -1);
+                    int green = parseColorNumber(values[i + 3], -1);
+                    int blue = parseColorNumber(values[i + 4], -1);
+
+                    if (isValidRgb(red, green, blue)) {
+                        int color = Color.rgb(red, green, blue);
+
+                        if (foregroundColor) {
+                            foreground = color;
+                        } else {
+                            background = color;
+                        }
+                    }
+
+                    i += 4;
                 }
             }
         }
+    }
+
+    private int parseColorNumber(String value, int fallback) {
+        if (value == null || value.isEmpty()) {
+            return fallback;
+        }
+
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private boolean isValidRgb(int red, int green, int blue) {
+        return red >= 0 && red <= 255
+                && green >= 0 && green <= 255
+                && blue >= 0 && blue <= 255;
+    }
+
+    private int get256Color(int index) {
+        if (index < 16) {
+            return palette[index];
+        }
+
+        // Cubo de colores xterm: índices 16 a 231.
+        if (index <= 231) {
+            int value = index - 16;
+
+            int redIndex = value / 36;
+            int greenIndex = (value % 36) / 6;
+            int blueIndex = value % 6;
+
+            int[] levels = {
+                    0, 95, 135, 175, 215, 255
+            };
+
+            return Color.rgb(
+                    levels[redIndex],
+                    levels[greenIndex],
+                    levels[blueIndex]
+            );
+        }
+
+        // Escala de grises xterm: índices 232 a 255.
+        int gray = 8 + (index - 232) * 10;
+
+        return Color.rgb(gray, gray, gray);
     }
 
     private void resetColors() {
@@ -1024,6 +1100,10 @@ public class SshTerminalView extends View {
         background = Color.BLACK;
         bold = false;
     }
+
+    // ---------------------------------------------------------
+    // DIBUJADO DEL TERMINAL
+    // ---------------------------------------------------------
 
     @Override
     protected void onDraw(Canvas canvas) {
