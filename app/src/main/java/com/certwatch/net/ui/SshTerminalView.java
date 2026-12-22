@@ -30,16 +30,20 @@ public class SshTerminalView extends View {
     }
 
     private static class Cell {
-        char value = ' ';
+        String value = " ";
         int foreground = Color.rgb(220, 220, 220);
         int background = Color.BLACK;
         boolean bold;
+
+        // Una celda puede ocupar una o dos columnas.
+        int width = 1;
+
+        // La segunda columna de un carácter ancho.
+        boolean continuation;
     }
 
     private static final int MAX_SCROLLBACK_LINES = 2000;
 
-    // Controles de cadenas ANSI:
-    // 1 OSC, 2 DCS, 3 APC, 4 PM, 5 SOS.
     private static final int STRING_NONE = 0;
     private static final int STRING_OSC = 1;
     private static final int STRING_DCS = 2;
@@ -89,26 +93,22 @@ public class SshTerminalView extends View {
     private boolean csiMode;
     private boolean escapeIntermediate;
 
-    // Modos de terminal DEC.
     private boolean applicationCursorMode;
     private boolean autoWrapMode = true;
     private boolean originMode;
 
-    // El ajuste de línea se produce al recibir el siguiente carácter.
     private boolean pendingWrap;
 
-    // Procesamiento de cadenas OSC/DCS/APC/PM/SOS.
     private int stringControlMode = STRING_NONE;
     private boolean stringEscapePending;
 
-    // 0 = vista en vivo; valores mayores = líneas anteriores.
     private int scrollOffset;
 
-    // Gestos táctiles.
     private float touchDownY;
     private float lastTouchY;
     private float touchRemainder;
     private boolean touchMoved;
+
     private static final float TOUCH_THRESHOLD = 12f;
 
     private float characterWidth;
@@ -116,6 +116,10 @@ public class SshTerminalView extends View {
     private float textSize = 16f;
 
     private final StringBuilder escapeBuffer = new StringBuilder();
+
+    // Conserva un sustituto alto si el siguiente bloque recibido
+    // contiene la segunda mitad del carácter Unicode.
+    private char pendingHighSurrogate;
 
     private final int[] palette = {
             Color.BLACK,
@@ -255,6 +259,8 @@ public class SshTerminalView extends View {
         stringControlMode = STRING_NONE;
         stringEscapePending = false;
 
+        pendingHighSurrogate = 0;
+
         escapeBuffer.setLength(0);
     }
 
@@ -268,10 +274,12 @@ public class SshTerminalView extends View {
         return line;
     }
 
+    // ---------------------------------------------------------
+    // PROCESAMIENTO DE CARACTERES Y UNICODE
+    // ---------------------------------------------------------
+
     private void processCharacter(char c) {
 
-        // Si estamos dentro de una cadena de control,
-        // ignoramos su contenido hasta recibir su terminador.
         if (stringControlMode != STRING_NONE) {
             processStringControl(c);
             return;
@@ -279,6 +287,34 @@ public class SshTerminalView extends View {
 
         if (escapeMode) {
             processEscape(c);
+            return;
+        }
+
+        // Completa pares sustitutos recibidos en bloques separados.
+        if (pendingHighSurrogate != 0) {
+            if (Character.isLowSurrogate(c)) {
+                int codePoint = Character.toCodePoint(
+                        pendingHighSurrogate,
+                        c
+                );
+
+                pendingHighSurrogate = 0;
+                putCodePoint(codePoint);
+                return;
+
+            } else {
+                putCodePoint(0xFFFD);
+                pendingHighSurrogate = 0;
+            }
+        }
+
+        if (Character.isHighSurrogate(c)) {
+            pendingHighSurrogate = c;
+            return;
+        }
+
+        if (Character.isLowSurrogate(c)) {
+            putCodePoint(0xFFFD);
             return;
         }
 
@@ -320,46 +356,152 @@ public class SshTerminalView extends View {
 
             default:
                 if (c >= 32 && c != 127) {
-                    putCharacter(c);
+                    putCodePoint(c);
                 }
         }
     }
 
-    private void processStringControl(char c) {
+    private void putCodePoint(int codePoint) {
 
-        // OSC también puede terminar con BEL.
-        if (stringControlMode == STRING_OSC && c == '\u0007') {
-            finishStringControl();
+        if (codePoint < 0 || codePoint > 0x10FFFF) {
+            codePoint = 0xFFFD;
+        }
+
+        String value = new String(
+                Character.toChars(codePoint)
+        );
+
+        int width = getCharacterWidth(codePoint);
+
+        // Caracteres combinados: no ocupan una columna propia.
+        if (width == 0) {
+            appendCombiningCharacter(value);
             return;
         }
 
-        // ST = ESC \
-        if (stringEscapePending) {
-            if (c == '\\') {
-                finishStringControl();
-                return;
-            }
-
-            // Si aparece otro ESC, seguimos esperando ST.
-            if (c == '\u001B') {
-                stringEscapePending = true;
-                return;
-            }
-
-            stringEscapePending = false;
+        // Secuencias con ZWJ: intenta mantener el símbolo unido.
+        if (isJoinerContinuation(codePoint)) {
+            appendCombiningCharacter(value);
+            return;
         }
 
-        if (c == '\u001B') {
-            stringEscapePending = true;
+        putPrintableCharacter(value, width);
+    }
+
+    private int getCharacterWidth(int codePoint) {
+
+        int type = Character.getType(codePoint);
+
+        if (type == Character.NON_SPACING_MARK
+                || type == Character.COMBINING_SPACING_MARK
+                || type == Character.ENCLOSING_MARK) {
+            return 0;
+        }
+
+        // Zero Width Joiner y Zero Width Non-Joiner.
+        if (codePoint == 0x200D || codePoint == 0x200C) {
+            return 0;
+        }
+
+        // Selectores de variación.
+        if (codePoint >= 0xFE00 && codePoint <= 0xFE0F) {
+            return 0;
+        }
+
+        if (codePoint >= 0xE0100 && codePoint <= 0xE01EF) {
+            return 0;
+        }
+
+        // Modificadores de tono de piel.
+        if (codePoint >= 0x1F3FB && codePoint <= 0x1F3FF) {
+            return 0;
+        }
+
+        return isWideCodePoint(codePoint) ? 2 : 1;
+    }
+
+    private boolean isWideCodePoint(int c) {
+
+        return
+                // Hangul Jamo.
+                (c >= 0x1100 && c <= 0x115F)
+
+                // Ángulos y símbolos CJK.
+                || c == 0x2329
+                || c == 0x232A
+
+                // CJK y caracteres de ancho completo.
+                || (c >= 0x2E80 && c <= 0xA4CF)
+                || (c >= 0xAC00 && c <= 0xD7A3)
+                || (c >= 0xF900 && c <= 0xFAFF)
+                || (c >= 0xFE10 && c <= 0xFE19)
+                || (c >= 0xFE30 && c <= 0xFE6F)
+                || (c >= 0xFF00 && c <= 0xFF60)
+                || (c >= 0xFFE0 && c <= 0xFFE6)
+
+                // Caracteres suplementarios CJK.
+                || (c >= 0x20000 && c <= 0x3FFFD)
+
+                // Símbolos y emojis habituales.
+                || (c >= 0x1F000 && c <= 0x1FAFF)
+
+                // Símbolos adicionales de presentación ancha.
+                || (c >= 0x2600 && c <= 0x27BF);
+    }
+
+    private boolean isJoinerContinuation(int codePoint) {
+        if (codePoint == 0x200D) {
+            return true;
+        }
+
+        if (codePoint >= 0x1F3FB && codePoint <= 0x1F3FF) {
+            return true;
+        }
+
+        return codePoint >= 0xFE00 && codePoint <= 0xFE0F;
+    }
+
+    private void appendCombiningCharacter(String value) {
+
+        int x;
+
+        if (pendingWrap) {
+            x = columns - 1;
+        } else {
+            x = cursorX - 1;
+        }
+
+        if (x < 0 && cursorY > 0) {
+            Cell[] previousLine = screen.get(cursorY - 1);
+
+            x = columns - 1;
+
+            while (x >= 0 && previousLine[x].continuation) {
+                x--;
+            }
+
+            if (x >= 0) {
+                previousLine[x].value += value;
+                return;
+            }
+        }
+
+        if (x < 0 || x >= columns) {
+            return;
+        }
+
+        Cell[] line = screen.get(cursorY);
+
+        while (x > 0 && line[x].continuation) {
+            x--;
+        }
+
+        if (line[x] != null && !line[x].value.equals(" ")) {
+            line[x].value += value;
         }
     }
 
-    private void finishStringControl() {
-        stringControlMode = STRING_NONE;
-        stringEscapePending = false;
-    }
-
-    private void putCharacter(char c) {
+    private void putPrintableCharacter(String value, int width) {
 
         if (pendingWrap) {
             if (autoWrapMode) {
@@ -372,17 +514,134 @@ public class SshTerminalView extends View {
 
         cursorX = Math.max(0, Math.min(columns - 1, cursorX));
 
-        Cell cell = screen.get(cursorY)[cursorX];
+        // Un carácter de dos columnas no debe quedar cortado
+        // en el extremo derecho de la pantalla.
+        if (width == 2 && cursorX == columns - 1) {
+            if (autoWrapMode) {
+                cursorX = 0;
+                lineFeed();
+            } else {
+                value = "\uFFFD";
+                width = 1;
+            }
+        }
 
-        cell.value = c;
+        Cell[] line = screen.get(cursorY);
+
+        clearWideCharacterAt(line, cursorX);
+
+        if (width == 2) {
+            clearWideCharacterAt(line, cursorX + 1);
+        }
+
+        Cell cell = line[cursorX];
+
+        cell.value = value;
         cell.foreground = foreground;
         cell.background = background;
         cell.bold = bold;
+        cell.width = width;
+        cell.continuation = false;
 
-        if (cursorX == columns - 1) {
+        if (width == 2) {
+            Cell next = new Cell();
+
+            next.value = "";
+            next.foreground = foreground;
+            next.background = background;
+            next.bold = bold;
+            next.width = 0;
+            next.continuation = true;
+
+            line[cursorX + 1] = next;
+        }
+
+        int nextX = cursorX + width;
+
+        if (nextX >= columns) {
+            cursorX = columns - 1;
             pendingWrap = autoWrapMode;
         } else {
-            cursorX++;
+            cursorX = nextX;
+        }
+    }
+
+    private void clearWideCharacterAt(Cell[] line, int x) {
+
+        if (x < 0 || x >= line.length) {
+            return;
+        }
+
+        Cell cell = line[x];
+
+        if (cell == null) {
+            line[x] = new Cell();
+            return;
+        }
+
+        if (cell.continuation) {
+            if (x > 0) {
+                line[x - 1] = new Cell();
+            }
+
+            line[x] = new Cell();
+
+        } else if (cell.width == 2) {
+            line[x] = new Cell();
+
+            if (x + 1 < line.length) {
+                line[x + 1] = new Cell();
+            }
+        }
+    }
+
+    private void normalizeLine(Cell[] line) {
+
+        for (int x = 0; x < line.length; x++) {
+
+            Cell cell = line[x];
+
+            if (cell == null) {
+                line[x] = new Cell();
+                continue;
+            }
+
+            if (cell.continuation) {
+                if (x == 0
+                        || line[x - 1] == null
+                        || line[x - 1].width != 2
+                        || line[x - 1].continuation) {
+                    line[x] = new Cell();
+                }
+
+                continue;
+            }
+
+            if (cell.width == 2) {
+                if (x + 1 >= line.length) {
+                    line[x] = new Cell();
+                    continue;
+                }
+
+                Cell next = line[x + 1];
+
+                if (next == null || !next.continuation) {
+                    Cell continuation = new Cell();
+
+                    continuation.value = "";
+                    continuation.foreground = cell.foreground;
+                    continuation.background = cell.background;
+                    continuation.bold = cell.bold;
+                    continuation.width = 0;
+                    continuation.continuation = true;
+
+                    line[x + 1] = continuation;
+                }
+
+                x++;
+            } else {
+                cell.width = 1;
+            }
         }
     }
 
@@ -402,6 +661,41 @@ public class SshTerminalView extends View {
         }
 
         pendingWrap = false;
+    }
+
+    // ---------------------------------------------------------
+    // SECUENCIAS DE ESCAPE
+    // ---------------------------------------------------------
+
+    private void processStringControl(char c) {
+
+        if (stringControlMode == STRING_OSC && c == '\u0007') {
+            finishStringControl();
+            return;
+        }
+
+        if (stringEscapePending) {
+            if (c == '\\') {
+                finishStringControl();
+                return;
+            }
+
+            if (c == '\u001B') {
+                stringEscapePending = true;
+                return;
+            }
+
+            stringEscapePending = false;
+        }
+
+        if (c == '\u001B') {
+            stringEscapePending = true;
+        }
+    }
+
+    private void finishStringControl() {
+        stringControlMode = STRING_NONE;
+        stringEscapePending = false;
     }
 
     private void processEscape(char c) {
@@ -535,6 +829,10 @@ public class SshTerminalView extends View {
         invalidate();
     }
 
+    // ---------------------------------------------------------
+    // COMANDOS CSI
+    // ---------------------------------------------------------
+
     private void executeCsi(String sequence) {
         if (sequence.isEmpty()) {
             return;
@@ -562,19 +860,13 @@ public class SshTerminalView extends View {
 
         switch (command) {
             case 'A':
-                cursorY = Math.max(
-                        verticalMinimum,
-                        cursorY - first
-                );
+                cursorY = Math.max(verticalMinimum, cursorY - first);
                 pendingWrap = false;
                 break;
 
             case 'B':
             case 'e':
-                cursorY = Math.min(
-                        verticalMaximum,
-                        cursorY + first
-                );
+                cursorY = Math.min(verticalMaximum, cursorY + first);
                 pendingWrap = false;
                 break;
 
@@ -590,19 +882,13 @@ public class SshTerminalView extends View {
                 break;
 
             case 'E':
-                cursorY = Math.min(
-                        verticalMaximum,
-                        cursorY + first
-                );
+                cursorY = Math.min(verticalMaximum, cursorY + first);
                 cursorX = 0;
                 pendingWrap = false;
                 break;
 
             case 'F':
-                cursorY = Math.max(
-                        verticalMinimum,
-                        cursorY - first
-                );
+                cursorY = Math.max(verticalMinimum, cursorY - first);
                 cursorX = 0;
                 pendingWrap = false;
                 break;
@@ -625,11 +911,7 @@ public class SshTerminalView extends View {
                     );
                 }
 
-                cursorX = Math.max(
-                        0,
-                        Math.min(columns - 1, cursorX)
-                );
-
+                cursorX = Math.max(0, Math.min(columns - 1, cursorX));
                 pendingWrap = false;
                 break;
 
@@ -899,6 +1181,10 @@ public class SshTerminalView extends View {
         pendingWrap = false;
     }
 
+    // ---------------------------------------------------------
+    // DESPLAZAMIENTO Y EDICIÓN DE LÍNEAS
+    // ---------------------------------------------------------
+
     private void scrollRegionUp(int count) {
         count = Math.max(1, Math.min(count, rows));
 
@@ -1002,6 +1288,8 @@ public class SshTerminalView extends View {
         for (int x = cursorX; x < cursorX + count; x++) {
             line[x] = new Cell();
         }
+
+        normalizeLine(line);
     }
 
     private void deleteCharacters(int count) {
@@ -1016,6 +1304,8 @@ public class SshTerminalView extends View {
         for (int x = columns - count; x < columns; x++) {
             line[x] = new Cell();
         }
+
+        normalizeLine(line);
     }
 
     private void eraseCharacters(int count) {
@@ -1024,8 +1314,10 @@ public class SshTerminalView extends View {
         count = Math.max(1, Math.min(count, columns - cursorX));
 
         for (int x = cursorX; x < cursorX + count; x++) {
-            line[x] = new Cell();
+            clearWideCharacterAt(line, x);
         }
+
+        normalizeLine(line);
     }
 
     private Cell copyCell(Cell source) {
@@ -1035,6 +1327,8 @@ public class SshTerminalView extends View {
         cell.foreground = source.foreground;
         cell.background = source.background;
         cell.bold = source.bold;
+        cell.width = source.width;
+        cell.continuation = source.continuation;
 
         return cell;
     }
@@ -1050,6 +1344,7 @@ public class SshTerminalView extends View {
             }
         }
 
+        normalizeLine(copy);
         return copy;
     }
 
@@ -1068,20 +1363,13 @@ public class SshTerminalView extends View {
                         && x < original.get(y).length
                         && original.get(y)[x] != null) {
 
-                    Cell source = original.get(y)[x];
-
-                    Cell cell = new Cell();
-                    cell.value = source.value;
-                    cell.foreground = source.foreground;
-                    cell.background = source.background;
-                    cell.bold = source.bold;
-
-                    line[x] = cell;
+                    line[x] = copyCell(original.get(y)[x]);
                 } else {
                     line[x] = new Cell();
                 }
             }
 
+            normalizeLine(line);
             resized.add(line);
         }
 
@@ -1105,11 +1393,16 @@ public class SshTerminalView extends View {
                 }
             }
 
+            normalizeLine(line);
             resized.add(line);
         }
 
         return resized;
     }
+
+    // ---------------------------------------------------------
+    // REDIMENSIONAMIENTO
+    // ---------------------------------------------------------
 
     private void resizeTerminal(int newColumns, int newRows) {
         if (newColumns < 1 || newRows < 1) {
@@ -1169,6 +1462,8 @@ public class SshTerminalView extends View {
             scrollTop = 0;
             scrollBottom = rows - 1;
         }
+
+        pendingWrap = false;
 
         clampCursor();
         clampScrollOffset();
@@ -1239,6 +1534,10 @@ public class SshTerminalView extends View {
         return createEmptyLine();
     }
 
+    // ---------------------------------------------------------
+    // BORRADO DE PANTALLA
+    // ---------------------------------------------------------
+
     private void clearDisplay(int mode) {
         if (mode == 2 || mode == 3) {
             for (int i = 0; i < rows; i++) {
@@ -1284,8 +1583,10 @@ public class SshTerminalView extends View {
         }
 
         for (int i = start; i <= end; i++) {
-            line[i] = new Cell();
+            clearWideCharacterAt(line, i);
         }
+
+        normalizeLine(line);
     }
 
     private void sendStatusReport(int mode) {
@@ -1462,6 +1763,10 @@ public class SshTerminalView extends View {
             for (int x = 0; x < columns; x++) {
                 Cell cell = line[x];
 
+                if (cell == null) {
+                    continue;
+                }
+
                 float left = x * characterWidth;
                 float top = y * characterHeight;
 
@@ -1477,12 +1782,18 @@ public class SshTerminalView extends View {
                     );
                 }
 
-                if (cell.value != ' ') {
+                // Las celdas de continuación solo dibujan
+                // su fondo. El carácter se dibuja una sola vez.
+                if (cell.continuation) {
+                    continue;
+                }
+
+                if (!cell.value.equals(" ")) {
                     paint.setColor(cell.foreground);
                     paint.setFakeBoldText(cell.bold);
 
                     canvas.drawText(
-                            String.valueOf(cell.value),
+                            cell.value,
                             left,
                             top + textSize,
                             paint
@@ -1618,6 +1929,10 @@ public class SshTerminalView extends View {
             );
         }
     }
+
+    // ---------------------------------------------------------
+    // TECLADO E IME
+    // ---------------------------------------------------------
 
     @Override
     public boolean onCheckIsTextEditor() {
@@ -1830,7 +2145,7 @@ public class SshTerminalView extends View {
                     }
 
                 } else if (unicode != 0) {
-                    value = String.valueOf((char) unicode);
+                    value = new String(Character.toChars(unicode));
                 }
 
                 break;
