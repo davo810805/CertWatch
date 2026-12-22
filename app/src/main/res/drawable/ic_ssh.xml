@@ -6,12 +6,10 @@
     android:viewportWidth="48"
     android:viewportHeight="48">
 
-    <!-- Fondo negro -->
     <path
         android:fillColor="#000000"
         android:pathData="M8,5 L40,5 Q43,5 43,8 L43,40 Q43,43 40,43 L8,43 Q5,43 5,40 L5,8 Q5,5 8,5 Z" />
 
-    <!-- Símbolo SSH blanco -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M12,15 L14.2,12.8 L23.4,22 L14.2,31.2 L12,29 L19,22 Z" />
