@@ -11,6 +11,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,6 +23,7 @@ import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -39,7 +41,6 @@ import com.google.android.material.textfield.TextInputLayout;
 
 import android.graphics.drawable.GradientDrawable;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -246,6 +247,26 @@ public class ToolActivity extends AppCompatActivity {
         progress = findViewById(R.id.progress);
         btnRun = findViewById(R.id.btnRun);
 
+        // Permite abrir el resultado completo al tocar el texto,
+        // el área de resultados o el mensaje de ayuda.
+        View resultHint = findViewById(R.id.tvResultHint);
+
+        View.OnClickListener openResult =
+                v -> showFullOutputDialog();
+
+        if (tvOut != null) {
+            tvOut.setOnClickListener(openResult);
+        }
+
+        if (scroll != null) {
+            scroll.setOnClickListener(openResult);
+        }
+
+        if (resultHint != null) {
+            resultHint.setOnClickListener(openResult);
+            resultHint.setClickable(true);
+        }
+
         LinearLayout form = findViewById(R.id.form);
 
         if (form != null) {
@@ -323,6 +344,91 @@ public class ToolActivity extends AppCompatActivity {
                 }
             });
         }
+    }
+
+    /**
+     * Muestra todo el resultado en una ventana independiente.
+     */
+    private void showFullOutputDialog() {
+
+        if (tvOut == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        String result = tvOut.getText().toString();
+
+        if (result.trim().isEmpty()
+                || "Los resultados aparecerán aquí.".equals(result.trim())) {
+
+            Ui.toast(this, "Todavía no hay resultados para mostrar");
+            return;
+        }
+
+        ScrollView dialogScroll = new ScrollView(this);
+        dialogScroll.setFillViewport(true);
+        dialogScroll.setVerticalScrollBarEnabled(true);
+        dialogScroll.setHorizontalScrollBarEnabled(false);
+
+        TextView fullText = new TextView(this);
+
+        fullText.setText(result);
+        fullText.setTextSize(14);
+        fullText.setTextIsSelectable(true);
+        fullText.setGravity(Gravity.START);
+        fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
+
+        TypedValue textColor = new TypedValue();
+
+        if (getTheme().resolveAttribute(
+                android.R.attr.textColorPrimary,
+                textColor,
+                true
+        )) {
+            fullText.setTextColor(textColor.data);
+        } else {
+            fullText.setTextColor(Color.BLACK);
+        }
+
+        fullText.setPadding(
+                Ui.dp(this, 16),
+                Ui.dp(this, 16),
+                Ui.dp(this, 16),
+                Ui.dp(this, 16)
+        );
+
+        dialogScroll.addView(
+                fullText,
+                new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        int maxHeight = (int) (
+                getResources().getDisplayMetrics().heightPixels * 0.70f
+        );
+
+        dialogScroll.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        maxHeight
+                )
+        );
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Resultado completo")
+                .setView(dialogScroll)
+                .setNeutralButton("Copiar", (d, which) ->
+                        Ui.copy(
+                                this,
+                                tool.title(),
+                                result
+                        )
+                )
+                .setPositiveButton("Cerrar", null)
+                .create();
+
+        dialog.show();
     }
 
     private View buildField(Field field) {
