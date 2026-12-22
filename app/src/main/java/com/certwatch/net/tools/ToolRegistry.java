@@ -8,15 +8,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Lista ordenada de todas las herramientas de red disponibles.
- */
 public final class ToolRegistry {
 
     private static final List<NetTool> ALL;
 
     static {
-
         List<NetTool> tools = new ArrayList<>();
 
         tools.add(new IpCalcTool());
@@ -29,21 +25,22 @@ public final class ToolRegistry {
         tools.add(new PingTool());
         tools.add(new TracerouteTool());
         tools.add(new TelnetTool());
+
+        // Nueva herramienta: Consola SSH
+        tools.add(new SshTool());
+
         tools.add(new NmapTool());
         tools.add(new ConvertTool());
         tools.add(new WhoisTool());
-
-        // Nueva herramienta de diagnóstico de correo.
         tools.add(new EmailRelayTool());
 
-        // Comprobar identificadores y evitar duplicados.
         Set<String> ids = new HashSet<>();
 
         for (NetTool tool : tools) {
 
             if (tool == null) {
                 throw new IllegalStateException(
-                        "El registro contiene una herramienta nula."
+                        "La lista de herramientas contiene un elemento nulo."
                 );
             }
 
@@ -51,13 +48,13 @@ public final class ToolRegistry {
 
             if (id == null || id.trim().isEmpty()) {
                 throw new IllegalStateException(
-                        "Una herramienta tiene un identificador vacío."
+                        "Existe una herramienta sin identificador válido."
                 );
             }
 
-            id = id.trim().toLowerCase(Locale.ROOT);
+            String normalized = id.trim().toLowerCase(Locale.ROOT);
 
-            if (!ids.add(id)) {
+            if (!ids.add(normalized)) {
                 throw new IllegalStateException(
                         "Identificador de herramienta duplicado: " + id
                 );
@@ -68,34 +65,24 @@ public final class ToolRegistry {
     }
 
     private ToolRegistry() {
-        // Evita instanciar esta clase.
     }
 
-    /**
-     * Devuelve todas las herramientas en su orden original.
-     */
     public static List<NetTool> all() {
         return ALL;
     }
 
-    /**
-     * Busca una herramienta mediante su identificador.
-     * Devuelve null si no existe.
-     */
     public static NetTool byId(String id) {
 
         if (id == null || id.trim().isEmpty()) {
             return null;
         }
 
-        String searchId =
-                id.trim().toLowerCase(Locale.ROOT);
+        String normalized = id.trim().toLowerCase(Locale.ROOT);
 
         for (NetTool tool : ALL) {
 
             if (tool.id().trim().toLowerCase(Locale.ROOT)
-                    .equals(searchId)) {
-
+                    .equals(normalized)) {
                 return tool;
             }
         }
