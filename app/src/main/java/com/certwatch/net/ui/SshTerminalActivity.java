@@ -4,14 +4,14 @@ package com.certwatch.net.ui;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -33,20 +33,23 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private static final String PREFS = "ssh_terminal_prefs";
 
-    private LinearLayout root;
-    private TextView output;
-    private EditText commandInput;
+    private EditText terminal;
     private ScrollView scrollView;
-    private Button sendButton;
-    private Button disconnectButton;
 
     private volatile Session session;
     private volatile ChannelShell channel;
     private volatile OutputStream outputStream;
 
-    private volatile boolean connected = false;
-    private volatile boolean connecting = false;
-    private volatile boolean destroyed = false;
+    private volatile boolean connected;
+    private volatile boolean connecting;
+    private volatile boolean destroyed;
+
+    private boolean updatingScreen;
+    private int changeStart;
+    private int changeBefore;
+    private int changeCount;
+
+    private final StringBuilder pendingCommand = new StringBuilder();
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
@@ -54,129 +57,219 @@ public class SshTerminalActivity extends AppCompatActivity {
     private Thread readerThread;
 
     private static final int GREEN = Color.rgb(80, 220, 120);
-    private static final int WHITE = Color.WHITE;
-    private static final int BLACK = Color.rgb(10, 12, 14);
+    private static final int BLACK = Color.rgb(8, 10, 12);
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         createConsole();
         showLastConnection();
     }
 
     private void createConsole() {
 
-        root = new LinearLayout(this);
+        LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BLACK);
-        root.setPadding(dp(10), dp(10), dp(10), dp(10));
+        root.setPadding(dp(8), dp(8), dp(8), dp(8));
 
         setContentView(root);
-
-        TextView title = new TextView(this);
-        title.setText("CERTWATCH SSH CONSOLE");
-        title.setTextColor(GREEN);
-        title.setTextSize(19);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(8), 0, dp(12));
-        root.addView(title);
 
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
 
-        LinearLayout.LayoutParams scrollParams =
+        root.addView(
+                scrollView,
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         0,
                         1
-                );
-
-        root.addView(scrollView, scrollParams);
-
-        output = new TextView(this);
-        output.setTextColor(GREEN);
-        output.setTextSize(14);
-        output.setTextIsSelectable(true);
-        output.setGravity(Gravity.TOP);
-        output.setPadding(dp(5), dp(5), dp(5), dp(12));
-        output.setTypeface(android.graphics.Typeface.MONOSPACE);
-
-        scrollView.addView(output);
-
-        LinearLayout inputRow = new LinearLayout(this);
-        inputRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        root.addView(inputRow);
-
-        commandInput = new EditText(this);
-        commandInput.setSingleLine(true);
-        commandInput.setTextColor(WHITE);
-        commandInput.setHintTextColor(Color.GRAY);
-        commandInput.setHint("Escribe un comando...");
-        commandInput.setTextSize(14);
-        commandInput.setInputType(
-                android.text.InputType.TYPE_CLASS_TEXT
-                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        );
-        commandInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        commandInput.setTypeface(android.graphics.Typeface.MONOSPACE);
-
-        LinearLayout.LayoutParams editParams =
-                new LinearLayout.LayoutParams(
-                        0,
-                        dp(52),
-                        1
-                );
-
-        inputRow.addView(commandInput, editParams);
-
-        sendButton = new Button(this);
-        sendButton.setText("Enviar");
-        inputRow.addView(sendButton);
-
-        disconnectButton = new Button(this);
-        disconnectButton.setText("Salir");
-        disconnectButton.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(
-                        Color.rgb(150, 45, 45)
                 )
         );
-        disconnectButton.setTextColor(WHITE);
 
-        root.addView(disconnectButton);
-
-        sendButton.setOnClickListener(v -> sendCommand());
-
-        commandInput.setOnEditorActionListener(
-                (view, actionId, event) -> {
-
-                    if (actionId == EditorInfo.IME_ACTION_SEND
-                            || (event != null
-                            && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
-
-                        sendCommand();
-                        return true;
-                    }
-
-                    return false;
-                }
+        terminal = new EditText(this);
+        terminal.setBackgroundColor(Color.TRANSPARENT);
+        terminal.setTextColor(GREEN);
+        terminal.setHintTextColor(Color.GRAY);
+        terminal.setTextSize(14);
+        terminal.setGravity(Gravity.TOP | Gravity.START);
+        terminal.setTypeface(
+                android.graphics.Typeface.MONOSPACE
+        );
+        terminal.setPadding(dp(4), dp(4), dp(4), dp(12));
+        terminal.setSingleLine(false);
+        terminal.setHorizontallyScrolling(false);
+        terminal.setTextIsSelectable(false);
+        terminal.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        );
+        terminal.setImeOptions(
+                EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        | EditorInfo.IME_FLAG_NO_ENTER_ACTION
         );
 
-        disconnectButton.setOnClickListener(v -> {
-            disconnect();
-            finish();
+        scrollView.addView(terminal);
+
+        terminal.addTextChangedListener(new TextWatcher() {
+
+            @Override
+            public void beforeTextChanged(
+                    CharSequence s,
+                    int start,
+                    int count,
+                    int after
+            ) {
+                if (updatingScreen) {
+                    return;
+                }
+
+                changeStart = start;
+                changeBefore = count;
+                changeCount = after;
+            }
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s,
+                    int start,
+                    int before,
+                    int count
+            ) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable editable) {
+
+                if (updatingScreen || destroyed) {
+                    return;
+                }
+
+                if (changeCount > 0) {
+
+                    int start = Math.min(
+                            changeStart,
+                            editable.length()
+                    );
+
+                    int end = Math.min(
+                            start + changeCount,
+                            editable.length()
+                    );
+
+                    String inserted =
+                            editable.subSequence(start, end).toString();
+
+                    restoreScreen();
+
+                    if (connected) {
+                        sendRemote(
+                                inserted.replace("\n", "\r")
+                        );
+                    } else {
+                        processLocalInput(inserted);
+                    }
+
+                } else if (changeBefore > 0) {
+
+                    restoreScreen();
+
+                    if (connected) {
+                        sendRemote(repeat("\u007f", changeBefore));
+                    } else {
+                        deletePendingCharacters(changeBefore);
+                    }
+                }
+            }
         });
 
-        writeLine("CertWatch - Consola SSH");
-        writeLine("Conexión por contraseña.");
-        writeLine("");
-        writeLine("Ejemplo de conexión:");
-        writeLine("ssh usuario@192.168.1.100 -p 22");
-        writeLine("");
-        writeLine("Escribe help para ver los comandos.");
+        terminal.setOnKeyListener((view, keyCode, event) -> {
+
+            if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                return false;
+            }
+
+            String sequence = null;
+
+            switch (keyCode) {
+
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    sequence = "\u001b[A";
+                    break;
+
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    sequence = "\u001b[B";
+                    break;
+
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    sequence = "\u001b[C";
+                    break;
+
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    sequence = "\u001b[D";
+                    break;
+
+                case KeyEvent.KEYCODE_TAB:
+                    sequence = "\t";
+                    break;
+
+                case KeyEvent.KEYCODE_ESCAPE:
+                    sequence = "\u001b";
+                    break;
+
+                case KeyEvent.KEYCODE_MOVE_HOME:
+                    sequence = "\u001b[H";
+                    break;
+
+                case KeyEvent.KEYCODE_MOVE_END:
+                    sequence = "\u001b[F";
+                    break;
+
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                    sequence = "\u001b[3~";
+                    break;
+
+                case KeyEvent.KEYCODE_C:
+                    if (event.isCtrlPressed()) {
+                        sequence = "\u0003";
+                    }
+                    break;
+
+                case KeyEvent.KEYCODE_D:
+                    if (event.isCtrlPressed()) {
+                        sequence = "\u0004";
+                    }
+                    break;
+
+                case KeyEvent.KEYCODE_Z:
+                    if (event.isCtrlPressed()) {
+                        sequence = "\u001a";
+                    }
+                    break;
+            }
+
+            if (sequence != null) {
+
+                if (connected) {
+                    sendRemote(sequence);
+                }
+
+                return true;
+            }
+
+            return false;
+        });
+
+        terminal.requestFocus();
+
+        writeLine("CERTWATCH SSH");
+        writeLine("Consola directa");
         writeLine("----------------------------------------");
+        writeLine("Conecta con:");
+        writeLine("ssh usuario@servidor -p 22");
+        writeLine("");
     }
 
     private void showLastConnection() {
@@ -189,72 +282,65 @@ public class SshTerminalActivity extends AppCompatActivity {
         int port = prefs.getInt("port", 22);
 
         if (!host.isEmpty() && !user.isEmpty()) {
-            writeLine("Último servidor: " + user + "@" + host
-                    + " -p " + port);
+            writeLine("Último servidor: "
+                    + user + "@" + host + " -p " + port);
         }
 
-        commandInput.requestFocus();
+        terminal.requestFocus();
     }
 
-    private void sendCommand() {
-
-        String command = commandInput.getText().toString().trim();
-
-        if (command.isEmpty()) {
-            return;
-        }
-
-        commandInput.setText("");
+    private void processLocalInput(String input) {
 
         if (connecting) {
-            writeLine("Espera: conexión en proceso.");
             return;
         }
 
-        if (!connected) {
+        for (int i = 0; i < input.length(); i++) {
 
-            if (command.equalsIgnoreCase("help")) {
-                writeLine("Comandos disponibles:");
-                writeLine("ssh usuario@servidor -p 22");
-                writeLine("ssh -p 22 usuario@servidor");
-                writeLine("clear");
-                writeLine("exit");
-                return;
+            char character = input.charAt(i);
+
+            if (character == '\n' || character == '\r') {
+
+                String command = pendingCommand.toString().trim();
+                pendingCommand.setLength(0);
+
+                if (!command.isEmpty()) {
+                    processLocalCommand(command);
+                }
+
+            } else if (character >= 32 || character == '\t') {
+
+                pendingCommand.append(character);
             }
+        }
+    }
 
-            if (command.equalsIgnoreCase("clear")) {
-                output.setText("");
-                return;
-            }
+    private void processLocalCommand(String command) {
 
-            if (command.equalsIgnoreCase("exit")) {
-                finish();
-                return;
-            }
+        if (command.equalsIgnoreCase("clear")) {
+            clearConsole();
+            return;
+        }
 
-            if (command.startsWith("ssh ")) {
-                parseConnectionCommand(command);
-            } else {
-                writeLine("No conectado. Utiliza:");
-                writeLine("ssh usuario@servidor -p 22");
-            }
-
+        if (command.equalsIgnoreCase("help")) {
+            writeLine("Conexión SSH:");
+            writeLine("ssh usuario@servidor -p 22");
+            writeLine("");
             return;
         }
 
         if (command.equalsIgnoreCase("exit")) {
-            disconnect();
-            writeLine("Conexión cerrada.");
+            finish();
             return;
         }
 
-        if (command.equalsIgnoreCase("clear")) {
-            output.setText("");
+        if (command.startsWith("ssh ")) {
+            parseConnectionCommand(command);
             return;
         }
 
-        writeLine("$ " + command);
-        sendRemote(command + "\r");
+        writeLine("No conectado. Escribe:");
+        writeLine("ssh usuario@servidor -p 22");
     }
 
     private void parseConnectionCommand(String command) {
@@ -268,7 +354,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
             for (int i = 1; i < parts.length; i++) {
 
-                if (parts[i].equals("-p")) {
+                if ("-p".equals(parts[i])) {
 
                     if (i + 1 >= parts.length) {
                         writeLine("Falta el puerto.");
@@ -284,8 +370,7 @@ public class SshTerminalActivity extends AppCompatActivity {
             }
 
             if (userHost == null) {
-                writeLine("Formato incorrecto.");
-                writeLine("Ejemplo: ssh usuario@servidor -p 22");
+                writeLine("Formato: ssh usuario@servidor -p 22");
                 return;
             }
 
@@ -307,7 +392,7 @@ public class SshTerminalActivity extends AppCompatActivity {
             connect(host, username, port);
 
         } catch (Exception e) {
-            writeLine("Error en el comando SSH: " + e.getMessage());
+            writeLine("Error: " + errorMessage(e));
         }
     }
 
@@ -350,9 +435,8 @@ public class SshTerminalActivity extends AppCompatActivity {
         );
 
         new AlertDialog.Builder(this)
-                .setTitle("Autenticación SSH")
-                .setMessage("Usuario: " + username
-                        + "\nServidor: " + host)
+                .setTitle("Contraseña SSH")
+                .setMessage(username + "@" + host)
                 .setView(passwordInput)
                 .setCancelable(false)
                 .setPositiveButton("Conectar", (dialog, which) -> {
@@ -362,7 +446,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     if (password.isEmpty()) {
                         connecting = false;
-                        writeLine("La contraseña está vacía.");
+                        writeLine("Contraseña vacía.");
                         return;
                     }
 
@@ -404,16 +488,11 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 Properties config = new Properties();
 
-                // Solo autenticación mediante contraseña.
-                // No se registra ni se carga ninguna llave SSH.
+                // Autenticación mediante contraseña.
+                // No se añade ni se carga ninguna identidad SSH.
                 config.put("PreferredAuthentications", "password");
 
-                // No se solicita autenticación mediante llave pública.
-                config.put("PubkeyAuthentication", "no");
-
-                config.put("MaxAuthTries", "1");
-
-                // Configuración de comprobación de la huella del servidor.
+                // Acepta la huella del servidor sin mostrar confirmación.
                 config.put("StrictHostKeyChecking", "no");
 
                 newSession.setConfig(config);
@@ -430,13 +509,10 @@ public class SshTerminalActivity extends AppCompatActivity {
                         newSession.openChannel("shell");
 
                 newChannel.setPty(true);
-                newChannel.setPtyType("xterm", 80, 24, 0, 0);
+                newChannel.setPtyType("xterm", 100, 30, 0, 0);
 
-                InputStream input =
-                        newChannel.getInputStream();
-
-                OutputStream stream =
-                        newChannel.getOutputStream();
+                InputStream input = newChannel.getInputStream();
+                OutputStream stream = newChannel.getOutputStream();
 
                 newChannel.connect(10000);
 
@@ -448,10 +524,10 @@ public class SshTerminalActivity extends AppCompatActivity {
                 connecting = false;
 
                 runOnUiThread(() -> {
+                    writeLine("");
                     writeLine("Conexión SSH establecida.");
-                    writeLine("Escribe tus comandos.");
                     writeLine("----------------------------------------");
-                    commandInput.requestFocus();
+                    terminal.requestFocus();
                 });
 
                 startReader(input);
@@ -543,7 +619,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                     }
 
                     runOnUiThread(() ->
-                            writeLine("Sesión SSH finalizada.")
+                            writeLine("\nSesión SSH finalizada.")
                     );
                 }
             }
@@ -553,7 +629,11 @@ public class SshTerminalActivity extends AppCompatActivity {
         readerThread.start();
     }
 
-    private void sendRemote(String command) {
+    private void sendRemote(String data) {
+
+        if (!connected || data == null || data.isEmpty()) {
+            return;
+        }
 
         executor.execute(() -> {
 
@@ -572,7 +652,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                     }
 
                     stream.write(
-                            command.getBytes(StandardCharsets.UTF_8)
+                            data.getBytes(StandardCharsets.UTF_8)
                     );
 
                     stream.flush();
@@ -582,12 +662,92 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 if (!destroyed) {
                     runOnUiThread(() ->
-                            writeLine("Error enviando comando: "
-                                    + errorMessage(e))
+                            writeLine("\nError SSH: " + errorMessage(e))
                     );
                 }
             }
         });
+    }
+
+    private void deletePendingCharacters(int count) {
+
+        int remove = Math.min(count, pendingCommand.length());
+
+        if (remove > 0) {
+            pendingCommand.delete(
+                    pendingCommand.length() - remove,
+                    pendingCommand.length()
+            );
+        }
+    }
+
+    private void restoreScreen() {
+
+        updatingScreen = true;
+
+        terminal.setText(terminal.getText().toString());
+        terminal.setSelection(terminal.length());
+
+        updatingScreen = false;
+    }
+
+    private void writeLine(String text) {
+        write(text + "\n");
+    }
+
+    private void write(String text) {
+
+        if (destroyed || terminal == null) {
+            return;
+        }
+
+        updatingScreen = true;
+
+        terminal.append(text);
+        terminal.setSelection(terminal.length());
+
+        updatingScreen = false;
+
+        scrollView.post(() ->
+                scrollView.fullScroll(ScrollView.FOCUS_DOWN)
+        );
+    }
+
+    private void clearConsole() {
+
+        updatingScreen = true;
+        terminal.setText("");
+        updatingScreen = false;
+    }
+
+    private String repeat(String value, int count) {
+
+        StringBuilder result = new StringBuilder();
+
+        for (int i = 0; i < count; i++) {
+            result.append(value);
+        }
+
+        return result.toString();
+    }
+
+    private String errorMessage(Exception e) {
+
+        String message = e.getMessage();
+
+        if (message == null || message.trim().isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+
+        return message;
+    }
+
+    private int dp(int value) {
+
+        return (int) (
+                value * getResources()
+                        .getDisplayMetrics().density + 0.5f
+        );
     }
 
     private void disconnect() {
@@ -617,40 +777,10 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
     }
 
-    private void writeLine(String text) {
-        write(text + "\n");
-    }
-
-    private void write(String text) {
-
-        if (destroyed || output == null) {
-            return;
-        }
-
-        output.append(text);
-
-        scrollView.post(() ->
-                scrollView.fullScroll(ScrollView.FOCUS_DOWN)
-        );
-    }
-
-    private String errorMessage(Exception e) {
-
-        String message = e.getMessage();
-
-        if (message == null || message.trim().isEmpty()) {
-            return e.getClass().getSimpleName();
-        }
-
-        return message;
-    }
-
-    private int dp(int value) {
-
-        return (int) (
-                value * getResources()
-                        .getDisplayMetrics().density + 0.5f
-        );
+    @Override
+    public void onBackPressed() {
+        disconnect();
+        super.onBackPressed();
     }
 
     @Override
