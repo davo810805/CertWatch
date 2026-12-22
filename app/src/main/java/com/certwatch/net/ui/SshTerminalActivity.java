@@ -324,14 +324,8 @@ public class SshTerminalActivity extends AppCompatActivity {
                 Properties config = new Properties();
 
                 config.put("StrictHostKeyChecking", "ask");
-
-                // Desactivar autenticación mediante clave pública.
                 config.put("PubkeyAuthentication", "no");
-
-                // Utilizar exclusivamente autenticación por contraseña.
                 config.put("PreferredAuthentications", "password");
-
-                // Limitar a un intento de autenticación.
                 config.put("MaxAuthTries", "1");
 
                 newSession.setConfig(config);
@@ -482,7 +476,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 if (reading && !activityDestroyed) {
                     runOnUiThread(() -> {
-                        if (connected && !activityDestroyed) {
+                        if (!activityDestroyed) {
                             terminalView.write(
                                     "\r\nConexión interrumpida: "
                                             + errorMessage(e)
@@ -494,6 +488,16 @@ public class SshTerminalActivity extends AppCompatActivity {
 
             } finally {
 
+                /*
+                 * IMPORTANTE:
+                 * Si el servidor termina la sesión, no debemos llamar
+                 * a disconnect(), porque ese método oculta la terminal
+                 * y devuelve al usuario al formulario de login.
+                 *
+                 * Cerramos la conexión, pero mantenemos visible
+                 * la pantalla de terminal.
+                 */
+
                 if (reading && !activityDestroyed) {
                     runOnUiThread(() -> {
 
@@ -502,11 +506,13 @@ public class SshTerminalActivity extends AppCompatActivity {
                                 && !activityDestroyed
                                 && !isFinishing()) {
 
-                            terminalView.write(
-                                    "\r\nSesión SSH finalizada.\r\n"
-                            );
+                            closeConnection();
 
-                            disconnect();
+                            terminalView.write(
+                                    "\r\nLa sesión SSH ha terminado.\r\n"
+                                            + "La terminal permanece abierta. "
+                                            + "Pulsa Desconectar para volver al login.\r\n"
+                            );
                         }
                     });
                 }
