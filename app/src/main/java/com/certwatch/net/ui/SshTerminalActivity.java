@@ -329,9 +329,12 @@ public class SshTerminalActivity extends AppCompatActivity {
                 Properties config = new Properties();
 
                 config.put("StrictHostKeyChecking", "ask");
+
+                // Evita que JSch pruebe claves públicas u otros
+                // métodos antes de utilizar la contraseña.
                 config.put(
                         "PreferredAuthentications",
-                        "password,keyboard-interactive"
+                        "password"
                 );
 
                 newSession.setConfig(config);
