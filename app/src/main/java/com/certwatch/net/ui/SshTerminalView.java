@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.content.ClipData;
@@ -120,7 +119,7 @@ public class SshTerminalView extends View {
 
     private float characterWidth;
     private float characterHeight;
-    private float textSize = 16f;
+    private float textSize = 22f;
 
     private final StringBuilder escapeBuffer = new StringBuilder();
 
@@ -170,6 +169,7 @@ public class SshTerminalView extends View {
         setBackgroundColor(Color.BLACK);
 
         paint.setTypeface(Typeface.MONOSPACE);
+        textSize = 22f * getResources().getDisplayMetrics().scaledDensity;
         paint.setTextSize(textSize);
         paint.setColor(foreground);
 
@@ -1808,7 +1808,7 @@ public class SshTerminalView extends View {
                 }
 
                 if (!cell.value.equals(" ")) {
-                    paint.setColor(cell.foreground);
+                    paint.setColor(Color.rgb(0, 255, 80));
                     paint.setFakeBoldText(cell.bold);
 
                     canvas.drawText(
@@ -1828,7 +1828,7 @@ public class SshTerminalView extends View {
                 && isFocused()
                 && !selectionMode) {
 
-            paint.setColor(Color.WHITE);
+            paint.setColor(Color.rgb(0, 255, 80));
 
             float left = cursorX * characterWidth;
             float top = cursorY * characterHeight;
