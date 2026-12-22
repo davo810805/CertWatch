@@ -92,6 +92,7 @@ public class SshTerminalView extends View {
     private boolean escapeIntermediate;
 
     private boolean applicationCursorMode;
+    private boolean applicationKeypadMode;
     private boolean autoWrapMode = true;
     private boolean originMode;
 
@@ -247,6 +248,7 @@ public class SshTerminalView extends View {
         cursorVisible = true;
 
         applicationCursorMode = false;
+        applicationKeypadMode = false;
         autoWrapMode = true;
         originMode = false;
         pendingWrap = false;
@@ -742,6 +744,16 @@ public class SshTerminalView extends View {
 
                     case 'c':
                         resetTerminal();
+                        finishEscape();
+                        return;
+
+                    case '=':
+                        applicationKeypadMode = true;
+                        finishEscape();
+                        return;
+
+                    case '>':
+                        applicationKeypadMode = false;
                         finishEscape();
                         return;
 
@@ -1991,8 +2003,66 @@ public class SshTerminalView extends View {
         return true;
     }
 
+    private String getKeypadInput(int keyCode) {
+        if (applicationKeypadMode) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_NUMPAD_0: return "\u001BOp";
+                case KeyEvent.KEYCODE_NUMPAD_1: return "\u001BOq";
+                case KeyEvent.KEYCODE_NUMPAD_2: return "\u001BOr";
+                case KeyEvent.KEYCODE_NUMPAD_3: return "\u001BOs";
+                case KeyEvent.KEYCODE_NUMPAD_4: return "\u001BOt";
+                case KeyEvent.KEYCODE_NUMPAD_5: return "\u001BOu";
+                case KeyEvent.KEYCODE_NUMPAD_6: return "\u001BOv";
+                case KeyEvent.KEYCODE_NUMPAD_7: return "\u001BOw";
+                case KeyEvent.KEYCODE_NUMPAD_8: return "\u001BOx";
+                case KeyEvent.KEYCODE_NUMPAD_9: return "\u001BOy";
+                case KeyEvent.KEYCODE_NUMPAD_DOT: return "\u001BOn";
+                case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return "\u001BOo";
+                case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return "\u001BOj";
+                case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return "\u001BOm";
+                case KeyEvent.KEYCODE_NUMPAD_ADD: return "\u001BOk";
+                case KeyEvent.KEYCODE_NUMPAD_ENTER: return "\u001BOM";
+                case KeyEvent.KEYCODE_NUMPAD_COMMA: return "\u001BOl";
+                case KeyEvent.KEYCODE_NUMPAD_EQUALS: return "\u001BOX";
+                default:
+                    return null;
+            }
+        }
+
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_NUMPAD_0: return "0";
+            case KeyEvent.KEYCODE_NUMPAD_1: return "1";
+            case KeyEvent.KEYCODE_NUMPAD_2: return "2";
+            case KeyEvent.KEYCODE_NUMPAD_3: return "3";
+            case KeyEvent.KEYCODE_NUMPAD_4: return "4";
+            case KeyEvent.KEYCODE_NUMPAD_5: return "5";
+            case KeyEvent.KEYCODE_NUMPAD_6: return "6";
+            case KeyEvent.KEYCODE_NUMPAD_7: return "7";
+            case KeyEvent.KEYCODE_NUMPAD_8: return "8";
+            case KeyEvent.KEYCODE_NUMPAD_9: return "9";
+            case KeyEvent.KEYCODE_NUMPAD_DOT: return ".";
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return "/";
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return "*";
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return "-";
+            case KeyEvent.KEYCODE_NUMPAD_ADD: return "+";
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: return "\r";
+            case KeyEvent.KEYCODE_NUMPAD_COMMA: return ",";
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS: return "=";
+            default:
+                return null;
+        }
+    }
+
     private void handleKey(KeyEvent event) {
         int keyCode = event.getKeyCode();
+
+        String keypadValue = getKeypadInput(keyCode);
+
+        if (keypadValue != null) {
+            sendInput(keypadValue);
+            return;
+        }
+
         int unicode = event.getUnicodeChar();
 
         boolean ctrl = event.isCtrlPressed();
