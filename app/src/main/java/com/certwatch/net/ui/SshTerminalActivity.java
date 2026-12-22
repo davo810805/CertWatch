@@ -2,6 +2,8 @@
 package com.certwatch.net.ui;
 
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -9,8 +11,6 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.widget.EditText;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -18,6 +18,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
+import com.jcraft.jsch.UserInfo;
+import com.jcraft.jsch.UIKeyboardInteractive;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -28,8 +30,8 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private EditText terminal;
 
-    private final StringBuilder screen = new StringBuilder();
-    private final StringBuilder currentInput = new StringBuilder();
+    private final StringBuilder output = new StringBuilder();
+    private final StringBuilder input = new StringBuilder();
 
     private volatile Session session;
     private volatile ChannelShell channel;
@@ -38,13 +40,14 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private volatile boolean connected = false;
     private volatile boolean awaitingPassword = false;
+
     private boolean rendering = false;
 
     private String username;
     private String host;
     private int port = 22;
 
-    private Thread readerThread;
+    private String savedPassword = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,10 +59,11 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         createTerminal();
 
-        screen.append("CertWatch SSH Terminal\n");
-        screen.append("Escribe: ssh usuario@servidor -p 22\n\n");
+        output.append("CertWatch SSH Terminal\n");
+        output.append("----------------------\n");
+        output.append("Escribe: ssh usuario@servidor -p 22\n\n");
 
-        renderTerminal();
+        render();
 
         terminal.post(() -> {
             terminal.requestFocus();
@@ -82,18 +86,13 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         terminal = new EditText(this);
 
+        terminal.setBackgroundColor(Color.BLACK);
         terminal.setTextColor(Color.rgb(80, 255, 100));
         terminal.setHintTextColor(Color.GRAY);
-        terminal.setBackgroundColor(Color.BLACK);
-
         terminal.setTextSize(14);
         terminal.setTypeface(Typeface.MONOSPACE);
-
         terminal.setGravity(Gravity.TOP | Gravity.START);
         terminal.setPadding(18, 18, 18, 18);
-
-        terminal.setSingleLine(false);
-        terminal.setHorizontallyScrolling(false);
 
         terminal.setInputType(
                 InputType.TYPE_CLASS_TEXT
@@ -101,6 +100,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                         | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         );
 
+        terminal.setSingleLine(false);
         terminal.setFocusable(true);
         terminal.setFocusableInTouchMode(true);
 
@@ -110,52 +110,47 @@ public class SshTerminalActivity extends AppCompatActivity {
 
             @Override
             public void beforeTextChanged(
-                    CharSequence s,
-                    int start,
-                    int count,
-                    int after
-            ) {
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
             public void onTextChanged(
-                    CharSequence s,
-                    int start,
-                    int before,
-                    int count
-            ) {
+                    CharSequence s, int start, int before, int count) {
+
                 if (rendering) {
                     return;
                 }
 
-                int position = Math.min(screen.length(), s.length());
+                int position = Math.min(output.length(), s.length());
 
-                String typed = s.subSequence(position, s.length()).toString();
+                String typed = s.subSequence(
+                        position, s.length()
+                ).toString();
 
-                if (typed.length() > currentInput.length()) {
+                input.setLength(0);
 
-                    String added = typed.substring(currentInput.length());
+                for (int i = 0; i < typed.length(); i++) {
 
-                    for (int i = 0; i < added.length(); i++) {
-                        processCharacter(added.charAt(i));
+                    char c = typed.charAt(i);
+
+                    if (c == '\n' || c == '\r') {
+                        executeLine();
+                        continue;
                     }
 
-                } else if (typed.length() < currentInput.length()) {
-
-                    int removed = currentInput.length() - typed.length();
-
-                    while (removed-- > 0 && currentInput.length() > 0) {
-                        currentInput.deleteCharAt(
-                                currentInput.length() - 1
-                        );
-
-                        if (connected) {
-                            sendRemote("\u007f");
+                    if (c == '\b' || c == 127) {
+                        if (input.length() > 0) {
+                            input.deleteCharAt(input.length() - 1);
                         }
+                        continue;
+                    }
+
+                    if (!Character.isISOControl(c)) {
+                        input.append(c);
                     }
                 }
 
-                renderTerminal();
+                render();
             }
 
             @Override
@@ -164,71 +159,39 @@ public class SshTerminalActivity extends AppCompatActivity {
         });
     }
 
-    private void processCharacter(char c) {
+    private void executeLine() {
 
-        if (c == '\n' || c == '\r') {
-            executeCurrentLine();
-            return;
-        }
-
-        if (c == '\b' || c == 127) {
-
-            if (currentInput.length() > 0) {
-                currentInput.deleteCharAt(
-                        currentInput.length() - 1
-                );
-            }
-
-            if (connected) {
-                sendRemote("\u007f");
-            }
-
-            return;
-        }
-
-        if (Character.isISOControl(c)) {
-            return;
-        }
-
-        currentInput.append(c);
-
-        if (connected) {
-            sendRemote(String.valueOf(c));
-        }
-    }
-
-    private void executeCurrentLine() {
-
-        String line = currentInput.toString();
-        currentInput.setLength(0);
+        String line = input.toString();
+        input.setLength(0);
 
         if (awaitingPassword) {
 
-            screen.append("\n");
-            screen.append("Conectando...\n");
+            savedPassword = line;
+
+            output.append("\nConectando...\n");
 
             awaitingPassword = false;
 
-            String password = line;
+            render();
 
-            connectInBackground(password);
-
-            renderTerminal();
+            connectInBackground(savedPassword);
             return;
         }
 
         if (connected) {
-            sendRemote("\r");
-            renderTerminal();
+
+            sendRemote(line + "\r");
+
+            render();
             return;
         }
 
-        screen.append(line);
-        screen.append("\n");
+        output.append(line);
+        output.append("\n");
 
         processLocalCommand(line.trim());
 
-        renderTerminal();
+        render();
     }
 
     private void processLocalCommand(String command) {
@@ -238,21 +201,21 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         if (command.equalsIgnoreCase("clear")) {
-            screen.setLength(0);
+            output.setLength(0);
             return;
         }
 
         if (command.equalsIgnoreCase("exit")) {
             disconnect();
-            screen.append("Terminal cerrada.\n");
+            output.append("Sesión cerrada.\n");
             return;
         }
 
         if (command.equalsIgnoreCase("help")) {
-            screen.append("Comandos disponibles:\n");
-            screen.append("ssh usuario@servidor -p 22\n");
-            screen.append("clear\n");
-            screen.append("exit\n");
+            output.append("Comandos locales:\n");
+            output.append("ssh usuario@servidor -p 22\n");
+            output.append("clear\n");
+            output.append("exit\n");
             return;
         }
 
@@ -261,8 +224,8 @@ public class SshTerminalActivity extends AppCompatActivity {
             return;
         }
 
-        screen.append("Comando local no reconocido.\n");
-        screen.append("Utiliza: ssh usuario@servidor -p 22\n");
+        output.append("Comando no reconocido.\n");
+        output.append("Utiliza: ssh usuario@servidor -p 22\n");
     }
 
     private void parseSshCommand(String arguments) {
@@ -270,7 +233,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         String[] parts = arguments.split("\\s+");
 
         if (parts.length == 0 || !parts[0].contains("@")) {
-            screen.append("Uso: ssh usuario@servidor -p 22\n");
+            output.append("Uso: ssh usuario@servidor -p 22\n");
             return;
         }
 
@@ -280,7 +243,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 || userHost[0].isEmpty()
                 || userHost[1].isEmpty()) {
 
-            screen.append("Usuario o servidor incorrecto.\n");
+            output.append("Usuario o servidor incorrecto.\n");
             return;
         }
 
@@ -300,36 +263,39 @@ public class SshTerminalActivity extends AppCompatActivity {
                     }
 
                 } catch (NumberFormatException e) {
-                    screen.append("Puerto incorrecto.\n");
+                    output.append("Puerto incorrecto.\n");
                     return;
                 }
             }
         }
 
-        screen.append(username)
+        output.append(username)
                 .append("@")
                 .append(host)
                 .append("'s password: ");
 
         awaitingPassword = true;
-        renderTerminal();
+
+        render();
     }
 
     private void connectInBackground(String password) {
 
         new Thread(() -> {
 
+            Session newSession = null;
+            ChannelShell newChannel = null;
+
             try {
 
                 JSch jsch = new JSch();
 
-                Session newSession =
-                        jsch.getSession(username, host, port);
+                // No se carga ninguna identidad ni llave privada.
+                newSession = jsch.getSession(username, host, port);
 
                 Properties config = new Properties();
 
-                // Solo autenticación mediante contraseña.
-                // No se incluye publickey en los métodos permitidos.
+                // Excluye publickey de los métodos seleccionados.
                 config.put(
                         "PreferredAuthentications",
                         "keyboard-interactive,password"
@@ -342,67 +308,138 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 newSession.setConfig(config);
 
-                // JSch utiliza esta contraseña también para
-                // keyboard-interactive cuando el servidor
-                // solicita una contraseña.
                 newSession.setPassword(password);
+
+                newSession.setUserInfo(new PasswordUserInfo(password));
 
                 newSession.connect(15000);
 
-                ChannelShell newChannel =
-                        (ChannelShell) newSession.openChannel("shell");
+                newChannel = (ChannelShell)
+                        newSession.openChannel("shell");
 
                 newChannel.setPty(true);
                 newChannel.setPtyType("xterm");
 
-                InputStream input = newChannel.getInputStream();
-                OutputStream output = newChannel.getOutputStream();
+                InputStream in = newChannel.getInputStream();
+                OutputStream out = newChannel.getOutputStream();
 
                 newChannel.connect(10000);
 
                 session = newSession;
                 channel = newChannel;
-                sshInput = input;
-                sshOutput = output;
+                sshInput = in;
+                sshOutput = out;
 
                 connected = true;
 
                 runOnUiThread(() -> {
-                    screen.append("Conectado correctamente.\n");
-                    renderTerminal();
+                    output.append("Conectado correctamente.\n");
+                    render();
                 });
 
                 startReader();
 
             } catch (Exception e) {
 
+                if (newChannel != null) {
+                    newChannel.disconnect();
+                }
+
+                if (newSession != null) {
+                    newSession.disconnect();
+                }
+
                 connected = false;
 
                 runOnUiThread(() -> {
-                    screen.append("Error SSH: ");
-                    screen.append(
+                    output.append("Error SSH: ");
+                    output.append(
                             e.getMessage() == null
                                     ? "Error de conexión"
                                     : e.getMessage()
                     );
-                    screen.append("\n");
-
-                    screen.append(
-                            "Comprueba usuario, contraseña y configuración SSH.\n"
-                    );
-
-                    renderTerminal();
+                    output.append("\n");
+                    render();
                 });
-
-                disconnect();
             }
 
         }).start();
     }
 
+    private class PasswordUserInfo
+            implements UserInfo, UIKeyboardInteractive {
+
+        private final String password;
+
+        PasswordUserInfo(String password) {
+            this.password = password;
+        }
+
+        @Override
+        public String getPassword() {
+            return password;
+        }
+
+        @Override
+        public String getPassphrase() {
+            return null;
+        }
+
+        @Override
+        public boolean promptPassword(String message) {
+            return true;
+        }
+
+        @Override
+        public boolean promptPassphrase(String message) {
+            return false;
+        }
+
+        @Override
+        public boolean promptYesNo(String message) {
+            return false;
+        }
+
+        @Override
+        public void showMessage(String message) {
+            // No se abre ninguna ventana.
+        }
+
+        @Override
+        public String[] promptKeyboardInteractive(
+                String destination,
+                String name,
+                String instruction,
+                String[] prompts,
+                boolean[] echo) {
+
+            if (prompts == null || prompts.length == 0) {
+                return null;
+            }
+
+            String[] answers = new String[prompts.length];
+
+            for (int i = 0; i < prompts.length; i++) {
+
+                String prompt = prompts[i].toLowerCase();
+
+                if (prompt.contains("password")
+                        || prompt.contains("contraseña")) {
+
+                    answers[i] = password;
+
+                } else {
+                    return null;
+                }
+            }
+
+            return answers;
+        }
+    }
+
     private void startReader() {
 
-        readerThread = new Thread(() -> {
+        Thread reader = new Thread(() -> {
 
             byte[] buffer = new byte[4096];
 
@@ -422,10 +459,8 @@ public class SshTerminalActivity extends AppCompatActivity {
                     );
 
                     runOnUiThread(() -> {
-
-                        screen.append(received);
-                        renderTerminal();
-
+                        output.append(received);
+                        render();
                     });
                 }
 
@@ -433,46 +468,44 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 if (connected) {
                     runOnUiThread(() -> {
-                        screen.append("\nConexión SSH interrumpida.\n");
-                        renderTerminal();
+                        output.append("\nConexión interrumpida.\n");
+                        render();
                     });
                 }
 
             } finally {
                 connected = false;
             }
-
         });
 
-        readerThread.start();
+        reader.setDaemon(true);
+        reader.start();
     }
 
-    private void sendRemote(String data) {
+    private void sendRemote(String command) {
 
         if (!connected || sshOutput == null) {
             return;
         }
 
         try {
-
             synchronized (this) {
                 sshOutput.write(
-                        data.getBytes(StandardCharsets.UTF_8)
+                        command.getBytes(StandardCharsets.UTF_8)
                 );
-
                 sshOutput.flush();
             }
 
         } catch (Exception e) {
 
             runOnUiThread(() -> {
-                screen.append("\nError enviando datos SSH.\n");
-                renderTerminal();
+                output.append("\nError enviando comando SSH.\n");
+                render();
             });
         }
     }
 
-    private void renderTerminal() {
+    private void render() {
 
         if (terminal == null) {
             return;
@@ -480,15 +513,14 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         rendering = true;
 
-        StringBuilder content = new StringBuilder(screen);
+        StringBuilder text = new StringBuilder(output);
 
-        // La contraseña nunca se muestra.
+        // La contraseña nunca se dibuja en pantalla.
         if (!awaitingPassword) {
-            content.append(currentInput);
+            text.append(input);
         }
 
-        terminal.setText(content.toString());
-
+        terminal.setText(text.toString());
         terminal.setSelection(terminal.length());
 
         rendering = false;
@@ -517,6 +549,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         session = null;
         sshInput = null;
         sshOutput = null;
+        savedPassword = "";
     }
 
     @Override
