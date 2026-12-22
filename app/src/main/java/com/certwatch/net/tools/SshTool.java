@@ -1,6 +1,7 @@
 
 package com.certwatch.net.tools;
 
+import com.certwatch.net.R;
 import android.content.Context;
 
 import java.util.Collections;
@@ -49,7 +50,7 @@ public class SshTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return 0;
+       return R.drawable.ic_ssh;
     }
 
     @Override
