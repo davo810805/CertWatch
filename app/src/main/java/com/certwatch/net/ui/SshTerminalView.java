@@ -594,22 +594,27 @@ public class SshTerminalView extends View {
             return;
         }
 
-        screen.clear();
+        // Guardar el contenido antes de modificar la pantalla.
+        List<Cell[]> oldScreen = screenCopy();
 
         List<Cell[]> resizedScreen =
-                resizeBuffer(screenCopy(), newColumns, newRows);
+                resizeBuffer(oldScreen, newColumns, newRows);
 
-        screen.addAll(resizedScreen);
+        List<Cell[]> resizedAlternate = null;
 
         if (alternateMode) {
+            resizedAlternate = resizeBuffer(
+                    alternateScreen,
+                    newColumns,
+                    newRows
+            );
+        }
 
-            List<Cell[]> resizedAlternate =
-                    resizeBuffer(
-                            alternateScreen,
-                            newColumns,
-                            newRows
-                    );
+        // Aplicar las nuevas dimensiones.
+        screen.clear();
+        screen.addAll(resizedScreen);
 
+        if (alternateMode && resizedAlternate != null) {
             alternateScreen.clear();
             alternateScreen.addAll(resizedAlternate);
         }
