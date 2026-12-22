@@ -55,6 +55,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ui.HelpActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".core.MonitorService"
             android:exported="false"
@@ -64,7 +69,6 @@
             android:name=".core.ServiceMonitorService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
 
     </application>
 
