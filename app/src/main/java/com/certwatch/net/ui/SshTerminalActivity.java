@@ -258,7 +258,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         awaitingPassword = true;
     }
 
-    private void connectInBackground(String password) {
+    private void connectInBackground(final String password) {
 
         new Thread(() -> {
 
@@ -349,9 +349,6 @@ public class SshTerminalActivity extends AppCompatActivity {
                     );
                     terminal.write("\r\n");
                 });
-
-            } finally {
-                password = null;
             }
 
         }).start();
