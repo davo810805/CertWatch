@@ -344,7 +344,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Muestra el logo oficial, nombre, versión y datos del desarrollador.
+     * Muestra la presentación oficial de CertWatch.
+     * Incluye logo, versión e información del desarrollador.
      */
     private void showAbout() {
 
@@ -364,6 +365,7 @@ public class MainActivity extends AppCompatActivity {
         } catch (PackageManager.NameNotFoundException ignored) {
         }
 
+        // Contenedor principal.
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -374,6 +376,7 @@ public class MainActivity extends AppCompatActivity {
                 dp(20)
         );
 
+        // Logo oficial.
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_certwatch_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -383,14 +386,18 @@ public class MainActivity extends AppCompatActivity {
                 new LinearLayout.LayoutParams(dp(112), dp(112));
 
         logoParams.gravity = Gravity.CENTER;
-        logoParams.bottomMargin = dp(18);
+        logoParams.bottomMargin = dp(12);
 
         content.addView(logo, logoParams);
 
+        // Nombre de la aplicación.
         TextView appName = new TextView(this);
         appName.setText(getString(R.string.app_name));
-        appName.setTextSize(22);
-        appName.setTypeface(null, android.graphics.Typeface.BOLD);
+        appName.setTextSize(24);
+        appName.setTypeface(
+                null,
+                android.graphics.Typeface.BOLD
+        );
         appName.setGravity(Gravity.CENTER);
         appName.setTextColor(
                 ContextCompat.getColor(this, R.color.brand)
@@ -401,33 +408,178 @@ public class MainActivity extends AppCompatActivity {
                 new LinearLayout.LayoutParams(-1, -2)
         );
 
-        TextView details = new TextView(this);
-        details.setText(
-                "Versión " + version + "\n\n" +
-                "Aplicación de seguridad, supervisión " +
-                "y diagnóstico de redes.\n\n" +
-                "DESARROLLADOR\n\n" +
-                "David Vázquez Méndez\n" +
-                "Especialista en sistemas de computo, " +
-                "redes e infraestructura.\n\n" +
-                "Correo: david810805@gmail.com\n\n" +
-                "Teléfono: +53 53604959"
-        );
-
-        details.setTextSize(14);
-        details.setGravity(Gravity.CENTER);
-        details.setTextColor(
+        // Versión.
+        TextView versionText = new TextView(this);
+        versionText.setText("Versión " + version);
+        versionText.setTextSize(13);
+        versionText.setGravity(Gravity.CENTER);
+        versionText.setTextColor(
                 ContextCompat.getColor(this, R.color.st_unknown)
         );
-        details.setPadding(0, dp(12), 0, 0);
-        details.setTextIsSelectable(true);
+
+        LinearLayout.LayoutParams versionParams =
+                new LinearLayout.LayoutParams(-1, -2);
+
+        versionParams.topMargin = dp(5);
+        versionParams.bottomMargin = dp(16);
+
+        content.addView(versionText, versionParams);
+
+        // Descripción.
+        TextView description = new TextView(this);
+        description.setText(
+                "Aplicación de seguridad, supervisión " +
+                "y diagnóstico de redes."
+        );
+        description.setTextSize(14);
+        description.setGravity(Gravity.CENTER);
+        description.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
 
         content.addView(
-                details,
+                description,
                 new LinearLayout.LayoutParams(-1, -2)
         );
 
+        // Título del desarrollador.
+        TextView developerTitle = new TextView(this);
+        developerTitle.setText("DESARROLLADOR");
+        developerTitle.setTextSize(14);
+        developerTitle.setTypeface(
+                null,
+                android.graphics.Typeface.BOLD
+        );
+        developerTitle.setGravity(Gravity.CENTER);
+        developerTitle.setTextColor(
+                ContextCompat.getColor(this, R.color.brand)
+        );
+
+        LinearLayout.LayoutParams developerTitleParams =
+                new LinearLayout.LayoutParams(-1, -2);
+
+        developerTitleParams.topMargin = dp(22);
+        developerTitleParams.bottomMargin = dp(10);
+
+        content.addView(developerTitle, developerTitleParams);
+
+        // Nombre del desarrollador.
+        TextView developerName = new TextView(this);
+        developerName.setText("David Vázquez Méndez");
+        developerName.setTextSize(17);
+        developerName.setTypeface(
+                null,
+                android.graphics.Typeface.BOLD
+        );
+        developerName.setGravity(Gravity.CENTER);
+        developerName.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
+
+        content.addView(
+                developerName,
+                new LinearLayout.LayoutParams(-1, -2)
+        );
+
+        // Especialidad.
+        TextView specialty = new TextView(this);
+        specialty.setText(
+                "Especialista en sistemas de computo, " +
+                "redes e infraestructura."
+        );
+        specialty.setTextSize(13);
+        specialty.setGravity(Gravity.CENTER);
+        specialty.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
+
+        LinearLayout.LayoutParams specialtyParams =
+                new LinearLayout.LayoutParams(-1, -2);
+
+        specialtyParams.topMargin = dp(7);
+        specialtyParams.bottomMargin = dp(17);
+
+        content.addView(specialty, specialtyParams);
+
+        // Correo electrónico con icono.
+        LinearLayout emailRow = new LinearLayout(this);
+        emailRow.setOrientation(LinearLayout.HORIZONTAL);
+        emailRow.setGravity(Gravity.CENTER);
+
+        TextView emailIcon = new TextView(this);
+        emailIcon.setText("✉");
+        emailIcon.setTextSize(21);
+        emailIcon.setGravity(Gravity.CENTER);
+        emailIcon.setTextColor(
+                ContextCompat.getColor(this, R.color.brand)
+        );
+
+        emailRow.addView(
+                emailIcon,
+                new LinearLayout.LayoutParams(-2, -2)
+        );
+
+        TextView emailText = new TextView(this);
+        emailText.setText("  david810805@gmail.com");
+        emailText.setTextSize(13);
+        emailText.setGravity(Gravity.CENTER);
+        emailText.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
+        emailText.setTextIsSelectable(true);
+
+        emailRow.addView(
+                emailText,
+                new LinearLayout.LayoutParams(-2, -2)
+        );
+
+        content.addView(
+                emailRow,
+                new LinearLayout.LayoutParams(-1, -2)
+        );
+
+        // Teléfono con icono.
+        LinearLayout phoneRow = new LinearLayout(this);
+        phoneRow.setOrientation(LinearLayout.HORIZONTAL);
+        phoneRow.setGravity(Gravity.CENTER);
+
+        LinearLayout.LayoutParams phoneParams =
+                new LinearLayout.LayoutParams(-1, -2);
+
+        phoneParams.topMargin = dp(12);
+
+        TextView phoneIcon = new TextView(this);
+        phoneIcon.setText("☎");
+        phoneIcon.setTextSize(21);
+        phoneIcon.setGravity(Gravity.CENTER);
+        phoneIcon.setTextColor(
+                ContextCompat.getColor(this, R.color.brand)
+        );
+
+        phoneRow.addView(
+                phoneIcon,
+                new LinearLayout.LayoutParams(-2, -2)
+        );
+
+        TextView phoneText = new TextView(this);
+        phoneText.setText("  +53 53604959");
+        phoneText.setTextSize(13);
+        phoneText.setGravity(Gravity.CENTER);
+        phoneText.setTextColor(
+                ContextCompat.getColor(this, R.color.st_unknown)
+        );
+        phoneText.setTextIsSelectable(true);
+
+        phoneRow.addView(
+                phoneText,
+                new LinearLayout.LayoutParams(-2, -2)
+        );
+
+        content.addView(phoneRow, phoneParams);
+
+        // Ventana desplazable.
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
         scroll.addView(content);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
