@@ -215,12 +215,7 @@ public class SshTerminalView extends View {
     }
 
     public void clear() {
-        post(() -> {
-            resetScreen();
-            clampScrollOffset();
-            clearSelection();
-            invalidate();
-        });
+        post(() -> resetTerminal());
     }
 
     public int getTerminalColumns() {
