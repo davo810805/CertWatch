@@ -65,7 +65,6 @@ public class SshTerminalActivity extends AppCompatActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         createInterface();
     }
 
@@ -200,7 +199,26 @@ public class SshTerminalActivity extends AppCompatActivity {
                 this::sendTerminalInput
         );
 
+        // Notifica al servidor cuando cambia el tamaño de la terminal.
+        terminalView.setOnTerminalSizeChangedListener(
+                (columns, rows) -> updateRemoteTerminalSize(columns, rows)
+        );
+
         terminalPanel.setVisibility(View.GONE);
+    }
+
+    private void updateRemoteTerminalSize(int columns, int rows) {
+
+        ChannelShell current = channel;
+
+        if (!connected || current == null || !current.isConnected()) {
+            return;
+        }
+
+        try {
+            current.setPtySize(columns, rows, 0, 0);
+        } catch (Exception ignored) {
+        }
     }
 
     private EditText createInput(
@@ -343,21 +361,10 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     terminalView.post(() -> {
 
-                        ChannelShell current = channel;
-
-                        if (connected && current != null
-                                && current.isConnected()) {
-
-                            try {
-                                current.setPtySize(
-                                        terminalView.getTerminalColumns(),
-                                        terminalView.getTerminalRows(),
-                                        0,
-                                        0
-                                );
-                            } catch (Exception ignored) {
-                            }
-                        }
+                        updateRemoteTerminalSize(
+                                terminalView.getTerminalColumns(),
+                                terminalView.getTerminalRows()
+                        );
 
                         terminalView.write(
                                 "\r\nConexión SSH establecida.\r\n"
