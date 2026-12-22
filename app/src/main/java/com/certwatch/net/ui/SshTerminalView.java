@@ -55,21 +55,32 @@ public class SshTerminalView extends View {
     private int savedCursorX;
     private int savedCursorY;
 
+    private int alternateSavedCursorX;
+    private int alternateSavedCursorY;
+
+    private int scrollTop;
+    private int scrollBottom = 23;
+
     private int foreground = Color.rgb(220, 220, 220);
     private int background = Color.BLACK;
 
+    private int savedForeground = Color.rgb(220, 220, 220);
+    private int savedBackground = Color.BLACK;
+
     private boolean bold;
+    private boolean savedBold;
+
     private boolean cursorVisible = true;
     private boolean alternateMode;
+    private boolean escapeMode;
+    private boolean csiMode;
+    private boolean escapeIntermediate;
 
     private float characterWidth;
     private float characterHeight;
     private float textSize = 16f;
 
     private final StringBuilder escapeBuffer = new StringBuilder();
-
-    private boolean escapeMode;
-    private boolean csiMode;
 
     private final int[] palette = {
             Color.BLACK,
@@ -110,7 +121,6 @@ public class SshTerminalView extends View {
     }
 
     private void initialize() {
-
         setFocusable(true);
         setFocusableInTouchMode(true);
         setBackgroundColor(Color.BLACK);
@@ -123,6 +133,8 @@ public class SshTerminalView extends View {
 
         characterWidth = paint.measureText("M");
         characterHeight = textSize * 1.35f;
+
+        scrollBottom = rows - 1;
 
         resetScreen();
     }
@@ -144,13 +156,11 @@ public class SshTerminalView extends View {
     }
 
     public void write(String data) {
-
         if (data == null || data.isEmpty()) {
             return;
         }
 
         post(() -> {
-
             for (int i = 0; i < data.length(); i++) {
                 processCharacter(data.charAt(i));
             }
@@ -160,7 +170,6 @@ public class SshTerminalView extends View {
     }
 
     public void clear() {
-
         post(() -> {
             resetScreen();
             invalidate();
@@ -176,7 +185,6 @@ public class SshTerminalView extends View {
     }
 
     private void resetScreen() {
-
         screen.clear();
 
         for (int i = 0; i < rows; i++) {
@@ -186,19 +194,26 @@ public class SshTerminalView extends View {
         cursorX = 0;
         cursorY = 0;
 
+        savedCursorX = 0;
+        savedCursorY = 0;
+
+        scrollTop = 0;
+        scrollBottom = rows - 1;
+
         foreground = Color.rgb(220, 220, 220);
         background = Color.BLACK;
-
         bold = false;
+
+        cursorVisible = true;
 
         escapeMode = false;
         csiMode = false;
+        escapeIntermediate = false;
 
         escapeBuffer.setLength(0);
     }
 
     private Cell[] createEmptyLine() {
-
         Cell[] line = new Cell[columns];
 
         for (int i = 0; i < columns; i++) {
@@ -209,16 +224,16 @@ public class SshTerminalView extends View {
     }
 
     private void processCharacter(char c) {
-
         if (escapeMode) {
             processEscape(c);
             return;
         }
 
         switch (c) {
-
             case '\u001B':
                 escapeMode = true;
+                csiMode = false;
+                escapeIntermediate = false;
                 escapeBuffer.setLength(0);
                 return;
 
@@ -227,19 +242,13 @@ public class SshTerminalView extends View {
                 return;
 
             case '\n':
-                cursorY++;
-
-                if (cursorY >= rows) {
-                    scrollScreen();
-                    cursorY = rows - 1;
-                }
-
+            case '\u000B':
+            case '\u000C':
+                lineFeed();
                 return;
 
             case '\b':
-                if (cursorX > 0) {
-                    cursorX--;
-                }
+                cursorX = Math.max(0, cursorX - 1);
                 return;
 
             case '\t':
@@ -247,6 +256,9 @@ public class SshTerminalView extends View {
                         columns - 1,
                         ((cursorX / 8) + 1) * 8
                 );
+                return;
+
+            case '\u0007':
                 return;
 
             default:
@@ -257,16 +269,9 @@ public class SshTerminalView extends View {
     }
 
     private void putCharacter(char c) {
-
         if (cursorX >= columns) {
-
             cursorX = 0;
-            cursorY++;
-
-            if (cursorY >= rows) {
-                scrollScreen();
-                cursorY = rows - 1;
-            }
+            lineFeed();
         }
 
         Cell cell = screen.get(cursorY)[cursorX];
@@ -279,67 +284,120 @@ public class SshTerminalView extends View {
         cursorX++;
     }
 
-    private void processEscape(char c) {
-
-        if (!csiMode && escapeBuffer.length() == 0) {
-
-            if (c == '[') {
-                csiMode = true;
-                return;
-            }
-
-            if (c == '7') {
-                savedCursorX = cursorX;
-                savedCursorY = cursorY;
-                escapeMode = false;
-                return;
-            }
-
-            if (c == '8') {
-                cursorX = savedCursorX;
-                cursorY = savedCursorY;
-                clampCursor();
-                escapeMode = false;
-                return;
-            }
-
-            if (c == 'D') {
-
-                cursorY++;
-
-                if (cursorY >= rows) {
-                    scrollScreen();
-                    cursorY = rows - 1;
-                }
-
-                escapeMode = false;
-                return;
-            }
-
-            if (c == 'M') {
-                cursorY = Math.max(0, cursorY - 1);
-                escapeMode = false;
-                return;
-            }
-
-            escapeMode = false;
-            return;
-        }
-
-        escapeBuffer.append(c);
-
-        if (c >= '@' && c <= '~') {
-
-            executeCsi(escapeBuffer.toString());
-
-            escapeBuffer.setLength(0);
-            escapeMode = false;
-            csiMode = false;
+    private void lineFeed() {
+        if (cursorY == scrollBottom) {
+            scrollRegionUp(1);
+        } else if (cursorY < rows - 1) {
+            cursorY++;
         }
     }
 
-    private void executeCsi(String sequence) {
+    private void reverseIndex() {
+        if (cursorY == scrollTop) {
+            scrollRegionDown(1);
+        } else if (cursorY > 0) {
+            cursorY--;
+        }
+    }
 
+    private void processEscape(char c) {
+        if (!csiMode) {
+            if (escapeIntermediate) {
+                escapeIntermediate = false;
+                escapeMode = false;
+                escapeBuffer.setLength(0);
+                return;
+            }
+
+            if (escapeBuffer.length() == 0) {
+                switch (c) {
+                    case '[':
+                        csiMode = true;
+                        return;
+
+                    case '7':
+                        saveCursor();
+                        finishEscape();
+                        return;
+
+                    case '8':
+                        restoreCursor();
+                        finishEscape();
+                        return;
+
+                    case 'D':
+                        lineFeed();
+                        finishEscape();
+                        return;
+
+                    case 'M':
+                        reverseIndex();
+                        finishEscape();
+                        return;
+
+                    case 'E':
+                        cursorX = 0;
+                        lineFeed();
+                        finishEscape();
+                        return;
+
+                    case 'c':
+                        resetTerminal();
+                        finishEscape();
+                        return;
+
+                    case 'H':
+                        finishEscape();
+                        return;
+
+                    case '(':
+                    case ')':
+                    case '*':
+                    case '+':
+                    case '#':
+                    case '%':
+                        escapeIntermediate = true;
+                        return;
+
+                    default:
+                        finishEscape();
+                        return;
+                }
+            }
+        }
+
+        if (csiMode) {
+            if (c >= 0x40 && c <= 0x7E) {
+                escapeBuffer.append(c);
+                executeCsi(escapeBuffer.toString());
+                finishEscape();
+            } else if (c >= 0x20 && c <= 0x3F) {
+                escapeBuffer.append(c);
+
+                if (escapeBuffer.length() > 128) {
+                    finishEscape();
+                }
+            } else {
+                finishEscape();
+            }
+        }
+    }
+
+    private void finishEscape() {
+        escapeBuffer.setLength(0);
+        escapeMode = false;
+        csiMode = false;
+        escapeIntermediate = false;
+    }
+
+    private void resetTerminal() {
+        alternateMode = false;
+        alternateScreen.clear();
+        resetScreen();
+        invalidate();
+    }
+
+    private void executeCsi(String sequence) {
         if (sequence.isEmpty()) {
             return;
         }
@@ -357,21 +415,22 @@ public class SshTerminalView extends View {
 
         String[] values = parameters.isEmpty()
                 ? new String[0]
-                : parameters.split(";");
+                : parameters.split(";", -1);
 
         int first = getParameter(values, 0, 1);
 
         switch (command) {
-
             case 'A':
                 cursorY = Math.max(0, cursorY - first);
                 break;
 
             case 'B':
+            case 'e':
                 cursorY = Math.min(rows - 1, cursorY + first);
                 break;
 
             case 'C':
+            case 'a':
                 cursorX = Math.min(columns - 1, cursorX + first);
                 break;
 
@@ -379,21 +438,20 @@ public class SshTerminalView extends View {
                 cursorX = Math.max(0, cursorX - first);
                 break;
 
+            case 'E':
+                cursorY = Math.min(rows - 1, cursorY + first);
+                cursorX = 0;
+                break;
+
+            case 'F':
+                cursorY = Math.max(0, cursorY - first);
+                cursorX = 0;
+                break;
+
             case 'H':
             case 'f':
-
-                cursorY = Math.max(
-                        0,
-                        Math.min(rows - 1,
-                                getParameter(values, 0, 1) - 1)
-                );
-
-                cursorX = Math.max(
-                        0,
-                        Math.min(columns - 1,
-                                getParameter(values, 1, 1) - 1)
-                );
-
+                cursorY = getParameter(values, 0, 1) - 1;
+                cursorX = getParameter(values, 1, 1) - 1;
                 break;
 
             case 'J':
@@ -404,50 +462,85 @@ public class SshTerminalView extends View {
                 clearLine(getParameter(values, 0, 0));
                 break;
 
+            case 'X':
+                eraseCharacters(first);
+                break;
+
+            case '@':
+                insertCharacters(first);
+                break;
+
+            case 'P':
+                deleteCharacters(first);
+                break;
+
+            case 'L':
+                insertLines(first);
+                break;
+
+            case 'M':
+                deleteLines(first);
+                break;
+
+            case 'S':
+                scrollRegionUp(first);
+                break;
+
+            case 'T':
+                scrollRegionDown(first);
+                break;
+
             case 'm':
                 applyColors(values);
                 break;
 
             case 's':
-                savedCursorX = cursorX;
-                savedCursorY = cursorY;
+                saveCursor();
                 break;
 
             case 'u':
-                cursorX = savedCursorX;
-                cursorY = savedCursorY;
-                clampCursor();
+                restoreCursor();
                 break;
 
             case 'h':
             case 'l':
-
                 if (privateMode) {
-                    handlePrivateMode(
-                            values,
-                            command == 'h'
-                    );
+                    handlePrivateMode(values, command == 'h');
                 }
-
                 break;
 
             case 'G':
-                cursorX = Math.max(
-                        0,
-                        Math.min(columns - 1, first - 1)
-                );
+                cursorX = first - 1;
+                break;
+
+            case '`':
+                cursorX = first - 1;
                 break;
 
             case 'd':
-                cursorY = Math.max(
-                        0,
-                        Math.min(rows - 1, first - 1)
-                );
+                cursorY = first - 1;
                 break;
 
             case 'r':
-                cursorY = 0;
-                cursorX = 0;
+                setScrollRegion(
+                        getParameter(values, 0, 1),
+                        getParameter(values, 1, rows)
+                );
+                break;
+
+            case 'n':
+                sendStatusReport(first);
+                break;
+
+            case 'c':
+                sendInput("\u001B[?1;2c");
+                break;
+
+            case 'g':
+                // Limpieza de tabulaciones no implementada.
+                break;
+
+            default:
                 break;
         }
 
@@ -459,13 +552,13 @@ public class SshTerminalView extends View {
             int index,
             int fallback
     ) {
-
         if (index >= values.length || values[index].isEmpty()) {
             return fallback;
         }
 
         try {
-            return Integer.parseInt(values[index]);
+            int value = Integer.parseInt(values[index]);
+            return value == 0 ? fallback : value;
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -475,29 +568,61 @@ public class SshTerminalView extends View {
             String[] values,
             boolean enabled
     ) {
-
         for (String value : values) {
-
             try {
-
                 int mode = Integer.parseInt(value);
 
-                if (mode == 25) {
-                    cursorVisible = enabled;
-                }
+                switch (mode) {
+                    case 25:
+                        cursorVisible = enabled;
+                        break;
 
-                if (mode == 1049) {
-                    switchAlternateScreen(enabled);
-                }
+                    case 47:
+                    case 1047:
+                    case 1049:
+                        switchAlternateScreen(enabled);
+                        break;
 
+                    case 1048:
+                        if (enabled) {
+                            saveCursor();
+                        } else {
+                            restoreCursor();
+                        }
+                        break;
+
+                    default:
+                        break;
+                }
             } catch (NumberFormatException ignored) {
             }
         }
     }
 
-    private void switchAlternateScreen(boolean enabled) {
+    private void saveCursor() {
+        savedCursorX = cursorX;
+        savedCursorY = cursorY;
 
+        savedForeground = foreground;
+        savedBackground = background;
+        savedBold = bold;
+    }
+
+    private void restoreCursor() {
+        cursorX = savedCursorX;
+        cursorY = savedCursorY;
+
+        foreground = savedForeground;
+        background = savedBackground;
+        bold = savedBold;
+
+        clampCursor();
+    }
+
+    private void switchAlternateScreen(boolean enabled) {
         if (enabled && !alternateMode) {
+            alternateSavedCursorX = cursorX;
+            alternateSavedCursorY = cursorY;
 
             alternateScreen.clear();
 
@@ -506,10 +631,17 @@ public class SshTerminalView extends View {
             }
 
             alternateMode = true;
-            resetScreen();
+
+            screen.clear();
+
+            for (int i = 0; i < rows; i++) {
+                screen.add(createEmptyLine());
+            }
+
+            cursorX = 0;
+            cursorY = 0;
 
         } else if (!enabled && alternateMode) {
-
             screen.clear();
 
             for (Cell[] line : alternateScreen) {
@@ -517,29 +649,144 @@ public class SshTerminalView extends View {
             }
 
             alternateScreen.clear();
-
             alternateMode = false;
 
-            cursorX = 0;
-            cursorY = 0;
+            cursorX = alternateSavedCursorX;
+            cursorY = alternateSavedCursorY;
+
+            clampCursor();
         }
     }
 
-    private Cell[] copyLine(Cell[] original) {
+    private void setScrollRegion(int top, int bottom) {
+        int newTop = top - 1;
+        int newBottom = bottom - 1;
 
+        if (newTop >= 0
+                && newBottom < rows
+                && newTop < newBottom) {
+
+            scrollTop = newTop;
+            scrollBottom = newBottom;
+        } else {
+            scrollTop = 0;
+            scrollBottom = rows - 1;
+        }
+
+        cursorX = 0;
+        cursorY = 0;
+    }
+
+    private void scrollRegionUp(int count) {
+        count = Math.max(1, Math.min(count, rows));
+
+        for (int n = 0; n < count; n++) {
+            if (scrollTop < 0
+                    || scrollBottom >= screen.size()
+                    || scrollTop > scrollBottom) {
+                return;
+            }
+
+            screen.remove(scrollTop);
+            screen.add(scrollBottom, createEmptyLine());
+        }
+    }
+
+    private void scrollRegionDown(int count) {
+        count = Math.max(1, Math.min(count, rows));
+
+        for (int n = 0; n < count; n++) {
+            if (scrollTop < 0
+                    || scrollBottom >= screen.size()
+                    || scrollTop > scrollBottom) {
+                return;
+            }
+
+            screen.remove(scrollBottom);
+            screen.add(scrollTop, createEmptyLine());
+        }
+    }
+
+    private void insertLines(int count) {
+        if (cursorY < scrollTop || cursorY > scrollBottom) {
+            return;
+        }
+
+        count = Math.max(1, Math.min(count, scrollBottom - cursorY + 1));
+
+        for (int i = 0; i < count; i++) {
+            screen.remove(scrollBottom);
+            screen.add(cursorY, createEmptyLine());
+        }
+    }
+
+    private void deleteLines(int count) {
+        if (cursorY < scrollTop || cursorY > scrollBottom) {
+            return;
+        }
+
+        count = Math.max(1, Math.min(count, scrollBottom - cursorY + 1));
+
+        for (int i = 0; i < count; i++) {
+            screen.remove(cursorY);
+            screen.add(scrollBottom, createEmptyLine());
+        }
+    }
+
+    private void insertCharacters(int count) {
+        Cell[] line = screen.get(cursorY);
+
+        count = Math.max(1, Math.min(count, columns - cursorX));
+
+        for (int x = columns - 1; x >= cursorX + count; x--) {
+            line[x] = copyCell(line[x - count]);
+        }
+
+        for (int x = cursorX; x < cursorX + count; x++) {
+            line[x] = new Cell();
+        }
+    }
+
+    private void deleteCharacters(int count) {
+        Cell[] line = screen.get(cursorY);
+
+        count = Math.max(1, Math.min(count, columns - cursorX));
+
+        for (int x = cursorX; x < columns - count; x++) {
+            line[x] = copyCell(line[x + count]);
+        }
+
+        for (int x = columns - count; x < columns; x++) {
+            line[x] = new Cell();
+        }
+    }
+
+    private void eraseCharacters(int count) {
+        Cell[] line = screen.get(cursorY);
+
+        count = Math.max(1, Math.min(count, columns - cursorX));
+
+        for (int x = cursorX; x < cursorX + count; x++) {
+            line[x] = new Cell();
+        }
+    }
+
+    private Cell copyCell(Cell source) {
+        Cell cell = new Cell();
+
+        cell.value = source.value;
+        cell.foreground = source.foreground;
+        cell.background = source.background;
+        cell.bold = source.bold;
+
+        return cell;
+    }
+
+    private Cell[] copyLine(Cell[] original) {
         Cell[] copy = new Cell[columns];
 
         for (int i = 0; i < columns; i++) {
-
-            Cell source = original[i];
-            Cell cell = new Cell();
-
-            cell.value = source.value;
-            cell.foreground = source.foreground;
-            cell.background = source.background;
-            cell.bold = source.bold;
-
-            copy[i] = cell;
+            copy[i] = copyCell(original[i]);
         }
 
         return copy;
@@ -550,29 +797,24 @@ public class SshTerminalView extends View {
             int newColumns,
             int newRows
     ) {
-
         List<Cell[]> resized = new ArrayList<>();
 
         for (int y = 0; y < newRows; y++) {
-
             Cell[] line = new Cell[newColumns];
 
             for (int x = 0; x < newColumns; x++) {
-
                 if (y < original.size()
                         && x < original.get(y).length) {
 
                     Cell source = original.get(y)[x];
 
                     Cell cell = new Cell();
-
                     cell.value = source.value;
                     cell.foreground = source.foreground;
                     cell.background = source.background;
                     cell.bold = source.bold;
 
                     line[x] = cell;
-
                 } else {
                     line[x] = new Cell();
                 }
@@ -585,7 +827,6 @@ public class SshTerminalView extends View {
     }
 
     private void resizeTerminal(int newColumns, int newRows) {
-
         if (newColumns < 1 || newRows < 1) {
             return;
         }
@@ -594,11 +835,8 @@ public class SshTerminalView extends View {
             return;
         }
 
-        // Guardar el contenido antes de modificar la pantalla.
-        List<Cell[]> oldScreen = screenCopy();
-
         List<Cell[]> resizedScreen =
-                resizeBuffer(oldScreen, newColumns, newRows);
+                resizeBuffer(screen, newColumns, newRows);
 
         List<Cell[]> resizedAlternate = null;
 
@@ -610,7 +848,6 @@ public class SshTerminalView extends View {
             );
         }
 
-        // Aplicar las nuevas dimensiones.
         screen.clear();
         screen.addAll(resizedScreen);
 
@@ -628,6 +865,20 @@ public class SshTerminalView extends View {
         savedCursorX = Math.min(savedCursorX, columns - 1);
         savedCursorY = Math.min(savedCursorY, rows - 1);
 
+        alternateSavedCursorX =
+                Math.min(alternateSavedCursorX, columns - 1);
+
+        alternateSavedCursorY =
+                Math.min(alternateSavedCursorY, rows - 1);
+
+        scrollTop = Math.min(scrollTop, rows - 1);
+        scrollBottom = Math.min(scrollBottom, rows - 1);
+
+        if (scrollTop >= scrollBottom) {
+            scrollTop = 0;
+            scrollBottom = rows - 1;
+        }
+
         invalidate();
 
         if (sizeChangedListener != null) {
@@ -638,39 +889,26 @@ public class SshTerminalView extends View {
         }
     }
 
-    private List<Cell[]> screenCopy() {
-
-        List<Cell[]> copy = new ArrayList<>();
-
-        for (Cell[] line : screen) {
-            copy.add(copyLine(line));
-        }
-
-        return copy;
-    }
-
     private void clampCursor() {
-
         cursorX = Math.max(0, Math.min(columns - 1, cursorX));
         cursorY = Math.max(0, Math.min(rows - 1, cursorY));
     }
 
     private void clearDisplay(int mode) {
-
         if (mode == 2 || mode == 3) {
-
             for (int i = 0; i < rows; i++) {
                 screen.set(i, createEmptyLine());
             }
 
-            cursorX = 0;
-            cursorY = 0;
+            if (mode == 2) {
+                cursorX = 0;
+                cursorY = 0;
+            }
 
             return;
         }
 
         if (mode == 0) {
-
             clearLine(0);
 
             for (int i = cursorY + 1; i < rows; i++) {
@@ -678,7 +916,6 @@ public class SshTerminalView extends View {
             }
 
         } else if (mode == 1) {
-
             for (int i = 0; i < cursorY; i++) {
                 screen.set(i, createEmptyLine());
             }
@@ -688,7 +925,6 @@ public class SshTerminalView extends View {
     }
 
     private void clearLine(int mode) {
-
         Cell[] line = screen.get(cursorY);
 
         int start = 0;
@@ -698,6 +934,8 @@ public class SshTerminalView extends View {
             start = cursorX;
         } else if (mode == 1) {
             end = cursorX;
+        } else if (mode != 2) {
+            return;
         }
 
         for (int i = start; i <= end; i++) {
@@ -705,21 +943,33 @@ public class SshTerminalView extends View {
         }
     }
 
-    private void applyColors(String[] values) {
+    private void sendStatusReport(int mode) {
+        if (mode == 5) {
+            sendInput("\u001B[0n");
+        } else if (mode == 6) {
+            sendInput(
+                    "\u001B["
+                            + (cursorY + 1)
+                            + ";"
+                            + (cursorX + 1)
+                            + "R"
+            );
+        }
+    }
 
+    private void applyColors(String[] values) {
         if (values.length == 0) {
             resetColors();
             return;
         }
 
-        for (String value : values) {
-
+        for (int i = 0; i < values.length; i++) {
             int code;
 
             try {
-                code = value.isEmpty()
+                code = values[i].isEmpty()
                         ? 0
-                        : Integer.parseInt(value);
+                        : Integer.parseInt(values[i]);
             } catch (NumberFormatException e) {
                 continue;
             }
@@ -750,30 +1000,37 @@ public class SshTerminalView extends View {
 
             } else if (code == 49) {
                 background = Color.BLACK;
+
+            } else if ((code == 38 || code == 48)
+                    && i + 2 < values.length
+                    && "5".equals(values[i + 1])) {
+
+                try {
+                    int colorIndex = Integer.parseInt(values[i + 2]);
+
+                    if (colorIndex >= 0 && colorIndex <= 15) {
+                        if (code == 38) {
+                            foreground = palette[colorIndex];
+                        } else {
+                            background = palette[colorIndex];
+                        }
+                    }
+
+                    i += 2;
+                } catch (NumberFormatException ignored) {
+                }
             }
         }
     }
 
     private void resetColors() {
-
         foreground = Color.rgb(220, 220, 220);
         background = Color.BLACK;
         bold = false;
     }
 
-    private void scrollScreen() {
-
-        if (screen.isEmpty()) {
-            return;
-        }
-
-        screen.remove(0);
-        screen.add(createEmptyLine());
-    }
-
     @Override
     protected void onDraw(Canvas canvas) {
-
         super.onDraw(canvas);
 
         canvas.drawColor(Color.BLACK);
@@ -783,18 +1040,15 @@ public class SshTerminalView extends View {
         }
 
         for (int y = 0; y < rows; y++) {
-
             Cell[] line = screen.get(y);
 
             for (int x = 0; x < columns; x++) {
-
                 Cell cell = line[x];
 
                 float left = x * characterWidth;
                 float top = y * characterHeight;
 
                 if (cell.background != Color.BLACK) {
-
                     backgroundPaint.setColor(cell.background);
 
                     canvas.drawRect(
@@ -807,7 +1061,6 @@ public class SshTerminalView extends View {
                 }
 
                 if (cell.value != ' ') {
-
                     paint.setColor(cell.foreground);
                     paint.setFakeBoldText(cell.bold);
 
@@ -824,7 +1077,6 @@ public class SshTerminalView extends View {
         paint.setFakeBoldText(false);
 
         if (cursorVisible && isFocused()) {
-
             paint.setColor(Color.WHITE);
 
             float left = cursorX * characterWidth;
@@ -847,7 +1099,6 @@ public class SshTerminalView extends View {
             int oldw,
             int oldh
     ) {
-
         super.onSizeChanged(w, h, oldw, oldh);
 
         if (characterWidth <= 0 || characterHeight <= 0) {
@@ -869,9 +1120,7 @@ public class SshTerminalView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
-
             requestFocus();
 
             InputMethodManager imm =
@@ -900,7 +1149,6 @@ public class SshTerminalView extends View {
     public InputConnection onCreateInputConnection(
             EditorInfo outAttrs
     ) {
-
         outAttrs.inputType =
                 android.text.InputType.TYPE_CLASS_TEXT
                         | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
@@ -908,20 +1156,17 @@ public class SshTerminalView extends View {
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
 
         return new BaseInputConnection(this, false) {
-
             @Override
             public boolean commitText(
                     CharSequence text,
                     int newCursorPosition
             ) {
-
                 sendInput(text.toString());
                 return true;
             }
 
             @Override
             public boolean sendKeyEvent(KeyEvent event) {
-
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     handleKey(event);
                 }
@@ -933,17 +1178,14 @@ public class SshTerminalView extends View {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-
         handleKey(event);
         return true;
     }
 
     private void handleKey(KeyEvent event) {
-
         String value = null;
 
         switch (event.getKeyCode()) {
-
             case KeyEvent.KEYCODE_ENTER:
                 value = "\r";
                 break;
@@ -985,9 +1227,7 @@ public class SshTerminalView extends View {
                 break;
 
             default:
-
                 if (event.isCtrlPressed()) {
-
                     int unicode = event.getUnicodeChar();
 
                     if (unicode >= 'a' && unicode <= 'z') {
@@ -996,7 +1236,6 @@ public class SshTerminalView extends View {
                         );
                     }
                 }
-
                 break;
         }
 
@@ -1006,7 +1245,6 @@ public class SshTerminalView extends View {
     }
 
     private void sendInput(String value) {
-
         if (inputListener != null
                 && value != null
                 && !value.isEmpty()) {
