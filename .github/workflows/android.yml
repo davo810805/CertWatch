@@ -34,8 +34,17 @@ jobs:
           echo "===== VALIDACION XML ====="
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/res/menu/bottom_nav.xml'); print('XML CORRECTO')"
 
+      - name: Inspect AndroidManifest.xml
+        run: |
+          echo "===== CONTENIDO DEL MANIFEST ====="
+          cat -n app/src/main/AndroidManifest.xml
+          echo "===== BYTES DEL MANIFEST ====="
+          xxd app/src/main/AndroidManifest.xml
+          echo "===== VALIDACION XML ====="
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/AndroidManifest.xml'); print('MANIFEST XML CORRECTO')"
+
       - name: Build with Gradle
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
