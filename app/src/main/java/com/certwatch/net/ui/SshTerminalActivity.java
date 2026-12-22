@@ -20,6 +20,7 @@ import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
 
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.OutputStream;
@@ -356,7 +357,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                         0
                 );
 
-                java.io.InputStream in = newChannel.getInputStream();
+                InputStream in = newChannel.getInputStream();
                 OutputStream out = newChannel.getOutputStream();
 
                 newChannel.connect(10000);
@@ -423,18 +424,23 @@ public class SshTerminalActivity extends AppCompatActivity {
                 }
 
                 closeConnection();
-                connecting = false;
 
                 if (!activityDestroyed) {
                     runOnUiThread(() -> {
 
                         if (!isFinishing() && !isDestroyed()) {
+
                             btnConnect.setEnabled(true);
 
                             terminalView.write(
                                     "\r\nError SSH: "
                                             + errorMessage(e)
                                             + "\r\n"
+                            );
+
+                            showMessage(
+                                    "No se pudo establecer la conexión SSH:\n\n"
+                                            + errorMessage(e)
                             );
                         }
                     });
@@ -444,7 +450,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         }, "CertWatch-SSH-Connect").start();
     }
 
-    private void startReader(java.io.InputStream input) {
+    private void startReader(InputStream input) {
 
         readerThread = new Thread(() -> {
 
@@ -581,6 +587,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         reading = false;
         connected = false;
+        connecting = false;
 
         ChannelShell currentChannel = channel;
         Session currentSession = session;
@@ -617,7 +624,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void showMessage(String message) {
 
-        if (activityDestroyed || isFinishing()) {
+        if (activityDestroyed || isFinishing() || isDestroyed()) {
             return;
         }
 
