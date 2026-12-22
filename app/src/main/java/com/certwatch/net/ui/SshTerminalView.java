@@ -510,9 +510,6 @@ public class SshTerminalView extends View {
                 break;
 
             case 'G':
-                cursorX = first - 1;
-                break;
-
             case '`':
                 cursorX = first - 1;
                 break;
@@ -537,7 +534,6 @@ public class SshTerminalView extends View {
                 break;
 
             case 'g':
-                // Limpieza de tabulaciones no implementada.
                 break;
 
             default:
@@ -1183,9 +1179,16 @@ public class SshTerminalView extends View {
     }
 
     private void handleKey(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        int unicode = event.getUnicodeChar();
+
+        boolean ctrl = event.isCtrlPressed();
+        boolean alt = event.isAltPressed();
+        boolean shift = event.isShiftPressed();
+
         String value = null;
 
-        switch (event.getKeyCode()) {
+        switch (keyCode) {
             case KeyEvent.KEYCODE_ENTER:
                 value = "\r";
                 break;
@@ -1194,8 +1197,12 @@ public class SshTerminalView extends View {
                 value = "\u007F";
                 break;
 
+            case KeyEvent.KEYCODE_FORWARD_DEL:
+                value = "\u001B[3~";
+                break;
+
             case KeyEvent.KEYCODE_TAB:
-                value = "\t";
+                value = shift ? "\u001B[Z" : "\t";
                 break;
 
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -1222,24 +1229,129 @@ public class SshTerminalView extends View {
                 value = "\u001B[F";
                 break;
 
+            case KeyEvent.KEYCODE_PAGE_UP:
+                value = "\u001B[5~";
+                break;
+
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+                value = "\u001B[6~";
+                break;
+
+            case KeyEvent.KEYCODE_INSERT:
+                value = "\u001B[2~";
+                break;
+
             case KeyEvent.KEYCODE_ESCAPE:
                 value = "\u001B";
                 break;
 
-            default:
-                if (event.isCtrlPressed()) {
-                    int unicode = event.getUnicodeChar();
+            case KeyEvent.KEYCODE_F1:
+                value = "\u001BOP";
+                break;
 
-                    if (unicode >= 'a' && unicode <= 'z') {
-                        value = String.valueOf(
-                                (char) (unicode - 'a' + 1)
-                        );
+            case KeyEvent.KEYCODE_F2:
+                value = "\u001BOQ";
+                break;
+
+            case KeyEvent.KEYCODE_F3:
+                value = "\u001BOR";
+                break;
+
+            case KeyEvent.KEYCODE_F4:
+                value = "\u001BOS";
+                break;
+
+            case KeyEvent.KEYCODE_F5:
+                value = "\u001B[15~";
+                break;
+
+            case KeyEvent.KEYCODE_F6:
+                value = "\u001B[17~";
+                break;
+
+            case KeyEvent.KEYCODE_F7:
+                value = "\u001B[18~";
+                break;
+
+            case KeyEvent.KEYCODE_F8:
+                value = "\u001B[19~";
+                break;
+
+            case KeyEvent.KEYCODE_F9:
+                value = "\u001B[20~";
+                break;
+
+            case KeyEvent.KEYCODE_F10:
+                value = "\u001B[21~";
+                break;
+
+            case KeyEvent.KEYCODE_F11:
+                value = "\u001B[23~";
+                break;
+
+            case KeyEvent.KEYCODE_F12:
+                value = "\u001B[24~";
+                break;
+
+            default:
+                if (ctrl) {
+                    int character = unicode;
+
+                    if (character >= 'a' && character <= 'z') {
+                        character = character - 'a' + 1;
+
+                    } else if (character >= 'A' && character <= 'Z') {
+                        character = character - 'A' + 1;
+
+                    } else {
+                        switch (character) {
+                            case ' ':
+                            case '2':
+                                character = 0;
+                                break;
+
+                            case '[':
+                                character = 27;
+                                break;
+
+                            case '\\':
+                                character = 28;
+                                break;
+
+                            case ']':
+                                character = 29;
+                                break;
+
+                            case '^':
+                                character = 30;
+                                break;
+
+                            case '_':
+                                character = 31;
+                                break;
+
+                            default:
+                                character = -1;
+                                break;
+                        }
                     }
+
+                    if (character >= 0 && character <= 31) {
+                        value = String.valueOf((char) character);
+                    }
+
+                } else if (unicode != 0) {
+                    value = String.valueOf((char) unicode);
                 }
+
                 break;
         }
 
         if (value != null) {
+            if (alt && !ctrl && !value.startsWith("\u001B")) {
+                value = "\u001B" + value;
+            }
+
             sendInput(value);
         }
     }
