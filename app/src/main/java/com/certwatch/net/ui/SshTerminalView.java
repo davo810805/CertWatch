@@ -98,7 +98,6 @@ public class SshTerminalView extends View {
 
     private boolean pendingWrap;
 
-    // Compatibilidad con Bracketed Paste (DECSET 2004).
     private boolean bracketedPasteMode;
 
     private int stringControlMode = STRING_NONE;
@@ -747,13 +746,11 @@ public class SshTerminalView extends View {
                         finishEscape();
                         return;
 
-                    // DECKPAM: activar teclado numérico de aplicación.
                     case '=':
                         applicationKeypadMode = true;
                         finishEscape();
                         return;
 
-                    // DECKPNM: volver al teclado numérico normal.
                     case '>':
                         applicationKeypadMode = false;
                         finishEscape();
@@ -1071,7 +1068,6 @@ public class SshTerminalView extends View {
                         }
                         break;
 
-                    // DECSET 2004: Bracketed Paste Mode.
                     case 2004:
                         bracketedPasteMode = enabled;
                         break;
@@ -2005,11 +2001,6 @@ public class SshTerminalView extends View {
         return true;
     }
 
-    /*
-     * Traduce las teclas del bloque numérico al formato VT100.
-     * En modo normal envía caracteres; en modo aplicación
-     * utiliza las secuencias ESC O correspondientes.
-     */
     private String getKeypadInput(int keyCode) {
 
         switch (keyCode) {
@@ -2072,6 +2063,86 @@ public class SshTerminalView extends View {
         }
     }
 
+    /*
+     * Codificación de modificadores xterm:
+     * Shift = 1
+     * Alt   = 2
+     * Ctrl  = 4
+     *
+     * El valor transmitido es 1 + la suma de modificadores.
+     */
+    private int getModifierParameter(KeyEvent event) {
+        int modifier = 1;
+
+        if (event.isShiftPressed()) {
+            modifier += 1;
+        }
+
+        if (event.isAltPressed()) {
+            modifier += 2;
+        }
+
+        if (event.isCtrlPressed()) {
+            modifier += 4;
+        }
+
+        return modifier;
+    }
+
+    private boolean hasModifiers(KeyEvent event) {
+        return event.isShiftPressed()
+                || event.isAltPressed()
+                || event.isCtrlPressed();
+    }
+
+    /*
+     * Secuencias CSI para flechas, Inicio y Fin.
+     */
+    private String getModifiedCursorSequence(
+            char finalCharacter,
+            KeyEvent event
+    ) {
+        if (!hasModifiers(event)) {
+            return null;
+        }
+
+        int modifier = getModifierParameter(event);
+
+        return "\u001B[1;" + modifier + finalCharacter;
+    }
+
+    /*
+     * Secuencias de teclas de función F1-F4.
+     */
+    private String getModifiedFunctionSequence(
+            char finalCharacter,
+            KeyEvent event
+    ) {
+        if (!hasModifiers(event)) {
+            return null;
+        }
+
+        int modifier = getModifierParameter(event);
+
+        return "\u001B[1;" + modifier + finalCharacter;
+    }
+
+    /*
+     * Secuencias de teclas de función F5-F12.
+     */
+    private String getModifiedTildeSequence(
+            int number,
+            KeyEvent event
+    ) {
+        if (!hasModifiers(event)) {
+            return null;
+        }
+
+        int modifier = getModifierParameter(event);
+
+        return "\u001B[" + number + ";" + modifier + "~";
+    }
+
     private void handleKey(KeyEvent event) {
         int keyCode = event.getKeyCode();
         int unicode = event.getUnicodeChar();
@@ -2080,10 +2151,7 @@ public class SshTerminalView extends View {
         boolean alt = event.isAltPressed();
         boolean shift = event.isShiftPressed();
 
-        String value = null;
-
-        // Primero se comprueba si la tecla pertenece al bloque numérico.
-        value = getKeypadInput(keyCode);
+        String value = getKeypadInput(keyCode);
 
         if (value == null) {
             switch (keyCode) {
@@ -2104,45 +2172,81 @@ public class SshTerminalView extends View {
                     break;
 
                 case KeyEvent.KEYCODE_DPAD_UP:
-                    value = applicationCursorMode
-                            ? "\u001BOA" : "\u001B[A";
+                    value = getModifiedCursorSequence('A', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOA" : "\u001B[A";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_DPAD_DOWN:
-                    value = applicationCursorMode
-                            ? "\u001BOB" : "\u001B[B";
+                    value = getModifiedCursorSequence('B', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOB" : "\u001B[B";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    value = applicationCursorMode
-                            ? "\u001BOC" : "\u001B[C";
+                    value = getModifiedCursorSequence('C', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOC" : "\u001B[C";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    value = applicationCursorMode
-                            ? "\u001BOD" : "\u001B[D";
+                    value = getModifiedCursorSequence('D', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOD" : "\u001B[D";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_MOVE_HOME:
-                    value = applicationCursorMode
-                            ? "\u001BOH" : "\u001B[H";
+                    value = getModifiedCursorSequence('H', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOH" : "\u001B[H";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_MOVE_END:
-                    value = applicationCursorMode
-                            ? "\u001BOF" : "\u001B[F";
+                    value = getModifiedCursorSequence('F', event);
+
+                    if (value == null) {
+                        value = applicationCursorMode
+                                ? "\u001BOF" : "\u001B[F";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_PAGE_UP:
-                    value = "\u001B[5~";
+                    value = getModifiedTildeSequence(5, event);
+
+                    if (value == null) {
+                        value = "\u001B[5~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_PAGE_DOWN:
-                    value = "\u001B[6~";
+                    value = getModifiedTildeSequence(6, event);
+
+                    if (value == null) {
+                        value = "\u001B[6~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_INSERT:
-                    value = "\u001B[2~";
+                    value = getModifiedTildeSequence(2, event);
+
+                    if (value == null) {
+                        value = "\u001B[2~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_ESCAPE:
@@ -2150,51 +2254,99 @@ public class SshTerminalView extends View {
                     break;
 
                 case KeyEvent.KEYCODE_F1:
-                    value = "\u001BOP";
+                    value = getModifiedFunctionSequence('P', event);
+
+                    if (value == null) {
+                        value = "\u001BOP";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F2:
-                    value = "\u001BOQ";
+                    value = getModifiedFunctionSequence('Q', event);
+
+                    if (value == null) {
+                        value = "\u001BOQ";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F3:
-                    value = "\u001BOR";
+                    value = getModifiedFunctionSequence('R', event);
+
+                    if (value == null) {
+                        value = "\u001BOR";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F4:
-                    value = "\u001BOS";
+                    value = getModifiedFunctionSequence('S', event);
+
+                    if (value == null) {
+                        value = "\u001BOS";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F5:
-                    value = "\u001B[15~";
+                    value = getModifiedTildeSequence(15, event);
+
+                    if (value == null) {
+                        value = "\u001B[15~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F6:
-                    value = "\u001B[17~";
+                    value = getModifiedTildeSequence(17, event);
+
+                    if (value == null) {
+                        value = "\u001B[17~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F7:
-                    value = "\u001B[18~";
+                    value = getModifiedTildeSequence(18, event);
+
+                    if (value == null) {
+                        value = "\u001B[18~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F8:
-                    value = "\u001B[19~";
+                    value = getModifiedTildeSequence(19, event);
+
+                    if (value == null) {
+                        value = "\u001B[19~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F9:
-                    value = "\u001B[20~";
+                    value = getModifiedTildeSequence(20, event);
+
+                    if (value == null) {
+                        value = "\u001B[20~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F10:
-                    value = "\u001B[21~";
+                    value = getModifiedTildeSequence(21, event);
+
+                    if (value == null) {
+                        value = "\u001B[21~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F11:
-                    value = "\u001B[23~";
+                    value = getModifiedTildeSequence(23, event);
+
+                    if (value == null) {
+                        value = "\u001B[23~";
+                    }
                     break;
 
                 case KeyEvent.KEYCODE_F12:
-                    value = "\u001B[24~";
+                    value = getModifiedTildeSequence(24, event);
+
+                    if (value == null) {
+                        value = "\u001B[24~";
+                    }
                     break;
 
                 default:
@@ -2253,7 +2405,12 @@ public class SshTerminalView extends View {
         }
 
         if (value != null) {
-            if (alt && !ctrl && !value.startsWith("\u001B")) {
+            /*
+             * Las secuencias modificadas ya incluyen sus propios
+             * códigos de control. No se antepone otro ESC.
+             */
+            if (alt && !ctrl
+                    && !value.startsWith("\u001B")) {
                 value = "\u001B" + value;
             }
 
