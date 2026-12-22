@@ -1,6 +1,8 @@
 
 package com.certwatch.net.ui;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -94,6 +96,9 @@ public class SshTerminalView extends View {
     private boolean originMode;
 
     private boolean pendingWrap;
+
+    // Compatibilidad con Bracketed Paste (DECSET 2004).
+    private boolean bracketedPasteMode;
 
     private int stringControlMode = STRING_NONE;
     private boolean stringEscapePending;
@@ -245,6 +250,7 @@ public class SshTerminalView extends View {
         autoWrapMode = true;
         originMode = false;
         pendingWrap = false;
+        bracketedPasteMode = false;
 
         escapeMode = false;
         csiMode = false;
@@ -1049,6 +1055,11 @@ public class SshTerminalView extends View {
                         } else {
                             restoreCursor();
                         }
+                        break;
+
+                    // DECSET 2004: Bracketed Paste Mode.
+                    case 2004:
+                        bracketedPasteMode = enabled;
                         break;
 
                     default:
@@ -1918,6 +1929,16 @@ public class SshTerminalView extends View {
             }
 
             @Override
+            public boolean performContextMenuAction(int id) {
+                if (id == android.R.id.paste) {
+                    pasteFromClipboard();
+                    return true;
+                }
+
+                return super.performContextMenuAction(id);
+            }
+
+            @Override
             public boolean sendKeyEvent(KeyEvent event) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     handleKey(event);
@@ -1926,6 +1947,42 @@ public class SshTerminalView extends View {
                 return true;
             }
         };
+    }
+
+    private void pasteFromClipboard() {
+        ClipboardManager clipboard =
+                (ClipboardManager) getContext()
+                        .getSystemService(Context.CLIPBOARD_SERVICE);
+
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            return;
+        }
+
+        ClipData clip = clipboard.getPrimaryClip();
+
+        if (clip == null || clip.getItemCount() == 0) {
+            return;
+        }
+
+        CharSequence pastedText;
+
+        try {
+            pastedText = clip.getItemAt(0).coerceToText(getContext());
+        } catch (Exception e) {
+            return;
+        }
+
+        if (pastedText == null || pastedText.length() == 0) {
+            return;
+        }
+
+        String text = pastedText.toString();
+
+        if (bracketedPasteMode) {
+            sendInput("\u001B[200~" + text + "\u001B[201~");
+        } else {
+            sendInput(text);
+        }
     }
 
     @Override
