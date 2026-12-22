@@ -1522,20 +1522,34 @@ public class SshTerminalView extends View {
         return createEmptyLine();
     }
 
+    /*
+     * ED (Erase in Display):
+     * 0 = borrar desde el cursor hasta el final.
+     * 1 = borrar desde el principio hasta el cursor.
+     * 2 = borrar toda la pantalla, conservando el cursor.
+     * 3 = borrar el historial de desplazamiento.
+     */
     private void clearDisplay(int mode) {
-        if (mode == 2 || mode == 3) {
+
+        // ED 3: borrar solamente el historial.
+        // La pantalla visible debe permanecer intacta.
+        if (mode == 3) {
+            scrollback.clear();
+            scrollOffset = 0;
+            return;
+        }
+
+        // ED 2: borrar toda la pantalla visible.
+        // No se modifica la posición del cursor.
+        if (mode == 2) {
             for (int i = 0; i < rows; i++) {
                 screen.set(i, createEmptyLine());
-            }
-
-            if (mode == 2) {
-                cursorX = 0;
-                cursorY = 0;
             }
 
             return;
         }
 
+        // ED 0: borrar desde el cursor hasta el final.
         if (mode == 0) {
             clearLine(0);
 
@@ -1543,6 +1557,7 @@ public class SshTerminalView extends View {
                 screen.set(i, createEmptyLine());
             }
 
+        // ED 1: borrar desde el principio hasta el cursor.
         } else if (mode == 1) {
             for (int i = 0; i < cursorY; i++) {
                 screen.set(i, createEmptyLine());
@@ -1908,9 +1923,17 @@ public class SshTerminalView extends View {
     }
 
     private void clearSelection() {
+        boolean hadSelection = selectionMode
+                || selectionStart >= 0
+                || selectionEnd >= 0;
+
         selectionMode = false;
         selectionStart = -1;
         selectionEnd = -1;
+
+        if (hadSelection) {
+            invalidate();
+        }
     }
 
     private void copySelection() {
@@ -1931,8 +1954,20 @@ public class SshTerminalView extends View {
         for (int y = startRow; y <= endRow; y++) {
             Cell[] line = getVisibleLine(y);
 
-            int firstColumn = (y == startRow) ? start % columns : 0;
-            int lastColumn = (y == endRow) ? end % columns : columns - 1;
+            int firstColumn = (y == startRow)
+                    ? start % columns : 0;
+
+            int lastColumn = (y == endRow)
+                    ? end % columns : columns - 1;
+
+            // Si la selección empieza en la segunda celda
+            // de un carácter ancho, incluir su primera celda.
+            if (firstColumn > 0
+                    && firstColumn < line.length
+                    && line[firstColumn] != null
+                    && line[firstColumn].continuation) {
+                firstColumn--;
+            }
 
             StringBuilder lineText = new StringBuilder();
 
