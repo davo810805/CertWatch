@@ -20,11 +20,14 @@ import com.certwatch.net.tools.NetTool;
 import com.certwatch.net.tools.SshTool;
 import com.certwatch.net.tools.ToolRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Pestaña "Redes":
- * cuadrícula con todas las herramientas de red disponibles.
+ * cuadrícula con las herramientas de red disponibles.
+ *
+ * SSH permanece temporalmente oculto.
  */
 public class ToolsFragment extends Fragment {
 
@@ -50,7 +53,14 @@ public class ToolsFragment extends Fragment {
                 new GridLayoutManager(requireContext(), 2)
         );
 
-        final List<NetTool> tools = ToolRegistry.all();
+        // Obtener herramientas y ocultar SSH temporalmente.
+        final List<NetTool> tools = new ArrayList<>();
+
+        for (NetTool tool : ToolRegistry.all()) {
+            if (!SshTool.ID.equals(tool.id())) {
+                tools.add(tool);
+            }
+        }
 
         recyclerView.setAdapter(new RecyclerView.Adapter<VH>() {
 
@@ -98,29 +108,15 @@ public class ToolsFragment extends Fragment {
                         return;
                     }
 
-                    Intent intent;
+                    Intent intent = new Intent(
+                            v.getContext(),
+                            ToolActivity.class
+                    );
 
-                    // La consola SSH utiliza una pantalla independiente.
-                    if (SshTool.ID.equals(tool.id())) {
-
-                        intent = new Intent(
-                                v.getContext(),
-                                SshTerminalActivity.class
-                        );
-
-                    } else {
-
-                        // Las demás herramientas mantienen su navegación.
-                        intent = new Intent(
-                                v.getContext(),
-                                ToolActivity.class
-                        );
-
-                        intent.putExtra(
-                                ToolActivity.EXTRA_TOOL,
-                                tool.id()
-                        );
-                    }
+                    intent.putExtra(
+                            ToolActivity.EXTRA_TOOL,
+                            tool.id()
+                    );
 
                     startActivity(intent);
                 });
