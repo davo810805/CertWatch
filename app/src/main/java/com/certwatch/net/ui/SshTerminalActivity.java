@@ -330,12 +330,14 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                 config.put("StrictHostKeyChecking", "ask");
 
-                // Evita que JSch pruebe claves públicas u otros
-                // métodos antes de utilizar la contraseña.
+                // Utilizar exclusivamente autenticación por contraseña.
                 config.put(
                         "PreferredAuthentications",
                         "password"
                 );
+
+                // Limitar a un intento de autenticación.
+                config.put("MaxAuthTries", "1");
 
                 newSession.setConfig(config);
                 newSession.setUserInfo(new SshUserInfo(password));
