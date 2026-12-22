@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -32,6 +31,7 @@ import com.certwatch.net.tools.Output;
 import com.certwatch.net.tools.ToolRegistry;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -327,22 +327,33 @@ public class ToolActivity extends AppCompatActivity {
 
             clear.setOnClickListener(v -> {
 
+                Bg.MAIN.removeCallbacks(flushRunnable);
+
+                synchronized (pending) {
+                    pending.setLength(0);
+                    flushScheduled = false;
+                }
+
                 if (tvOut != null) {
                     tvOut.setText("");
                 }
 
-                synchronized (pending) {
-                    pending.setLength(0);
-                }
+                Ui.toast(this, "Resultados limpiados");
             });
         }
     }
 
+    /**
+     * Muestra todos los resultados en una ventana independiente.
+     */
     private void showFullOutputDialog() {
 
         if (tvOut == null || isFinishing() || isDestroyed()) {
             return;
         }
+
+        // Vuelca primero cualquier resultado que todavía esté pendiente.
+        flush();
 
         final String result = tvOut.getText().toString();
 
@@ -368,17 +379,14 @@ public class ToolActivity extends AppCompatActivity {
         fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
         fullText.setLineSpacing(Ui.dp(this, 2), 1.0f);
 
-        TypedValue textColor = new TypedValue();
+        // Obtiene el color real del tema, compatible con modo claro y oscuro.
+        int textColor = MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorOnSurface,
+                Color.BLACK
+        );
 
-        if (getTheme().resolveAttribute(
-                android.R.attr.textColorPrimary,
-                textColor,
-                true
-        )) {
-            fullText.setTextColor(textColor.data);
-        } else {
-            fullText.setTextColor(Color.BLACK);
-        }
+        fullText.setTextColor(textColor);
 
         fullText.setPadding(
                 Ui.dp(this, 16),
@@ -397,13 +405,6 @@ public class ToolActivity extends AppCompatActivity {
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Resultado completo")
-                .setView(
-                        dialogScroll,
-                        Ui.dp(this, 8),
-                        Ui.dp(this, 4),
-                        Ui.dp(this, 8),
-                        Ui.dp(this, 4)
-                )
                 .setNeutralButton("Copiar", (d, which) ->
                         Ui.copy(
                                 this,
@@ -413,6 +414,14 @@ public class ToolActivity extends AppCompatActivity {
                 )
                 .setPositiveButton("Cerrar", null)
                 .create();
+
+        dialog.setView(
+                dialogScroll,
+                Ui.dp(this, 8),
+                Ui.dp(this, 4),
+                Ui.dp(this, 8),
+                Ui.dp(this, 4)
+        );
 
         dialog.setOnShowListener(d -> {
 
@@ -949,8 +958,6 @@ public class ToolActivity extends AppCompatActivity {
         editText.setSingleLine(true);
         editText.setInputType(inputType);
 
-        // El ejemplo se configura en TextInputLayout,
-        // no directamente en el EditText.
         editText.setHint(null);
 
         layout.addView(editText);
