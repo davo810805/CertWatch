@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
@@ -41,6 +42,8 @@
         <item name="backgroundTint">?attr/colorPrimaryContainer</item>
         <item name="android:textColor">?attr/colorOnPrimaryContainer</item>
         <item name="iconTint">?attr/colorOnPrimaryContainer</item>
+        <item name="strokeColor">#000000</item>
+        <item name="strokeWidth">1dp</item>
     </style>
 
     <style name="Widget.CertWatch.BtnFilled"
@@ -54,6 +57,8 @@
         <item name="backgroundTint">?attr/colorPrimaryContainer</item>
         <item name="android:textColor">?attr/colorOnPrimaryContainer</item>
         <item name="iconTint">?attr/colorOnPrimaryContainer</item>
+        <item name="strokeColor">#000000</item>
+        <item name="strokeWidth">1dp</item>
     </style>
 
 </resources>
