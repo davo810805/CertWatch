@@ -122,9 +122,9 @@ public final class SslChecker {
                 }
             };
 
-            SSLContext context = SSLContext.getInstance("TLS");
+            SSLContext sslContext = SSLContext.getInstance("TLS");
 
-            context.init(
+            sslContext.init(
                     null,
                     new TrustManager[]{capture},
                     new SecureRandom()
@@ -144,7 +144,7 @@ public final class SslChecker {
             if (Thread.currentThread().isInterrupted()) return;
 
             // Crear socket TLS sobre la conexión TCP.
-            ssl = (SSLSocket) context.getSocketFactory()
+            ssl = (SSLSocket) sslContext.getSocketFactory()
                     .createSocket(raw, host, s.port, true);
 
             ssl.setSoTimeout(timeout);
