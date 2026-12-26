@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -6,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfDocument;
@@ -879,7 +881,7 @@ public class ToolActivity extends AppCompatActivity {
         // Los botones aparecen debajo de Ejecutar.
         speedProviderButtons.setVisibility(View.VISIBLE);
 
-        // Aplicar el color principal de CertWatch a los tres botones.
+        // Colores principales del tema de CertWatch.
         int primaryColor = MaterialColors.getColor(
                 this,
                 com.google.android.material.R.attr.colorPrimary,
@@ -929,6 +931,10 @@ public class ToolActivity extends AppCompatActivity {
         speedPanelVisible = false;
     }
 
+    /**
+     * Aplica un fondo sólido a los botones de proveedores.
+     * Mantiene el color principal de CertWatch en todos sus estados.
+     */
     private void applySpeedButtonStyle(
             View view,
             int backgroundColor,
@@ -941,9 +947,25 @@ public class ToolActivity extends AppCompatActivity {
 
         MaterialButton button = (MaterialButton) view;
 
-        button.setBackgroundTintList(
-                ColorStateList.valueOf(backgroundColor)
-        );
+        int[][] states = new int[][]{
+                new int[]{-android.R.attr.state_enabled},
+                new int[]{android.R.attr.state_pressed},
+                new int[]{android.R.attr.state_focused},
+                new int[]{}
+        };
+
+        int[] colors = new int[]{
+                backgroundColor,
+                backgroundColor,
+                backgroundColor,
+                backgroundColor
+        };
+
+        ColorStateList solidBackground =
+                new ColorStateList(states, colors);
+
+        button.setBackgroundTintMode(PorterDuff.Mode.SRC_IN);
+        button.setBackgroundTintList(solidBackground);
 
         button.setTextColor(textColor);
 
@@ -952,6 +974,15 @@ public class ToolActivity extends AppCompatActivity {
         );
 
         button.setStrokeWidth(0);
+
+        button.setRippleColor(
+                ColorStateList.valueOf(
+                        (textColor & 0x00FFFFFF) | 0x30000000
+                )
+        );
+
+        button.setAlpha(1.0f);
+        button.setEnabled(true);
     }
 
     private void configureSpeedWebView() {
@@ -2721,7 +2752,7 @@ public class ToolActivity extends AppCompatActivity {
 
     /**
      * Tarjetas pastel con borde negro.
-     * Muestran el proveedor que emitió cada resultado.
+     * Muestran siempre el proveedor que emitió cada resultado.
      */
     private void addBlacklistEntry(
             String status,
@@ -2789,7 +2820,6 @@ public class ToolActivity extends AppCompatActivity {
                 );
 
         textParams.leftMargin = Ui.dp(this, 12);
-
         textContainer.setLayoutParams(textParams);
 
         TextView statusView = new TextView(this);
@@ -2808,7 +2838,7 @@ public class ToolActivity extends AppCompatActivity {
 
             TextView ipView = new TextView(this);
 
-            ipView.setText("IP: " + ip);
+            ipView.setText("IP: " + ip.trim());
             ipView.setTextColor(Color.BLACK);
             ipView.setTextSize(14);
             ipView.setPadding(
@@ -2821,22 +2851,30 @@ public class ToolActivity extends AppCompatActivity {
             textContainer.addView(ipView);
         }
 
-        if (provider != null && !provider.trim().isEmpty()) {
+        // Mostrar siempre el proveedor, incluso si falta en la respuesta.
+        String providerName =
+                provider == null || provider.trim().isEmpty()
+                        ? "Proveedor no identificado"
+                        : provider.trim();
 
-            TextView providerView = new TextView(this);
+        TextView providerView = new TextView(this);
 
-            providerView.setText("Proveedor: " + provider);
-            providerView.setTextColor(Color.BLACK);
-            providerView.setTextSize(13);
-            providerView.setPadding(
-                    0,
-                    Ui.dp(this, 4),
-                    0,
-                    0
-            );
+        providerView.setText("Proveedor: " + providerName);
+        providerView.setTextColor(Color.BLACK);
+        providerView.setTextSize(13);
+        providerView.setTypeface(
+                Typeface.DEFAULT,
+                Typeface.BOLD
+        );
 
-            textContainer.addView(providerView);
-        }
+        providerView.setPadding(
+                0,
+                Ui.dp(this, 4),
+                0,
+                0
+        );
+
+        textContainer.addView(providerView);
 
         card.addView(textContainer);
 
