@@ -53,6 +53,9 @@ public class SiteEntry {
     public long notBefore, notAfter, lastCheck, lastNotify;
     public int daysLeft;
 
+    // Último hito de vencimiento notificado (15, 3 o 1).
+    public int lastMilestoneNotified;
+
     public String issuer = "";
     public String subject = "";
     public String details = "";
@@ -97,6 +100,7 @@ public class SiteEntry {
         lastCheck = o.lastCheck;
         lastNotify = o.lastNotify;
         daysLeft = o.daysLeft;
+        lastMilestoneNotified = o.lastMilestoneNotified;
 
         issuer = o.issuer;
         subject = o.subject;
@@ -137,6 +141,7 @@ public class SiteEntry {
         j.put("lastCheck", lastCheck);
         j.put("lastNotify", lastNotify);
         j.put("daysLeft", daysLeft);
+        j.put("lastMilestoneNotified", lastMilestoneNotified);
 
         j.put("issuer", issuer);
         j.put("subject", subject);
@@ -175,6 +180,7 @@ public class SiteEntry {
         s.lastCheck = j.optLong("lastCheck", 0);
         s.lastNotify = j.optLong("lastNotify", 0);
         s.daysLeft = j.optInt("daysLeft", 0);
+        s.lastMilestoneNotified = j.optInt("lastMilestoneNotified", 0);
 
         s.issuer = j.optString("issuer", "");
         s.subject = j.optString("subject", "");
