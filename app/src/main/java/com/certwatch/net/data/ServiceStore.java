@@ -161,7 +161,7 @@ public final class ServiceStore {
 
     /**
      * Guarda el último resultado y todas las estadísticas
-     * de disponibilidad del servicio.
+     * de disponibilidad, incluyendo el estado del periodo activo.
      */
     public static boolean updateResult(Context c, ServiceEntry result) {
 
@@ -173,7 +173,9 @@ public final class ServiceStore {
 
             List<ServiceEntry> entries = loadLocked(c);
 
-            for (ServiceEntry current : entries) {
+            for (int i = 0; i < entries.size(); i++) {
+
+                ServiceEntry current = entries.get(i);
 
                 if (current.id.equals(result.id)) {
 
@@ -181,34 +183,31 @@ public final class ServiceStore {
                         return false;
                     }
 
-                    // Último resultado.
-                    current.status = result.status;
-                    current.responseMs = result.responseMs;
-                    current.lastCheck = result.lastCheck;
-                    current.checks = result.checks;
-                    current.failures = result.failures;
+                    /*
+                     * Copiamos el registro completo mediante JSON.
+                     *
+                     * Esto conserva:
+                     * - Último resultado.
+                     * - Código HTTP/HTTPS.
+                     * - Uptime y downtime.
+                     * - Caídas y recuperaciones.
+                     * - Estado del periodo de supervisión.
+                     */
+                    ServiceEntry updated;
 
-                    // Código HTTP/HTTPS.
-                    current.httpCode = result.httpCode;
+                    try {
+                        updated = ServiceEntry.fromJson(
+                                result.toJson()
+                        );
+                    } catch (Exception e) {
+                        return false;
+                    }
 
-                    // Estadísticas de disponibilidad.
-                    current.availabilityStatus =
-                            result.availabilityStatus;
+                    if (updated == null || !updated.isValid()) {
+                        return false;
+                    }
 
-                    current.stateSince =
-                            result.stateSince;
-
-                    current.totalUptimeMs =
-                            result.totalUptimeMs;
-
-                    current.totalDowntimeMs =
-                            result.totalDowntimeMs;
-
-                    current.outages =
-                            result.outages;
-
-                    current.recoveries =
-                            result.recoveries;
+                    entries.set(i, updated);
 
                     saveLocked(c, entries);
 
