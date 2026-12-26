@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import java.util.ArrayList;
@@ -32,6 +31,9 @@ public final class ToolRegistry {
         tools.add(new ConvertTool());
         tools.add(new WhoisTool());
         tools.add(new EmailRelayTool());
+
+        // Diagnóstico avanzado de red.
+        tools.add(new NetworkDiagnosticsTool());
 
         Set<String> ids = new HashSet<>();
 
