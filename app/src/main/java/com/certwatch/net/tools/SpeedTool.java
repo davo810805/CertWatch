@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 
 import java.io.InputStream;
@@ -14,6 +15,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
 import java.util.ArrayList;
@@ -212,6 +214,9 @@ public class SpeedTool extends NetTool {
         }
 
         out.println("");
+        out.println("Las transferencias HTTP respetan el proxy de Redes y sus exclusiones.");
+        out.println("La medición de latencia TCP se realiza directamente, sin proxy.");
+        out.println("");
 
         if (cancelled(out)) {
             return;
@@ -230,7 +235,7 @@ public class SpeedTool extends NetTool {
         }
 
         if ("Completa".equals(mode) || downloadOnly) {
-            download(out, durationSeconds);
+            download(appContext, out, durationSeconds);
         }
 
         if (cancelled(out)) {
@@ -238,7 +243,7 @@ public class SpeedTool extends NetTool {
         }
 
         if ("Completa".equals(mode) || uploadOnly) {
-            upload(out, durationSeconds);
+            upload(appContext, out, durationSeconds);
         }
     }
 
@@ -328,7 +333,7 @@ public class SpeedTool extends NetTool {
     /**
      * Descarga datos en bloques secuenciales con un límite total de 32 MB.
      */
-    private void download(Output out, int durationSeconds)
+    private void download(Context context, Output out, int durationSeconds)
             throws Exception {
 
         out.println(
@@ -360,7 +365,13 @@ public class SpeedTool extends NetTool {
 
             try {
                 URL url = new URL(DOWN + requestBytes);
-                connection = (HttpURLConnection) url.openConnection();
+                Proxy proxy = ProxySettings.getProxy(
+                        context,
+                        ProxySettings.PROFILE_NETWORK,
+                        url.getProtocol(),
+                        url.getHost()
+                );
+                connection = (HttpURLConnection) url.openConnection(proxy);
 
                 connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 connection.setReadTimeout(READ_TIMEOUT_MS);
@@ -458,7 +469,7 @@ public class SpeedTool extends NetTool {
      * al flujo local, no una confirmación de recepción de la aplicación
      * remota.
      */
-    private void upload(Output out, int durationSeconds)
+    private void upload(Context context, Output out, int durationSeconds)
             throws Exception {
 
         out.println(
@@ -482,7 +493,14 @@ public class SpeedTool extends NetTool {
                 return;
             }
 
-            connection = (HttpURLConnection) new URL(UP).openConnection();
+            URL url = new URL(UP);
+            Proxy proxy = ProxySettings.getProxy(
+                    context,
+                    ProxySettings.PROFILE_NETWORK,
+                    url.getProtocol(),
+                    url.getHost()
+            );
+            connection = (HttpURLConnection) url.openConnection(proxy);
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(READ_TIMEOUT_MS);
             connection.setDoOutput(true);
