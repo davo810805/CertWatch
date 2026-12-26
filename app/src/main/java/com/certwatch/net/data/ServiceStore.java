@@ -188,6 +188,9 @@ public final class ServiceStore {
                     current.checks = result.checks;
                     current.failures = result.failures;
 
+                    // Código HTTP/HTTPS.
+                    current.httpCode = result.httpCode;
+
                     // Estadísticas de disponibilidad.
                     current.availabilityStatus =
                             result.availabilityStatus;
@@ -276,7 +279,8 @@ public final class ServiceStore {
     }
 
     /**
-     * Importa servicios nuevos sin sobrescribir los existentes.
+     * Importa servicios TCP, UDP, HTTP y HTTPS nuevos
+     * sin sobrescribir los existentes.
      */
     public static int importConfig(Context c, JSONArray array) {
 
@@ -301,12 +305,14 @@ public final class ServiceStore {
                 String host = object.optString("host", "").trim();
                 int port = object.optInt("port", 0);
 
-                String protocol = object
-                        .optString("protocol", "")
-                        .trim();
+                String protocol = ServiceEntry.normalizeProtocol(
+                        object.optString("protocol", "")
+                );
 
-                if (!ServiceEntry.TCP.equalsIgnoreCase(protocol)
-                        && !ServiceEntry.UDP.equalsIgnoreCase(protocol)) {
+                if (!ServiceEntry.TCP.equals(protocol)
+                        && !ServiceEntry.UDP.equals(protocol)
+                        && !ServiceEntry.HTTP.equals(protocol)
+                        && !ServiceEntry.HTTPS.equals(protocol)) {
                     continue;
                 }
 
