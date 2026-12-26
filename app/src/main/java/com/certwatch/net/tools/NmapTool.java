@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+
 import javax.net.ssl.SSLSocket;
 
 /**
@@ -623,7 +624,7 @@ public class NmapTool extends NetTool {
             out.println(
                     String.format(
                             Locale.ROOT,
-                            "Host is up (%.4fs latency).",
+                            "Host is up (%.4fs menor tiempo de conexión TCP).",
                             ms / 1000.0
                     )
             );
@@ -819,9 +820,17 @@ public class NmapTool extends NetTool {
                         ? " [TLS SIN VALIDAR]"
                         : "");
 
+                /*
+                 * Los puertos TLS de correo y otros protocolos
+                 * no deben recibir una petición HTTP.
+                 *
+                 * El puerto 2083 es una excepción:
+                 * utiliza TLS y normalmente ofrece HTTPS.
+                 */
                 if (port != 443
                         && port != 8443
-                        && port != 4443) {
+                        && port != 4443
+                        && port != 2083) {
 
                     return clean(prefix);
                 }
