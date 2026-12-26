@@ -4,11 +4,13 @@ package com.certwatch.net.tools;
 import android.content.Context;
 
 import com.certwatch.net.R;
+import com.certwatch.net.ProxySettings;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -129,6 +131,7 @@ public class WhoisTool extends NetTool {
             out.println("Consultando IANA para localizar el servidor WHOIS…");
 
             String response = query(
+                    ctx,
                     new ServerAddress("whois.iana.org", DEFAULT_WHOIS_PORT),
                     query,
                     out
@@ -164,7 +167,7 @@ public class WhoisTool extends NetTool {
 
         out.println("Servidor: " + server.display() + "\n");
 
-        String response = query(server, query, out);
+        String response = query(ctx, server, query, out);
 
         if (out.isCancelled()) {
             out.println("Consulta cancelada.");
@@ -217,6 +220,7 @@ public class WhoisTool extends NetTool {
         try {
 
             String registrarResponse = query(
+                    ctx,
                     registrar,
                     query,
                     out
@@ -447,6 +451,7 @@ public class WhoisTool extends NetTool {
      * tamaño de respuesta y comprobaciones de cancelación.
      */
     private static String query(
+            Context context,
             ServerAddress server,
             String query,
             Output out
@@ -480,7 +485,30 @@ public class WhoisTool extends NetTool {
 
         long start = System.nanoTime();
 
-        try (Socket socket = new Socket()) {
+        Proxy configuredProxy = ProxySettings.getProxy(
+                context,
+                ProxySettings.PROFILE_NETWORK,
+                "tcp",
+                server.host
+        );
+
+        // WHOIS utiliza TCP sin HTTP. SOCKS puede transportar esta conexión;
+        // un proxy HTTP convencional no puede hacerlo sin CONNECT específico.
+        if (configuredProxy != null
+                && configuredProxy.type() == Proxy.Type.HTTP) {
+            throw new IOException(
+                    "WHOIS utiliza TCP (puerto " + server.port + "). "
+                            + "El proxy HTTP no admite esta consulta. "
+                            + "Seleccione SOCKS o desactive el proxy para WHOIS."
+            );
+        }
+
+        Socket created = configuredProxy != null
+                && configuredProxy.type() == Proxy.Type.SOCKS
+                ? new Socket(configuredProxy)
+                : new Socket();
+
+        try (Socket socket = created) {
 
             socket.connect(
                     new InetSocketAddress(server.host, server.port),
