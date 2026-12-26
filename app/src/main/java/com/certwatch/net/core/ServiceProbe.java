@@ -5,10 +5,12 @@ import com.certwatch.net.data.ServiceEntry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
@@ -17,8 +19,10 @@ import java.net.UnknownHostException;
  * Comprobación de servicios TCP y UDP.
  *
  * TCP:
- * - UP si se establece la conexión.
- * - DOWN si la conexión falla.
+ * - UP: conexión establecida.
+ * - DOWN: conexión rechazada o tiempo de espera agotado.
+ * - INCONCLUSIVE: problemas de resolución o conectividad
+ *   que impiden determinar el estado.
  *
  * UDP:
  * - DNS: consulta DNS real.
@@ -26,7 +30,7 @@ import java.net.UnknownHostException;
  * - SNMP: requiere configuración de comunidad.
  * - Otros: sondeo genérico.
  *
- * La ausencia de respuesta UDP nunca confirma que el servicio esté caído.
+ * La ausencia de respuesta UDP nunca confirma una caída.
  */
 public final class ServiceProbe {
 
@@ -50,11 +54,7 @@ public final class ServiceProbe {
         }
 
         if (Thread.currentThread().isInterrupted()) {
-            return new Result(
-                    ServiceEntry.UNKNOWN,
-                    elapsed(start),
-                    "Comprobación cancelada"
-            );
+            return cancelled(start);
         }
 
         int timeout = Math.max(
@@ -110,7 +110,7 @@ public final class ServiceProbe {
                     "Conexión TCP aceptada"
             );
 
-        } catch (Exception ex) {
+        } catch (SocketTimeoutException ex) {
 
             if (Thread.currentThread().isInterrupted()) {
                 return cancelled(start);
@@ -119,7 +119,57 @@ public final class ServiceProbe {
             return new Result(
                     ServiceEntry.DOWN,
                     elapsed(start),
-                    safeMessage(ex)
+                    "Tiempo de espera agotado al conectar por TCP"
+            );
+
+        } catch (ConnectException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    "Conexión TCP rechazada: " + safeMessage(ex)
+            );
+
+        } catch (UnknownHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host: " + safeMessage(ex)
+            );
+
+        } catch (NoRouteToHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No existe una ruta de red disponible: "
+                            + safeMessage(ex)
+            );
+
+        } catch (SecurityException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Permiso o restricción de seguridad: "
+                            + safeMessage(ex)
+            );
+
+        } catch (IOException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error de conectividad TCP: " + safeMessage(ex)
             );
         }
     }
@@ -250,6 +300,14 @@ public final class ServiceProbe {
                     elapsed(start),
                     "Error en la consulta DNS: " + safeMessage(ex)
             );
+
+        } catch (SecurityException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Restricción de seguridad DNS: " + safeMessage(ex)
+            );
         }
     }
 
@@ -262,11 +320,10 @@ public final class ServiceProbe {
 
         ByteArrayOutputStream output = new ByteArrayOutputStream();
 
-        // Identificador.
         output.write((id >>> 8) & 0xFF);
         output.write(id & 0xFF);
 
-        // Flags: consulta estándar con recursión solicitada.
+        // Consulta estándar con recursión solicitada.
         output.write(0x01);
         output.write(0x00);
 
@@ -282,7 +339,7 @@ public final class ServiceProbe {
         output.write(0x00);
         output.write(0x00);
 
-        // Nombre: example.com.
+        // example.com.
         output.write(7);
         output.write('e');
         output.write('x');
@@ -341,12 +398,12 @@ public final class ServiceProbe {
             return false;
         }
 
-        // Debe ser una consulta estándar.
+        // Consulta estándar.
         if ((flags & 0x7800) != 0) {
             return false;
         }
 
-        // Debe contener una pregunta.
+        // Una pregunta.
         int questions = ((response[4] & 0xFF) << 8)
                 | (response[5] & 0xFF);
 
@@ -354,7 +411,7 @@ public final class ServiceProbe {
             return false;
         }
 
-        // Comprueba que la pregunta corresponda a la enviada.
+        // Comprueba la pregunta enviada.
         for (int i = 12; i < query.length; i++) {
             if (response[i] != query[i]) {
                 return false;
@@ -381,8 +438,9 @@ public final class ServiceProbe {
                 return cancelled(start);
             }
 
-            // Solicitud NTP de cliente, versión 4.
             byte[] requestData = new byte[48];
+
+            // Solicitud NTP de cliente, versión 4.
             requestData[0] = 0x23;
 
             try (DatagramSocket socket = new DatagramSocket()) {
@@ -433,6 +491,15 @@ public final class ServiceProbe {
                     );
                 }
 
+                if (stratum == 16) {
+
+                    return new Result(
+                            ServiceEntry.INCONCLUSIVE,
+                            elapsed(start),
+                            "Servidor NTP responde, pero no está sincronizado"
+                    );
+                }
+
                 return new Result(
                         ServiceEntry.UP,
                         elapsed(start),
@@ -468,6 +535,14 @@ public final class ServiceProbe {
                     elapsed(start),
                     "Error en la consulta NTP: " + safeMessage(ex)
             );
+
+        } catch (SecurityException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Restricción de seguridad NTP: " + safeMessage(ex)
+            );
         }
     }
 
@@ -498,16 +573,15 @@ public final class ServiceProbe {
             return false;
         }
 
-        // Stratum 0 a 15 o respuesta de control stratum 0.
         int stratum = response[1] & 0xFF;
 
         return stratum <= 16;
     }
 
     /**
-     * Sondeo UDP genérico para puertos sin protocolo específico.
+     * Sondeo UDP genérico.
      *
-     * Una respuesta demuestra que existe comunicación UDP.
+     * Una respuesta demuestra comunicación UDP.
      * La ausencia de respuesta es inconclusa.
      */
     private static Result checkGenericUdp(
@@ -585,6 +659,14 @@ public final class ServiceProbe {
                     elapsed(start),
                     "Error UDP: " + safeMessage(ex)
             );
+
+        } catch (SecurityException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Restricción de seguridad UDP: " + safeMessage(ex)
+            );
         }
     }
 
@@ -598,7 +680,7 @@ public final class ServiceProbe {
     }
 
     private static long elapsed(long start) {
-        return System.currentTimeMillis() - start;
+        return Math.max(0L, System.currentTimeMillis() - start);
     }
 
     private static String safeMessage(Exception ex) {
