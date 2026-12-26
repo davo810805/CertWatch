@@ -4,6 +4,8 @@ package com.certwatch.net.ui;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
@@ -48,13 +50,13 @@ import java.util.concurrent.RejectedExecutionException;
 /**
  * Pantalla de herramientas de CertWatch.
  *
- * Para emailrelay incorpora:
- * - Pestaña Correo / Relay.
- * - Pestaña Listas negras DNSBL.
- * - Consulta DNSBL en segundo plano.
- * - Resultados visuales sin bombillas.
- * - Información del proveedor y zona DNSBL.
- * - Copiar, exportar y limpiar informes TXT.
+ * Incluye:
+ * - Herramientas generales.
+ * - Pestañas Correo / Relay y Listas negras.
+ * - Comprobaciones DNSBL en segundo plano.
+ * - Indicadores visuales de estado.
+ * - Copiar, exportar y limpiar resultados.
+ * - Ventana de resultados completos.
  *
  * Compatible con Java 8 y Android API 24+.
  */
@@ -94,6 +96,7 @@ public class ToolActivity extends AppCompatActivity {
 
     private boolean blacklistRunning;
     private String blacklistReport = "";
+
     private String pendingExportContent = "";
 
     private volatile boolean cancelled;
@@ -115,9 +118,6 @@ public class ToolActivity extends AppCompatActivity {
                     this::onPermissionResult
             );
 
-    /**
-     * Selector para guardar el informe como archivo TXT.
-     */
     private final ActivityResultLauncher<String> exportLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.CreateDocument("text/plain"),
@@ -148,7 +148,6 @@ public class ToolActivity extends AppCompatActivity {
         }
 
         initializeMailTabs();
-
         initializeGenericTool();
 
         if (isEmailRelayTool()) {
@@ -160,6 +159,10 @@ public class ToolActivity extends AppCompatActivity {
         return tool != null
                 && "emailrelay".equalsIgnoreCase(tool.id());
     }
+
+    // =========================================================
+    // PESTAÑAS
+    // =========================================================
 
     private void initializeMailTabs() {
 
@@ -223,6 +226,10 @@ public class ToolActivity extends AppCompatActivity {
             tabBlacklist.setAlpha(blacklist ? 1.0f : 0.65f);
         }
     }
+
+    // =========================================================
+    // HERRAMIENTA GENERAL
+    // =========================================================
 
     private void initializeGenericTool() {
 
@@ -303,138 +310,14 @@ public class ToolActivity extends AppCompatActivity {
         View export = findViewById(R.id.btnExport);
 
         if (export != null) {
-
-            export.setOnClickListener(v -> {
-
-                if (tvOut == null || tvOut.length() == 0) {
-                    Ui.toast(this, "No hay resultados para compartir");
-                } else {
-                    shareReport(
-                            tool.title(),
-                            tvOut.getText().toString()
-                    );
-                }
-            });
+            export.setOnClickListener(v -> exportGenericReport());
         }
 
         View clear = findViewById(R.id.btnClear);
 
         if (clear != null) {
-
-            clear.setOnClickListener(v -> {
-
-                Bg.MAIN.removeCallbacks(flushRunnable);
-
-                synchronized (pending) {
-                    pending.setLength(0);
-                    flushScheduled = false;
-                }
-
-                if (tvOut != null) {
-                    tvOut.setText("");
-                }
-
-                Ui.toast(this, "Resultados limpiados");
-            });
+            clear.setOnClickListener(v -> clearGenericResults());
         }
-    }
-
-    /**
-     * Muestra todos los resultados en una ventana independiente.
-     */
-    private void showFullOutputDialog() {
-
-        if (tvOut == null || isFinishing() || isDestroyed()) {
-            return;
-        }
-
-        flush();
-
-        final String result = tvOut.getText().toString();
-
-        if (result.trim().isEmpty()
-                || "Los resultados aparecerán aquí.".equals(result.trim())) {
-
-            Ui.toast(this, "Todavía no hay resultados para mostrar");
-            return;
-        }
-
-        ScrollView dialogScroll = new ScrollView(this);
-        dialogScroll.setFillViewport(true);
-        dialogScroll.setVerticalScrollBarEnabled(true);
-        dialogScroll.setHorizontalScrollBarEnabled(false);
-        dialogScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-
-        TextView fullText = new TextView(this);
-
-        fullText.setText(result);
-        fullText.setTextSize(14);
-        fullText.setTextIsSelectable(true);
-        fullText.setGravity(Gravity.START);
-        fullText.setTypeface(android.graphics.Typeface.MONOSPACE);
-        fullText.setLineSpacing(Ui.dp(this, 2), 1.0f);
-
-        int textColor = MaterialColors.getColor(
-                this,
-                com.google.android.material.R.attr.colorOnSurface,
-                Color.BLACK
-        );
-
-        fullText.setTextColor(textColor);
-
-        fullText.setPadding(
-                Ui.dp(this, 16),
-                Ui.dp(this, 16),
-                Ui.dp(this, 16),
-                Ui.dp(this, 16)
-        );
-
-        dialogScroll.addView(
-                fullText,
-                new ScrollView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-        );
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Resultado completo")
-                .setNeutralButton("Copiar", (d, which) ->
-                        Ui.copy(
-                                this,
-                                tool.title(),
-                                result
-                        )
-                )
-                .setPositiveButton("Cerrar", null)
-                .create();
-
-        dialog.setView(
-                dialogScroll,
-                Ui.dp(this, 8),
-                Ui.dp(this, 4),
-                Ui.dp(this, 8),
-                Ui.dp(this, 4)
-        );
-
-        dialog.setOnShowListener(d -> {
-
-            if (dialog.getWindow() != null) {
-
-                int screenHeight = getResources()
-                        .getDisplayMetrics()
-                        .heightPixels;
-
-                int dialogHeight = (int) (screenHeight * 0.78f);
-
-                dialog.getWindow().setLayout(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        dialogHeight
-                );
-            }
-        });
-
-        dialog.show();
     }
 
     private View buildField(Field field) {
@@ -652,6 +535,11 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
+        if (btnRun == null || progress == null || tvOut == null) {
+            Ui.toast(this, "No se pudo inicializar la herramienta.");
+            return;
+        }
+
         running = true;
         cancelled = false;
 
@@ -751,11 +639,15 @@ public class ToolActivity extends AppCompatActivity {
 
                         running = false;
 
-                        btnRun.setEnabled(true);
-                        btnRun.setText("Ejecutar");
-                        btnRun.setIconResource(R.drawable.ic_play);
+                        if (btnRun != null) {
+                            btnRun.setEnabled(true);
+                            btnRun.setText("Ejecutar");
+                            btnRun.setIconResource(R.drawable.ic_play);
+                        }
 
-                        progress.setVisibility(View.GONE);
+                        if (progress != null) {
+                            progress.setVisibility(View.GONE);
+                        }
                     });
                 }
             });
@@ -785,8 +677,10 @@ public class ToolActivity extends AppCompatActivity {
 
         cancelled = true;
 
-        btnRun.setText("Deteniendo...");
-        btnRun.setEnabled(false);
+        if (btnRun != null) {
+            btnRun.setText("Deteniendo...");
+            btnRun.setEnabled(false);
+        }
 
         Thread worker = workerThread;
 
@@ -869,6 +763,229 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     // =========================================================
+    // RESULTADOS COMPLETOS Y EXPORTACIÓN GENERAL
+    // =========================================================
+
+    private void showFullOutputDialog() {
+
+        if (tvOut == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        flush();
+
+        final String result = tvOut.getText().toString();
+
+        if (result.trim().isEmpty()
+                || "Los resultados aparecerán aquí.".equals(result.trim())) {
+
+            Ui.toast(this, "Todavía no hay resultados para mostrar");
+            return;
+        }
+
+        ScrollView dialogScroll = new ScrollView(this);
+        dialogScroll.setFillViewport(true);
+        dialogScroll.setVerticalScrollBarEnabled(true);
+        dialogScroll.setHorizontalScrollBarEnabled(false);
+
+        TextView fullText = new TextView(this);
+
+        fullText.setText(result);
+        fullText.setTextSize(14);
+        fullText.setTextIsSelectable(true);
+        fullText.setGravity(Gravity.START);
+        fullText.setTypeface(Typeface.MONOSPACE);
+        fullText.setLineSpacing(Ui.dp(this, 2), 1.0f);
+
+        int textColor = MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorOnSurface,
+                Color.BLACK
+        );
+
+        fullText.setTextColor(textColor);
+
+        fullText.setPadding(
+                Ui.dp(this, 16),
+                Ui.dp(this, 16),
+                Ui.dp(this, 16),
+                Ui.dp(this, 16)
+        );
+
+        dialogScroll.addView(
+                fullText,
+                new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Resultado completo")
+                .setNeutralButton("Copiar", (d, which) ->
+                        Ui.copy(this, tool.title(), result)
+                )
+                .setNegativeButton("Limpiar", (d, which) ->
+                        clearGenericResults()
+                )
+                .setPositiveButton("Exportar", (d, which) ->
+                        exportReport(
+                                tool.title(),
+                                result
+                        )
+                )
+                .create();
+
+        dialog.setView(
+                dialogScroll,
+                Ui.dp(this, 8),
+                Ui.dp(this, 4),
+                Ui.dp(this, 8),
+                Ui.dp(this, 4)
+        );
+
+        dialog.setOnShowListener(d -> {
+
+            if (dialog.getWindow() != null) {
+
+                int screenHeight = getResources()
+                        .getDisplayMetrics()
+                        .heightPixels;
+
+                int dialogHeight = (int) (screenHeight * 0.78f);
+
+                dialog.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dialogHeight
+                );
+            }
+        });
+
+        dialog.show();
+    }
+
+    private void clearGenericResults() {
+
+        Bg.MAIN.removeCallbacks(flushRunnable);
+
+        synchronized (pending) {
+            pending.setLength(0);
+            flushScheduled = false;
+        }
+
+        if (tvOut != null) {
+            tvOut.setText("");
+        }
+
+        Ui.toast(this, "Resultados limpiados");
+    }
+
+    private void exportGenericReport() {
+
+        if (tvOut == null || tvOut.length() == 0) {
+            Ui.toast(this, "No hay resultados para exportar");
+            return;
+        }
+
+        flush();
+
+        String content = tvOut.getText().toString();
+
+        if (content.trim().isEmpty()) {
+            Ui.toast(this, "No hay resultados para exportar");
+            return;
+        }
+
+        exportReport(tool.title(), content);
+    }
+
+    private void exportReport(String title, String content) {
+
+        if (content == null || content.trim().isEmpty()) {
+            Ui.toast(this, "No hay contenido para exportar");
+            return;
+        }
+
+        pendingExportContent = content;
+
+        try {
+
+            exportLauncher.launch(
+                    createFileName(title)
+            );
+
+        } catch (Exception e) {
+
+            pendingExportContent = "";
+
+            Ui.toast(
+                    this,
+                    "No se pudo abrir el selector para guardar el archivo."
+            );
+        }
+    }
+
+    private String createFileName(String title) {
+
+        String name = title == null ? "CertWatch" : title.trim();
+
+        name = name.replaceAll("[^a-zA-Z0-9_-]", "_");
+
+        if (name.isEmpty()) {
+            name = "CertWatch";
+        }
+
+        return name + "_Informe.txt";
+    }
+
+    private void writeExportFile(Uri uri) {
+
+        if (uri == null) {
+            pendingExportContent = "";
+            return;
+        }
+
+        if (pendingExportContent == null ||
+                pendingExportContent.trim().isEmpty()) {
+
+            Ui.toast(this, "No hay contenido para exportar");
+            return;
+        }
+
+        try (OutputStream outputStream =
+                     getContentResolver().openOutputStream(uri, "w")) {
+
+            if (outputStream == null) {
+                throw new IllegalStateException(
+                        "No se pudo abrir el archivo"
+                );
+            }
+
+            outputStream.write(
+                    pendingExportContent.getBytes(StandardCharsets.UTF_8)
+            );
+
+            outputStream.flush();
+
+            Ui.toast(this, "Informe TXT guardado correctamente");
+
+        } catch (Exception e) {
+
+            Ui.toast(
+                    this,
+                    "Error al guardar el informe: "
+                            + (e.getMessage() == null
+                            ? "error de escritura"
+                            : e.getMessage())
+            );
+
+        } finally {
+
+            pendingExportContent = "";
+        }
+    }
+
+    // =========================================================
     // LISTAS NEGRAS DNSBL
     // =========================================================
 
@@ -917,10 +1034,6 @@ public class ToolActivity extends AppCompatActivity {
         blacklistResults.removeAllViews();
     }
 
-    /**
-     * Crea los campos evitando que el ejemplo se monte
-     * sobre la etiqueta del campo.
-     */
     private TextInputEditText createBlacklistInput(
             String hint,
             String placeholder,
@@ -951,7 +1064,6 @@ public class ToolActivity extends AppCompatActivity {
 
         editText.setSingleLine(true);
         editText.setInputType(inputType);
-
         editText.setHint(null);
 
         layout.addView(editText);
@@ -960,28 +1072,26 @@ public class ToolActivity extends AppCompatActivity {
         return editText;
     }
 
-    /**
-     * Botones para copiar, exportar y limpiar los resultados DNSBL.
-     */
     private void addBlacklistActionButtons() {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER);
-        actions.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        actions.setPadding(
+                0,
+                Ui.dp(this, 8),
+                0,
+                Ui.dp(this, 4)
+        );
 
         MaterialButton copy = new MaterialButton(this);
         copy.setText("Copiar");
 
         copy.setOnClickListener(v -> {
 
-            if (blacklistReport == null ||
-                    blacklistReport.trim().isEmpty()) {
-
+            if (blacklistReport.trim().isEmpty()) {
                 Ui.toast(this, "Todavía no hay un informe disponible");
-
             } else {
-
                 Ui.copy(
                         this,
                         "Informe de listas negras",
@@ -993,7 +1103,12 @@ public class ToolActivity extends AppCompatActivity {
         MaterialButton export = new MaterialButton(this);
         export.setText("Exportar");
 
-        export.setOnClickListener(v -> exportBlacklistReport());
+        export.setOnClickListener(v ->
+                exportReport(
+                        "CertWatch_Listas_Negras",
+                        blacklistReport
+                )
+        );
 
         MaterialButton clear = new MaterialButton(this);
         clear.setText("Limpiar");
@@ -1005,36 +1120,6 @@ public class ToolActivity extends AppCompatActivity {
         actions.addView(clear, createActionButtonParams());
 
         blacklistForm.addView(actions);
-    }
-
-    /**
-     * Limpia los resultados y el informe de listas negras.
-     * Conserva los campos IP/dominio y servidor DNS.
-     */
-    private void clearBlacklistResults() {
-
-        if (blacklistRunning) {
-            Ui.toast(
-                    this,
-                    "Espera a que termine la comprobación antes de limpiar."
-            );
-            return;
-        }
-
-        blacklistReport = "";
-        pendingExportContent = "";
-
-        if (blacklistResults != null) {
-            blacklistResults.removeAllViews();
-        }
-
-        if (tvBlacklistSummary != null) {
-            tvBlacklistSummary.setText(
-                    "Introduce una IP o dominio para consultar las listas negras."
-            );
-        }
-
-        Ui.toast(this, "Resultados de listas negras limpiados");
     }
 
     private LinearLayout.LayoutParams createActionButtonParams() {
@@ -1056,88 +1141,45 @@ public class ToolActivity extends AppCompatActivity {
         return params;
     }
 
-    /**
-     * Abre el selector del sistema para guardar el informe TXT.
-     */
-    private void exportBlacklistReport() {
+    private void clearBlacklistResults() {
 
-        if (blacklistReport == null ||
-                blacklistReport.trim().isEmpty()) {
-
-            Ui.toast(this, "Todavía no hay un informe disponible");
-            return;
-        }
-
-        pendingExportContent = blacklistReport;
-
-        try {
-
-            exportLauncher.launch("CertWatch_Listas_Negras.txt");
-
-        } catch (Exception e) {
-
+        if (blacklistRunning) {
             Ui.toast(
                     this,
-                    "No se pudo abrir el selector para guardar el archivo."
+                    "Espera a que termine la comprobación antes de limpiar."
             );
-        }
-    }
-
-    /**
-     * Escribe el contenido del informe en el archivo seleccionado.
-     */
-    private void writeExportFile(Uri uri) {
-
-        if (uri == null) {
             return;
         }
 
-        if (pendingExportContent == null ||
-                pendingExportContent.trim().isEmpty()) {
+        blacklistReport = "";
 
-            Ui.toast(this, "No hay contenido para exportar");
-            return;
+        if (blacklistResults != null) {
+            blacklistResults.removeAllViews();
         }
 
-        try (OutputStream outputStream =
-                     getContentResolver().openOutputStream(uri, "w")) {
-
-            if (outputStream == null) {
-                throw new IllegalStateException(
-                        "No se pudo abrir el archivo"
-                );
-            }
-
-            outputStream.write(
-                    pendingExportContent.getBytes(StandardCharsets.UTF_8)
+        if (tvBlacklistSummary != null) {
+            tvBlacklistSummary.setText(
+                    "Introduce una IP o dominio para consultar las listas negras."
             );
-
-            outputStream.flush();
-
-            Ui.toast(this, "Informe TXT guardado correctamente");
-
-        } catch (Exception e) {
-
-            Ui.toast(
-                    this,
-                    "Error al guardar el informe: "
-                            + (e.getMessage() == null
-                            ? "error de escritura"
-                            : e.getMessage())
-            );
-
-        } finally {
-
-            pendingExportContent = "";
         }
+
+        Ui.toast(this, "Resultados de listas negras limpiados");
     }
 
-    /**
-     * Ejecuta la consulta DNSBL fuera del hilo principal.
-     */
     private void runBlacklist() {
 
         if (blacklistRunning || uiDestroyed) {
+            return;
+        }
+
+        if (blacklistTarget == null
+                || blacklistResolver == null
+                || btnBlacklistRun == null
+                || blacklistProgress == null
+                || tvBlacklistSummary == null
+                || blacklistResults == null) {
+
+            Ui.toast(this, "No se pudo inicializar la comprobación DNSBL");
             return;
         }
 
@@ -1243,7 +1285,7 @@ public class ToolActivity extends AppCompatActivity {
 
                         addBlacklistMessage(
                                 "NO CONCLUYENTE",
-                                "No se obtuvo información del proveedor.",
+                                "No se obtuvo información suficiente para emitir un resultado.",
                                 BG_YELLOW
                         );
                     }
@@ -1271,11 +1313,10 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Presenta el resumen y los resultados visuales.
-     * No utiliza bombillas ni dibujos decorativos.
-     * Cada resultado incluye proveedor y zona DNSBL.
-     */
+    // =========================================================
+    // PRESENTACIÓN VISUAL DNSBL
+    // =========================================================
+
     private void showBlacklistResult(DnsblChecker.Result result) {
 
         blacklistReport = result.toText();
@@ -1308,6 +1349,8 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
+        addBlacklistLegend();
+
         for (DnsblChecker.Entry entry : result.entries) {
 
             if (entry.status == DnsblChecker.Status.LISTED) {
@@ -1315,8 +1358,6 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "EN LISTA NEGRA",
                         entry.ip,
-                        entry.provider,
-                        entry.zone,
                         BG_RED
                 );
 
@@ -1325,8 +1366,6 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "NO EN LISTA NEGRA",
                         entry.ip,
-                        entry.provider,
-                        entry.zone,
                         BG_GREEN
                 );
 
@@ -1335,8 +1374,6 @@ public class ToolActivity extends AppCompatActivity {
                 addBlacklistEntry(
                         "NO CONCLUYENTE",
                         entry.ip,
-                        entry.provider,
-                        entry.zone,
                         BG_YELLOW
                 );
             }
@@ -1344,18 +1381,120 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     /**
-     * Crea una tarjeta de resultado sin bombillas.
+     * Indicadores horizontales de los tres estados.
+     */
+    private void addBlacklistLegend() {
+
+        LinearLayout legend = new LinearLayout(this);
+        legend.setOrientation(LinearLayout.HORIZONTAL);
+        legend.setGravity(Gravity.CENTER);
+        legend.setPadding(
+                Ui.dp(this, 4),
+                Ui.dp(this, 10),
+                Ui.dp(this, 4),
+                Ui.dp(this, 10)
+        );
+
+        addLegendItem(
+                legend,
+                "En lista negra",
+                0xFFE53935
+        );
+
+        addLegendItem(
+                legend,
+                "No en lista negra",
+                0xFF2E9D50
+        );
+
+        addLegendItem(
+                legend,
+                "No concluyente",
+                0xFFFFC107
+        );
+
+        blacklistResults.addView(legend);
+    }
+
+    private void addLegendItem(
+            LinearLayout parent,
+            String label,
+            int bulbColor
+    ) {
+
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setPadding(
+                Ui.dp(this, 3),
+                Ui.dp(this, 3),
+                Ui.dp(this, 3),
+                Ui.dp(this, 3)
+        );
+
+        View bulb = createBulb(bulbColor, 17);
+
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextColor(Color.BLACK);
+        text.setTextSize(10);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(
+                Ui.dp(this, 2),
+                Ui.dp(this, 5),
+                Ui.dp(this, 2),
+                0
+        );
+
+        item.addView(bulb);
+        item.addView(text);
+
+        parent.addView(
+                item,
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                )
+        );
+    }
+
+    private View createBulb(int color, int sizeDp) {
+
+        View bulb = new View(this);
+
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.OVAL);
+        drawable.setColor(color);
+        drawable.setStroke(
+                Ui.dp(this, 1),
+                Color.BLACK
+        );
+
+        bulb.setBackground(drawable);
+
+        bulb.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                        Ui.dp(this, sizeDp),
+                        Ui.dp(this, sizeDp)
+                )
+        );
+
+        return bulb;
+    }
+
+    /**
+     * Tarjetas pastel con borde negro.
+     * Los nombres de proveedores se reservan para el informe.
      */
     private void addBlacklistEntry(
             String status,
             String ip,
-            String provider,
-            String zone,
             int backgroundColor
     ) {
 
         LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
+        card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
 
         card.setPadding(
@@ -1380,17 +1519,41 @@ public class ToolActivity extends AppCompatActivity {
 
         card.setLayoutParams(cardParams);
 
-        android.graphics.drawable.GradientDrawable background =
-                new android.graphics.drawable.GradientDrawable();
-
+        GradientDrawable background = new GradientDrawable();
         background.setColor(backgroundColor);
         background.setCornerRadius(Ui.dp(this, 9));
         background.setStroke(
                 Ui.dp(this, 1),
-                0xFF777777
+                Color.BLACK
         );
 
         card.setBackground(background);
+
+        int bulbColor;
+
+        if (backgroundColor == BG_RED) {
+            bulbColor = 0xFFE53935;
+        } else if (backgroundColor == BG_GREEN) {
+            bulbColor = 0xFF2E9D50;
+        } else {
+            bulbColor = 0xFFFFC107;
+        }
+
+        card.addView(createBulb(bulbColor, 24));
+
+        LinearLayout textContainer = new LinearLayout(this);
+        textContainer.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout.LayoutParams textParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+
+        textParams.leftMargin = Ui.dp(this, 12);
+
+        textContainer.setLayoutParams(textParams);
 
         TextView statusView = new TextView(this);
 
@@ -1398,45 +1561,32 @@ public class ToolActivity extends AppCompatActivity {
         statusView.setTextColor(Color.BLACK);
         statusView.setTextSize(16);
         statusView.setTypeface(
-                android.graphics.Typeface.DEFAULT,
-                android.graphics.Typeface.BOLD
+                Typeface.DEFAULT,
+                Typeface.BOLD
         );
 
-        statusView.setGravity(Gravity.START);
+        textContainer.addView(statusView);
 
-        card.addView(statusView);
+        if (ip != null && !ip.trim().isEmpty()) {
 
-        addResultDetail(card, "IP", ip);
-        addResultDetail(card, "Proveedor", provider);
-        addResultDetail(card, "Lista DNSBL", zone);
+            TextView ipView = new TextView(this);
 
-        blacklistResults.addView(card);
-    }
+            ipView.setText("IP: " + ip);
+            ipView.setTextColor(Color.BLACK);
+            ipView.setTextSize(14);
+            ipView.setPadding(
+                    0,
+                    Ui.dp(this, 4),
+                    0,
+                    0
+            );
 
-    private void addResultDetail(
-            LinearLayout card,
-            String title,
-            String value
-    ) {
-
-        if (value == null || value.trim().isEmpty()) {
-            return;
+            textContainer.addView(ipView);
         }
 
-        TextView detail = new TextView(this);
+        card.addView(textContainer);
 
-        detail.setText(title + ": " + value);
-        detail.setTextColor(Color.BLACK);
-        detail.setTextSize(14);
-        detail.setGravity(Gravity.START);
-        detail.setPadding(
-                0,
-                Ui.dp(this, 4),
-                0,
-                0
-        );
-
-        card.addView(detail);
+        blacklistResults.addView(card);
     }
 
     private void addBlacklistMessage(
@@ -1447,15 +1597,13 @@ public class ToolActivity extends AppCompatActivity {
 
         addBlacklistEntry(
                 message,
-                "",
-                "",
                 detail,
                 backgroundColor
         );
     }
 
     // =========================================================
-    // COPIAR Y COMPARTIR INFORMES
+    // COMPARTIR INFORMES
     // =========================================================
 
     private void shareReport(String title, String content) {
