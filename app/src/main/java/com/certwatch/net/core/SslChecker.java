@@ -224,6 +224,13 @@ public final class SslChecker {
 
             X509Certificate leaf = chain[0];
 
+            // Identificadores del certificado del servidor.
+            String certFingerprint = fingerprint(leaf, "SHA-256");
+
+            String certSerial = leaf.getSerialNumber()
+                    .toString(16)
+                    .toUpperCase(Locale.ROOT);
+
             // Validaciones independientes.
             List<String> problems = new ArrayList<>();
 
@@ -298,6 +305,10 @@ public final class SslChecker {
             s.protocol = session.getProtocol();
             s.status = status;
             s.error = error;
+
+            // Guardar la huella y el número de serie para detectar cambios.
+            s.certFingerprint = certFingerprint;
+            s.certSerial = certSerial;
 
             s.details = buildDetails(
                     s,
