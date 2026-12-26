@@ -1,11 +1,13 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.certwatch.net.R;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
-import com.certwatch.net.R;
 
 import java.net.InetAddress;
 import java.text.SimpleDateFormat;
@@ -155,14 +157,22 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "Fecha: " + now());
         line(out, report, "Conexión: " + connection);
         line(out, report, "Destino: " + host);
+        line(out, report, "Modo: " + mode);
         line(out, report, "Tiempo máximo: " + timeout + " ms");
         line(out, report, "");
 
-        if (MODE_FULL.equals(mode) || MODE_CONNECTIVITY.equals(mode)) {
+        /*
+         * Comparar conexión ejecuta las tres pruebas.
+         * Después compara el informe obtenido con el anterior.
+         */
+        boolean compareMode = MODE_COMPARE.equals(mode);
+        boolean fullMode = MODE_FULL.equals(mode) || compareMode;
+
+        if (fullMode || MODE_CONNECTIVITY.equals(mode)) {
             runConnectivity(host, timeout, out, report);
         }
 
-        if (MODE_FULL.equals(mode) || MODE_DNS.equals(mode)) {
+        if (fullMode || MODE_DNS.equals(mode)) {
             runDnsComparison(
                     host,
                     dnsChoice,
@@ -173,23 +183,40 @@ public final class NetworkDiagnosticsTool extends NetTool {
             );
         }
 
-        if (MODE_FULL.equals(mode) || MODE_PORTS.equals(mode)) {
+        if (fullMode || MODE_PORTS.equals(mode)) {
             runPorts(host, portsText, timeout, out, report);
         }
 
         checkCancelled(out);
 
-        String summary = report.toString();
+        // Guardamos el informe de las pruebas actuales antes de añadir
+        // el apartado comparativo.
+        String currentSummary = report.toString();
 
-        if (MODE_COMPARE.equals(mode)) {
-            comparePrevious(ctx, connection, host, summary, out);
+        if (compareMode) {
+            comparePrevious(
+                    ctx,
+                    connection,
+                    host,
+                    currentSummary,
+                    out,
+                    report
+            );
         }
 
-        saveHistory(ctx, connection, host, mode, summary);
+        saveHistory(
+                ctx,
+                connection,
+                host,
+                mode,
+                currentSummary
+        );
 
         line(out, report, "");
-        line(out, report, "Diagnóstico finalizado.");
+        line(out, report, "========================================");
+        line(out, report, "DIAGNÓSTICO FINALIZADO");
         line(out, report, "Historial local actualizado.");
+        line(out, report, "========================================");
     }
 
     private void runConnectivity(
@@ -214,6 +241,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
         } catch (Exception e) {
             line(out, report, "Resolución DNS: ERROR");
             line(out, report, "Detalle: " + safeMessage(e));
+            line(out, report, "");
             return;
         }
 
@@ -238,7 +266,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
             line(
                     out,
                     report,
-                    "Respuesta ICMP: " + (ping ? "RESPONDE" : "SIN RESPUESTA")
+                    "Respuesta ICMP: "
+                            + (ping ? "RESPONDE" : "SIN RESPUESTA")
             );
 
         } catch (Exception e) {
@@ -330,7 +359,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
         }
 
         line(out, report, "Dominio consultado: " + host);
-        line(out, report, "Tipo de consulta: A");
+        line(out, report, "Tipo de consulta: A (IPv4)");
         line(out, report, "");
 
         for (String[] server : servers) {
@@ -340,14 +369,18 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String ip = server[1];
 
             if (!NetUtil.isIp(ip)) {
-                line(out, report, name + ": dirección DNS no válida (" + ip + ")");
+                line(
+                        out,
+                        report,
+                        name + ": dirección DNS no válida (" + ip + ")"
+                );
                 continue;
             }
 
             long start = System.currentTimeMillis();
 
             try {
-                Object response = DnsClient.query(
+                DnsClient.Resp response = DnsClient.query(
                         ip,
                         host,
                         1,
@@ -357,13 +390,28 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 long elapsed = System.currentTimeMillis() - start;
 
                 if (response == null) {
-                    line(out, report, name + " (" + ip + "): sin respuesta");
-                } else {
                     line(
                             out,
                             report,
-                            name + " (" + ip + "): respuesta recibida | "
-                                    + elapsed + " ms"
+                            name + " (" + ip + "): sin respuesta"
+                    );
+                } else {
+                    String result;
+
+                    if (response.rcode == 0) {
+                        result = "RESPUESTA CORRECTA";
+                    } else {
+                        result = "RESPUESTA DNS RCODE "
+                                + response.rcode;
+                    }
+
+                    line(
+                            out,
+                            report,
+                            name + " (" + ip + "): "
+                                    + result
+                                    + " | Tiempo DNS: " + response.ms + " ms"
+                                    + " | Tiempo total: " + elapsed + " ms"
                     );
                 }
 
@@ -383,8 +431,10 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(
                 out,
                 report,
-                "Nota: los tiempos incluyen la consulta DNS y su procesamiento."
+                "Nota: los tiempos pueden variar según la conexión, "
+                        + "la ruta y la respuesta del servidor DNS."
         );
+        line(out, report, "");
     }
 
     private void runPorts(
@@ -402,7 +452,11 @@ public final class NetworkDiagnosticsTool extends NetTool {
         try {
             address = InetAddress.getByName(host);
         } catch (Exception e) {
-            line(out, report, "No se pudo resolver el destino: " + safeMessage(e));
+            line(
+                    out,
+                    report,
+                    "No se pudo resolver el destino: " + safeMessage(e)
+            );
             return;
         }
 
@@ -486,44 +540,93 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String connection,
             String host,
             String current,
-            Output out
+            Output out,
+            StringBuilder report
     ) throws Exception {
 
-        line(out, new StringBuilder(), "--- COMPARACIÓN CON EL HISTORIAL ---");
+        line(out, report, "--- COMPARACIÓN CON EL HISTORIAL ---");
 
         JSONArray history = readHistory(ctx);
 
         if (history.length() == 0) {
-            out.println("Todavía no existen diagnósticos anteriores.");
-            out.println("Ejecuta otra prueba para poder comparar resultados.");
+            line(
+                    out,
+                    report,
+                    "Todavía no existen diagnósticos anteriores."
+            );
+            line(
+                    out,
+                    report,
+                    "Este resultado servirá como referencia para la próxima comparación."
+            );
             return;
         }
 
         JSONObject previous = history.optJSONObject(history.length() - 1);
 
         if (previous == null) {
-            out.println("No se encontró un diagnóstico anterior válido.");
+            line(
+                    out,
+                    report,
+                    "No se encontró un diagnóstico anterior válido."
+            );
             return;
         }
 
-        out.println("Diagnóstico anterior:");
-        out.println("Conexión: " + previous.optString("connection", "Sin nombre"));
-        out.println("Destino: " + previous.optString("host", "Desconocido"));
-        out.println("Fecha: " + previous.optString("date", "Desconocida"));
-        out.println("");
-        out.println("Diagnóstico actual:");
-        out.println("Conexión: " + connection);
-        out.println("Destino: " + host);
-        out.println("");
-        out.println("Resultado anterior guardado:");
-        out.println(previous.optString("summary", "Sin resultados"));
-        out.println("");
-        out.println("Resultado actual:");
-        out.println(current);
-        out.println("");
-        out.println(
-                "La comparación muestra ambos informes completos. "
-                        + "Los tiempos pueden variar según la red y el destino."
+        line(out, report, "DIAGNÓSTICO ANTERIOR");
+        line(
+                out,
+                report,
+                "Conexión: " + previous.optString(
+                        "connection",
+                        "Sin nombre"
+                )
+        );
+        line(
+                out,
+                report,
+                "Destino: " + previous.optString(
+                        "host",
+                        "Desconocido"
+                )
+        );
+        line(
+                out,
+                report,
+                "Fecha: " + previous.optString(
+                        "date",
+                        "Desconocida"
+                )
+        );
+
+        line(out, report, "");
+        line(out, report, "DIAGNÓSTICO ACTUAL");
+        line(out, report, "Conexión: " + connection);
+        line(out, report, "Destino: " + host);
+        line(out, report, "Fecha: " + now());
+
+        line(out, report, "");
+        line(out, report, "INFORME ANTERIOR");
+        line(
+                out,
+                report,
+                previous.optString("summary", "Sin resultados guardados")
+        );
+
+        line(out, report, "");
+        line(out, report, "INFORME ACTUAL");
+        line(out, report, current);
+
+        line(
+                out,
+                report,
+                "La comparación presenta ambos informes para revisar "
+                        + "cambios en conectividad, tiempos DNS y puertos."
+        );
+        line(
+                out,
+                report,
+                "Los resultados dependen de las condiciones de cada conexión."
         );
     }
 
@@ -539,7 +642,10 @@ public final class NetworkDiagnosticsTool extends NetTool {
             JSONArray oldHistory = readHistory(ctx);
             JSONArray newHistory = new JSONArray();
 
-            int start = Math.max(0, oldHistory.length() - MAX_HISTORY + 1);
+            int start = Math.max(
+                    0,
+                    oldHistory.length() - MAX_HISTORY + 1
+            );
 
             for (int i = start; i < oldHistory.length(); i++) {
                 JSONObject item = oldHistory.optJSONObject(i);
@@ -588,13 +694,21 @@ public final class NetworkDiagnosticsTool extends NetTool {
         }
     }
 
-    private void checkCancelled(Output out) throws InterruptedException {
+    private void checkCancelled(Output out)
+            throws InterruptedException {
+
         if (out.isCancelled() || Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Diagnóstico cancelado por el usuario.");
+            throw new InterruptedException(
+                    "Diagnóstico cancelado por el usuario."
+            );
         }
     }
 
-    private void line(Output out, StringBuilder report, String text) {
+    private void line(
+            Output out,
+            StringBuilder report,
+            String text
+    ) {
         out.println(text);
         report.append(text).append('\n');
     }
