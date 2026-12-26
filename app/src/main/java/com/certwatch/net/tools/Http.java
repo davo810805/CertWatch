@@ -2,7 +2,6 @@ package com.certwatch.net.tools;
 
 import android.content.Context;
 
-import com.certwatch.net.BuildConfig;
 import com.certwatch.net.ProxySettings;
 
 import java.io.ByteArrayOutputStream;
@@ -76,7 +75,7 @@ final class Http {
 
             connection.setRequestProperty(
                     "User-Agent",
-                    "CertWatch/" + BuildConfig.VERSION_NAME + " (Android)"
+                    "CertWatch/2.0 (Android)"
             );
 
             connection.setRequestProperty(
