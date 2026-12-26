@@ -2,6 +2,7 @@ package com.certwatch.net.ui;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -18,6 +19,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -34,6 +36,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.certwatch.net.R;
 import com.certwatch.net.core.Bg;
@@ -148,8 +151,11 @@ public class ToolActivity extends AppCompatActivity {
 
     private View mainScroll;
     private View speedExternalPanel;
+    private View speedProviderButtons;
     private WebView speedWebView;
     private ProgressBar speedWebProgress;
+    private SwipeRefreshLayout speedWebSwipe;
+
     private MaterialToolbar toolbar;
 
     private String originalToolbarTitle = "CertWatch";
@@ -339,10 +345,6 @@ public class ToolActivity extends AppCompatActivity {
                     }
                 }
             }
-
-            if (isSpeedTool()) {
-                addSpeedExternalButton(form);
-            }
         }
 
         if (btnRun != null) {
@@ -402,30 +404,6 @@ public class ToolActivity extends AppCompatActivity {
         if (clear != null) {
             clear.setOnClickListener(v -> clearGenericResults());
         }
-    }
-
-    private void addSpeedExternalButton(LinearLayout form) {
-
-        MaterialButton button = new MaterialButton(this);
-
-        button.setText("Otras pruebas de velocidad");
-
-        button.setIconResource(R.drawable.ic_play);
-        button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                );
-
-        params.topMargin = Ui.dp(this, 10);
-
-        button.setLayoutParams(params);
-
-        button.setOnClickListener(v -> showSpeedExternalPanel());
-
-        form.addView(button);
     }
 
     private View buildField(Field field) {
@@ -878,13 +856,17 @@ public class ToolActivity extends AppCompatActivity {
 
         mainScroll = findViewById(R.id.mainScroll);
         speedExternalPanel = findViewById(R.id.speedExternalPanel);
+        speedProviderButtons = findViewById(R.id.speedProviderButtons);
         speedWebView = findViewById(R.id.speedWebView);
         speedWebProgress = findViewById(R.id.speedWebProgress);
+        speedWebSwipe = findViewById(R.id.speedWebSwipe);
 
         if (mainScroll == null
                 || speedExternalPanel == null
+                || speedProviderButtons == null
                 || speedWebView == null
-                || speedWebProgress == null) {
+                || speedWebProgress == null
+                || speedWebSwipe == null) {
 
             Ui.toast(
                     this,
@@ -894,10 +876,30 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        View back = findViewById(R.id.btnSpeedBack);
+        // Los botones aparecen debajo de Ejecutar.
+        speedProviderButtons.setVisibility(View.VISIBLE);
+
+        // Aplicar el color principal de CertWatch a los tres botones.
+        int primaryColor = MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorPrimary,
+                Color.BLUE
+        );
+
+        int onPrimaryColor = MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorOnPrimary,
+                Color.WHITE
+        );
+
         View fast = findViewById(R.id.btnSpeedFast);
         View ookla = findViewById(R.id.btnSpeedOokla);
         View cloudflare = findViewById(R.id.btnSpeedCloudflare);
+        View back = findViewById(R.id.btnSpeedBack);
+
+        applySpeedButtonStyle(fast, primaryColor, onPrimaryColor);
+        applySpeedButtonStyle(ookla, primaryColor, onPrimaryColor);
+        applySpeedButtonStyle(cloudflare, primaryColor, onPrimaryColor);
 
         if (back != null) {
             back.setOnClickListener(v -> closeSpeedExternalPanel());
@@ -905,19 +907,19 @@ public class ToolActivity extends AppCompatActivity {
 
         if (fast != null) {
             fast.setOnClickListener(v ->
-                    loadSpeedProvider("FAST.com", URL_FAST)
+                    openSpeedProvider("Fast", URL_FAST)
             );
         }
 
         if (ookla != null) {
             ookla.setOnClickListener(v ->
-                    loadSpeedProvider("Speedtest de Ookla", URL_OOKLA)
+                    openSpeedProvider("Speedtest de Ookla", URL_OOKLA)
             );
         }
 
         if (cloudflare != null) {
             cloudflare.setOnClickListener(v ->
-                    loadSpeedProvider("Cloudflare", URL_CLOUDFLARE)
+                    openSpeedProvider("Cloudflare", URL_CLOUDFLARE)
             );
         }
 
@@ -925,6 +927,31 @@ public class ToolActivity extends AppCompatActivity {
 
         speedExternalPanel.setVisibility(View.GONE);
         speedPanelVisible = false;
+    }
+
+    private void applySpeedButtonStyle(
+            View view,
+            int backgroundColor,
+            int textColor
+    ) {
+
+        if (!(view instanceof MaterialButton)) {
+            return;
+        }
+
+        MaterialButton button = (MaterialButton) view;
+
+        button.setBackgroundTintList(
+                ColorStateList.valueOf(backgroundColor)
+        );
+
+        button.setTextColor(textColor);
+
+        button.setIconTint(
+                ColorStateList.valueOf(textColor)
+        );
+
+        button.setStrokeWidth(0);
     }
 
     private void configureSpeedWebView() {
@@ -952,6 +979,23 @@ public class ToolActivity extends AppCompatActivity {
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(speedWebView, true);
+
+        speedWebSwipe.setColorSchemeColors(
+                MaterialColors.getColor(
+                        this,
+                        com.google.android.material.R.attr.colorPrimary,
+                        Color.BLUE
+                )
+        );
+
+        speedWebSwipe.setOnRefreshListener(() -> {
+
+            if (speedWebView != null && speedPanelVisible) {
+                speedWebView.reload();
+            } else {
+                speedWebSwipe.setRefreshing(false);
+            }
+        });
 
         speedWebView.setWebChromeClient(new WebChromeClient() {
 
@@ -998,12 +1042,58 @@ public class ToolActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+
+                if (speedWebSwipe != null) {
+                    speedWebSwipe.setRefreshing(false);
+                }
+
+                if (speedWebProgress != null) {
+                    speedWebProgress.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public void onReceivedError(
+                    WebView view,
+                    WebResourceRequest request,
+                    WebResourceError error
+            ) {
+                super.onReceivedError(view, request, error);
+
+                if (request != null && request.isForMainFrame()) {
+
+                    if (speedWebSwipe != null) {
+                        speedWebSwipe.setRefreshing(false);
+                    }
+
+                    if (speedWebProgress != null) {
+                        speedWebProgress.setVisibility(View.GONE);
+                    }
+
+                    Ui.toast(
+                            ToolActivity.this,
+                            "No se pudo cargar la página. Comprueba tu conexión."
+                    );
+                }
+            }
+
+            @Override
             public void onReceivedSslError(
                     WebView view,
                     SslErrorHandler handler,
                     SslError error
             ) {
                 handler.cancel();
+
+                if (speedWebSwipe != null) {
+                    speedWebSwipe.setRefreshing(false);
+                }
+
+                if (speedWebProgress != null) {
+                    speedWebProgress.setVisibility(View.GONE);
+                }
 
                 Ui.toast(
                         ToolActivity.this,
@@ -1027,6 +1117,12 @@ public class ToolActivity extends AppCompatActivity {
                 || "http".equalsIgnoreCase(scheme);
     }
 
+    private void openSpeedProvider(String name, String url) {
+
+        showSpeedExternalPanel();
+        loadSpeedProvider(name, url);
+    }
+
     private void showSpeedExternalPanel() {
 
         if (!isSpeedTool()
@@ -1044,12 +1140,13 @@ public class ToolActivity extends AppCompatActivity {
             toolbar.setTitle("Pruebas externas de velocidad");
         }
 
-        if (speedWebView != null) {
-            speedWebView.loadUrl("about:blank");
+        if (speedWebProgress != null) {
+            speedWebProgress.setProgress(0);
+            speedWebProgress.setVisibility(View.GONE);
         }
 
-        if (speedWebProgress != null) {
-            speedWebProgress.setVisibility(View.GONE);
+        if (speedWebSwipe != null) {
+            speedWebSwipe.setRefreshing(false);
         }
     }
 
@@ -1068,6 +1165,10 @@ public class ToolActivity extends AppCompatActivity {
             toolbar.setTitle(name);
         }
 
+        if (speedWebSwipe != null) {
+            speedWebSwipe.setRefreshing(false);
+        }
+
         if (speedWebProgress != null) {
             speedWebProgress.setProgress(0);
             speedWebProgress.setVisibility(View.VISIBLE);
@@ -1077,6 +1178,14 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     private void closeSpeedExternalPanel() {
+
+        if (speedWebView != null) {
+            speedWebView.stopLoading();
+        }
+
+        if (speedWebSwipe != null) {
+            speedWebSwipe.setRefreshing(false);
+        }
 
         if (speedExternalPanel != null) {
             speedExternalPanel.setVisibility(View.GONE);
@@ -1871,6 +1980,7 @@ public class ToolActivity extends AppCompatActivity {
                     addBlacklistEntry(
                             "EN LISTA NEGRA",
                             entry.ip,
+                            entry.provider,
                             BG_RED
                     );
 
@@ -1879,6 +1989,7 @@ public class ToolActivity extends AppCompatActivity {
                     addBlacklistEntry(
                             "NO EN LISTA NEGRA",
                             entry.ip,
+                            entry.provider,
                             BG_GREEN
                     );
 
@@ -1887,6 +1998,7 @@ public class ToolActivity extends AppCompatActivity {
                     addBlacklistEntry(
                             "NO CONCLUYENTE",
                             entry.ip,
+                            entry.provider,
                             BG_YELLOW
                     );
                 }
@@ -2609,11 +2721,12 @@ public class ToolActivity extends AppCompatActivity {
 
     /**
      * Tarjetas pastel con borde negro.
-     * Los nombres de proveedores se reservan para el informe.
+     * Muestran el proveedor que emitió cada resultado.
      */
     private void addBlacklistEntry(
             String status,
             String ip,
+            String provider,
             int backgroundColor
     ) {
 
@@ -2706,6 +2819,23 @@ public class ToolActivity extends AppCompatActivity {
             );
 
             textContainer.addView(ipView);
+        }
+
+        if (provider != null && !provider.trim().isEmpty()) {
+
+            TextView providerView = new TextView(this);
+
+            providerView.setText("Proveedor: " + provider);
+            providerView.setTextColor(Color.BLACK);
+            providerView.setTextSize(13);
+            providerView.setPadding(
+                    0,
+                    Ui.dp(this, 4),
+                    0,
+                    0
+            );
+
+            textContainer.addView(providerView);
         }
 
         card.addView(textContainer);
@@ -2871,6 +3001,11 @@ public class ToolActivity extends AppCompatActivity {
             flushScheduled = false;
         }
 
+        if (speedWebSwipe != null) {
+            speedWebSwipe.setOnRefreshListener(null);
+            speedWebSwipe.setRefreshing(false);
+        }
+
         if (speedWebView != null) {
 
             speedWebView.stopLoading();
@@ -2878,11 +3013,7 @@ public class ToolActivity extends AppCompatActivity {
             speedWebView.setWebChromeClient(null);
             speedWebView.setWebViewClient(null);
 
-            ViewGroup parent = (ViewGroup) speedWebView.getParent();
-
-            if (parent != null) {
-                parent.removeView(speedWebView);
-            }
+            ViewParentCleanup.removeFromParent(speedWebView);
 
             speedWebView.removeAllViews();
             speedWebView.destroy();
@@ -2891,5 +3022,24 @@ public class ToolActivity extends AppCompatActivity {
         }
 
         super.onDestroy();
+    }
+
+    /**
+     * Retira el WebView de su contenedor antes de destruirlo.
+     */
+    private static class ViewParentCleanup {
+
+        static void removeFromParent(View view) {
+
+            if (view == null) {
+                return;
+            }
+
+            android.view.ViewParent parent = view.getParent();
+
+            if (parent instanceof ViewGroup) {
+                ((ViewGroup) parent).removeView(view);
+            }
+        }
     }
 }
