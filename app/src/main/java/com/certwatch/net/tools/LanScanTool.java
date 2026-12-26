@@ -27,15 +27,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Escáner de red local IPv4.
- *
- * Detecta equipos activos mediante ping y sondeo TCP.
- * También intenta obtener direcciones MAC cuando Android
- * permite consultar la tabla ARP.
- *
- * Escanear únicamente equipos propios o con autorización.
- */
 public class LanScanTool extends NetTool {
 
     private static final int MAX_THREADS = 48;
@@ -131,7 +122,9 @@ public class LanScanTool extends NetTool {
 
             String name = properties.getInterfaceName();
 
-            return name == null ? "" : name.toLowerCase(Locale.ROOT);
+            return name == null
+                    ? ""
+                    : name.toLowerCase(Locale.ROOT);
 
         } catch (RuntimeException e) {
 
@@ -143,12 +136,10 @@ public class LanScanTool extends NetTool {
      * Detecta la interfaz IPv4 local más apropiada.
      *
      * Prioridad:
-     * 1. WiFi.
-     * 2. Ethernet.
-     * 3. Interfaz de la red activa.
+     * 1. Interfaz de la red activa.
+     * 2. WiFi.
+     * 3. Ethernet.
      * 4. Otras interfaces locales.
-     *
-     * Evita priorizar interfaces VPN o túneles.
      */
     private static long[] detect(Context context) throws Exception {
 
@@ -174,8 +165,6 @@ public class LanScanTool extends NetTool {
                     .getName()
                     .toLowerCase(Locale.ROOT);
 
-            // Evitar interfaces virtuales que no representan
-            // directamente la red LAN.
             if (name.startsWith("tun")
                     || name.startsWith("tap")
                     || name.startsWith("ppp")
@@ -186,7 +175,12 @@ public class LanScanTool extends NetTool {
 
             int score;
 
-            if (name.startsWith("wlan")
+            if (!activeName.isEmpty()
+                    && name.equals(activeName)) {
+
+                score = 10;
+
+            } else if (name.startsWith("wlan")
                     || name.startsWith("wifi")) {
 
                 score = 4;
@@ -195,11 +189,6 @@ public class LanScanTool extends NetTool {
                     || name.startsWith("en")) {
 
                 score = 3;
-
-            } else if (!activeName.isEmpty()
-                    && name.equals(activeName)) {
-
-                score = 2;
 
             } else {
 
@@ -216,7 +205,8 @@ public class LanScanTool extends NetTool {
                     continue;
                 }
 
-                int prefix = interfaceAddress.getNetworkPrefixLength();
+                int prefix =
+                        interfaceAddress.getNetworkPrefixLength();
 
                 if (prefix < 0 || prefix > 32) {
                     continue;
@@ -391,7 +381,6 @@ public class LanScanTool extends NetTool {
 
         try {
 
-            // Crear únicamente los trabajadores necesarios.
             for (int i = 0; i < workerCount; i++) {
 
                 pool.execute(() -> {
@@ -417,21 +406,25 @@ public class LanScanTool extends NetTool {
                                 break;
                             }
 
-                            if (!Probe.alive(address, timeout)) {
-                                continue;
-                            }
+                            // Intentar detectar respuesta ICMP.
+                            boolean pingResponded =
+                                    ProcUtil.pingOnce(address, 1);
 
                             if (out.isCancelled()
                                     || Thread.currentThread().isInterrupted()) {
                                 break;
                             }
 
-                            List<Integer> openPorts =
-                                    new ArrayList<>();
-
                             InetAddress target =
                                     InetAddress.getByName(address);
 
+                            List<Integer> openPorts =
+                                    new ArrayList<>();
+
+                            boolean tcpResponded = false;
+
+                            // Comprobar todos los puertos comunes,
+                            // aunque el ping no haya respondido.
                             for (int port : COMMON_PORTS) {
 
                                 if (out.isCancelled()
@@ -447,12 +440,21 @@ public class LanScanTool extends NetTool {
                                 );
 
                                 if (result == Probe.OPEN) {
+
                                     openPorts.add(port);
+                                    tcpResponded = true;
+
+                                } else if (result == Probe.CLOSED) {
+
+                                    // Un rechazo TCP también demuestra
+                                    // que el equipo respondió.
+                                    tcpResponded = true;
                                 }
                             }
 
                             if (!out.isCancelled()
-                                    && !Thread.currentThread().isInterrupted()) {
+                                    && !Thread.currentThread().isInterrupted()
+                                    && (pingResponded || tcpResponded)) {
 
                                 hosts.put(
                                         address,
