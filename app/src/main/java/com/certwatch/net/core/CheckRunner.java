@@ -157,6 +157,10 @@ public final class CheckRunner {
                         String prevFingerprint = s.certFingerprint;
                         String prevSerial = s.certSerial;
 
+                        // Guardar el estado de seguridad TLS anterior.
+                        boolean prevTlsWeak = s.tlsWeak;
+                        String prevTlsWarning = s.tlsWarning;
+
                         if (http) {
                             HttpChecker.check(app, s, timeoutMs);
                         }
@@ -180,7 +184,7 @@ public final class CheckRunner {
                             return;
                         }
 
-                        // Registra los cambios de estado y de certificado.
+                        // Registra cambios de estado, certificado y TLS.
                         logChanges(
                                 app,
                                 s,
@@ -188,6 +192,8 @@ public final class CheckRunner {
                                 prevReach,
                                 prevFingerprint,
                                 prevSerial,
+                                prevTlsWeak,
+                                prevTlsWarning,
                                 ssl,
                                 http
                         );
@@ -318,8 +324,6 @@ public final class CheckRunner {
 
     /**
      * Envía una notificación si el estado es de alerta.
-     *
-     * Devuelve true cuando se envía y actualiza lastNotify.
      */
     private static boolean maybeNotify(
             Context c,
@@ -353,6 +357,8 @@ public final class CheckRunner {
             String prevReach,
             String prevFingerprint,
             String prevSerial,
+            boolean prevTlsWeak,
+            String prevTlsWarning,
             boolean ssl,
             boolean http
     ) {
@@ -364,10 +370,6 @@ public final class CheckRunner {
 
         /*
          * Detectar sustitución, renovación o modificación del certificado.
-         *
-         * La primera lectura establece la huella de referencia.
-         * Solo se registra un cambio cuando ya existía una huella anterior
-         * y la nueva comprobación obtuvo un certificado correctamente.
          */
         if (ssl
                 && s.hasCert
@@ -405,6 +407,75 @@ public final class CheckRunner {
             );
         }
 
+        /*
+         * Detectar cambios en la seguridad TLS.
+         *
+         * Solo se registra una advertencia cuando aparece una debilidad
+         * nueva o cambia el conjunto de debilidades detectadas.
+         */
+        if (ssl && s.hasCert) {
+
+            String currentTlsWarning = s.tlsWarning == null
+                    ? ""
+                    : s.tlsWarning.trim();
+
+            String previousTlsWarning = prevTlsWarning == null
+                    ? ""
+                    : prevTlsWarning.trim();
+
+            if (s.tlsWeak) {
+
+                boolean newWeakness = !prevTlsWeak
+                        || !same(
+                                currentTlsWarning,
+                                previousTlsWarning
+                        );
+
+                if (newWeakness) {
+
+                    StringBuilder message = new StringBuilder();
+
+                    message.append("¡Configuración TLS débil detectada!");
+
+                    message.append("\nProtocolo: ")
+                            .append(s.protocol == null
+                                    ? "No disponible"
+                                    : s.protocol);
+
+                    message.append("\nCifrado: ")
+                            .append(s.cipherSuite == null
+                                    ? "No disponible"
+                                    : s.cipherSuite);
+
+                    message.append("\nAdvertencias: ")
+                            .append(currentTlsWarning.isEmpty()
+                                    ? "Debilidad TLS detectada"
+                                    : currentTlsWarning);
+
+                    SiteStore.addEvent(
+                            c,
+                            EventItem.WARN,
+                            s.displayUrl(),
+                            message.toString()
+                    );
+                }
+
+            } else if (prevTlsWeak) {
+
+                // Registrar la recuperación de una configuración TLS.
+                SiteStore.addEvent(
+                        c,
+                        EventItem.OK,
+                        s.displayUrl(),
+                        "La configuración TLS vuelve a ser segura. "
+                                + "Ya no se detectan las debilidades anteriores."
+                );
+            }
+        }
+
+        /*
+         * Registrar cambios de estado del certificado.
+         */
         if (ssl && !same(status, prevStatus)) {
 
             String level;
@@ -458,6 +529,9 @@ public final class CheckRunner {
             );
         }
 
+        /*
+         * Registrar cambios de disponibilidad HTTP.
+         */
         if (http && !same(reach, prevReach)
                 && prevReach != null && !prevReach.isEmpty()) {
 
