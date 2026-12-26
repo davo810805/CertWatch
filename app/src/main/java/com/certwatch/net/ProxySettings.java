@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -25,6 +27,7 @@ public final class ProxySettings {
     public static final String PROFILE_NETWORK = "network";
 
     public static final String MODE_NONE = "NONE";
+    public static final String MODE_SYSTEM = "SYSTEM";
     public static final String MODE_MANUAL = "MANUAL";
     public static final String TYPE_HTTP = "HTTP";
     public static final String TYPE_SOCKS = "SOCKS";
@@ -56,13 +59,16 @@ public final class ProxySettings {
     }
 
     public static void setMode(Context context, String profile, String mode) {
-        String value = MODE_MANUAL.equals(mode) ? MODE_MANUAL : MODE_NONE;
+        String value = MODE_MANUAL.equals(mode) ? MODE_MANUAL
+                : MODE_SYSTEM.equals(mode) ? MODE_SYSTEM : MODE_NONE;
         prefs(context).edit().putString(key(profile, "mode"), value).apply();
     }
 
     public static String getMode(Context context, String profile) {
         String value = prefs(context).getString(key(profile, "mode"), MODE_NONE);
-        return MODE_MANUAL.equals(value) ? MODE_MANUAL : MODE_NONE;
+        if (MODE_MANUAL.equals(value)) return MODE_MANUAL;
+        if (MODE_SYSTEM.equals(value)) return MODE_SYSTEM;
+        return MODE_NONE;
     }
 
     public static void setProxyType(Context context, String profile, String type) {
@@ -140,17 +146,37 @@ public final class ProxySettings {
         return prefs(context).getString(key(profile, "bypass"), "");
     }
 
-    /** Devuelve NO_PROXY si el perfil está desactivado o el host está excluido. */
+    /** Resuelve el proxy manual, del sistema Android o conexión directa del perfil. */
     public static Proxy getProxy(Context context, String profile,
                                  String scheme, String host) {
-        if (!MODE_MANUAL.equals(getMode(context, profile))) {
+        String mode = getMode(context, profile);
+        String cleanHost = host == null ? "" : host.trim();
+        if (cleanHost.isEmpty()) return Proxy.NO_PROXY;
+
+        if (MODE_NONE.equals(mode)) return Proxy.NO_PROXY;
+
+        if (MODE_SYSTEM.equals(mode)) {
+            // Delega en el selector de Android para respetar el proxy de Wi-Fi,
+            // red móvil o PAC configurado en el sistema.
+            try {
+                ProxySelector selector = ProxySelector.getDefault();
+                if (selector == null) return Proxy.NO_PROXY;
+                String cleanScheme = (scheme == null || scheme.trim().isEmpty())
+                        ? "https" : scheme.trim().toLowerCase(Locale.ROOT);
+                URI uri = new URI(cleanScheme, null, cleanHost, -1, null, null, null);
+                List<Proxy> selected = selector.select(uri);
+                if (selected != null) {
+                    for (Proxy candidate : selected) {
+                        if (candidate != null) return candidate;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Si Android no ofrece un proxy válido, se utiliza conexión directa.
+            }
             return Proxy.NO_PROXY;
         }
 
-        String cleanHost = host == null ? "" : host.trim();
-        if (cleanHost.isEmpty() || isBypassed(context, profile, cleanHost)) {
-            return Proxy.NO_PROXY;
-        }
+        if (isBypassed(context, profile, cleanHost)) return Proxy.NO_PROXY;
 
         String type = getProxyType(context, profile);
         if (TYPE_SOCKS.equals(type)) {
