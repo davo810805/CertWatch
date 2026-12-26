@@ -47,6 +47,9 @@ public class ServiceEntry {
     public int outages = 0;
     public int recoveries = 0;
 
+    // Indica si existe un periodo estadístico activo.
+    private boolean periodActive = false;
+
     public ServiceEntry(
             String id,
             String name,
@@ -54,12 +57,10 @@ public class ServiceEntry {
             int port,
             String protocol
     ) {
-
         this.id = safe(id);
         this.name = safe(name);
         this.host = safe(host);
         this.port = port;
-
         this.protocol = normalizeProtocol(protocol);
     }
 
@@ -93,18 +94,19 @@ public class ServiceEntry {
         }
     }
 
-    /**
-     * Indica si el servicio utiliza comprobación web.
-     */
     public boolean isWebProtocol() {
         return HTTP.equals(protocol) || HTTPS.equals(protocol);
     }
 
-    /**
-     * Indica si el servicio utiliza conexión cifrada.
-     */
     public boolean isSecureProtocol() {
         return HTTPS.equals(protocol);
+    }
+
+    /**
+     * Indica si las estadísticas están contabilizando un periodo.
+     */
+    public synchronized boolean isMonitoringPeriodActive() {
+        return periodActive;
     }
 
     /**
@@ -116,19 +118,16 @@ public class ServiceEntry {
             long newResponseMs,
             long checkedAt
     ) {
-        recordCheck(
-                newStatus,
-                newResponseMs,
-                checkedAt,
-                0
-        );
+        recordCheck(newStatus, newResponseMs, checkedAt, 0);
     }
 
     /**
      * Registra una comprobación incluyendo el código HTTP.
      *
-     * Los resultados INCONCLUSIVE y UNKNOWN no generan
-     * transiciones ni modifican los tiempos de disponibilidad.
+     * INCONCLUSIVE y UNKNOWN no generan transiciones.
+     *
+     * Cuando no existe un periodo activo, la primera comprobación
+     * concluyente establece una nueva referencia estadística.
      */
     public synchronized void recordCheck(
             int newStatus,
@@ -149,7 +148,6 @@ public class ServiceEntry {
         lastCheck = now;
         checks++;
 
-        // Solo conserva códigos HTTP válidos.
         httpCode = newHttpCode >= 100 && newHttpCode <= 599
                 ? newHttpCode : 0;
 
@@ -162,7 +160,28 @@ public class ServiceEntry {
             return;
         }
 
-        // Primera comprobación concluyente.
+        /*
+         * No hay un periodo activo.
+         *
+         * La comprobación actual inicia un nuevo periodo.
+         * No se contabiliza el tiempo transcurrido durante
+         * una pausa o una interrupción de la aplicación.
+         */
+        if (!periodActive) {
+
+            if (availabilityStatus == UNKNOWN
+                    && newStatus == DOWN) {
+                outages++;
+            }
+
+            availabilityStatus = newStatus;
+            stateSince = now;
+            periodActive = true;
+
+            return;
+        }
+
+        // Primera comprobación concluyente sin estado anterior.
         if (availabilityStatus != UP
                 && availabilityStatus != DOWN) {
 
@@ -181,21 +200,20 @@ public class ServiceEntry {
             return;
         }
 
-        // Evita acumular duraciones negativas.
+        // Calcula el tiempo del periodo anterior.
         long elapsed = 0L;
 
         if (stateSince > 0L && now >= stateSince) {
             elapsed = now - stateSince;
         }
 
-        // Se cierra el periodo del estado anterior.
         if (availabilityStatus == UP) {
             totalUptimeMs = safeAdd(totalUptimeMs, elapsed);
         } else if (availabilityStatus == DOWN) {
             totalDowntimeMs = safeAdd(totalDowntimeMs, elapsed);
         }
 
-        // Se registra la transición.
+        // Registra la transición.
         if (newStatus == DOWN) {
             outages++;
         } else {
@@ -207,13 +225,67 @@ public class ServiceEntry {
     }
 
     /**
-     * Tiempo total de disponibilidad, incluyendo el periodo actual.
+     * Cierra el periodo estadístico actual.
+     *
+     * Debe llamarse al pausar o detener el monitor.
+     * Las estadísticas acumuladas se conservan.
+     */
+    public synchronized void closeMonitoringPeriod(long endedAt) {
+
+        if (!periodActive) {
+            return;
+        }
+
+        long now = endedAt > 0L
+                ? endedAt : System.currentTimeMillis();
+
+        long elapsed = 0L;
+
+        if (stateSince > 0L && now >= stateSince) {
+            elapsed = now - stateSince;
+        }
+
+        if (availabilityStatus == UP) {
+            totalUptimeMs = safeAdd(totalUptimeMs, elapsed);
+
+        } else if (availabilityStatus == DOWN) {
+            totalDowntimeMs = safeAdd(totalDowntimeMs, elapsed);
+        }
+
+        periodActive = false;
+        stateSince = 0L;
+    }
+
+    /**
+     * Recupera las estadísticas después de una terminación inesperada.
+     *
+     * El periodo anterior se cierra en la última comprobación guardada,
+     * evitando contabilizar el tiempo durante el que la aplicación
+     * estuvo cerrada.
+     */
+    public synchronized void recoverMonitoringAfterRestart() {
+
+        if (!periodActive) {
+            return;
+        }
+
+        long recoveryTime = lastCheck > 0L
+                ? lastCheck : stateSince;
+
+        closeMonitoringPeriod(recoveryTime);
+    }
+
+    /**
+     * Tiempo total de disponibilidad.
+     * Incluye el periodo actual solamente si está activo.
      */
     public synchronized long getUptimeMs() {
 
         long total = totalUptimeMs;
 
-        if (availabilityStatus == UP && stateSince > 0L) {
+        if (periodActive
+                && availabilityStatus == UP
+                && stateSince > 0L) {
 
             long now = System.currentTimeMillis();
 
@@ -226,13 +298,16 @@ public class ServiceEntry {
     }
 
     /**
-     * Tiempo total de interrupción, incluyendo una caída actual.
+     * Tiempo total de interrupción.
+     * Incluye el periodo actual solamente si está activo.
      */
     public synchronized long getDowntimeMs() {
 
         long total = totalDowntimeMs;
 
-        if (availabilityStatus == DOWN && stateSince > 0L) {
+        if (periodActive
+                && availabilityStatus == DOWN
+                && stateSince > 0L) {
 
             long now = System.currentTimeMillis();
 
@@ -306,6 +381,8 @@ public class ServiceEntry {
             o.put("totalDowntimeMs", totalDowntimeMs);
             o.put("outages", outages);
             o.put("recoveries", recoveries);
+
+            o.put("periodActive", periodActive);
 
         } catch (Exception ignored) {
         }
@@ -381,6 +458,15 @@ public class ServiceEntry {
         e.outages = Math.max(0, o.optInt("outages", 0));
         e.recoveries = Math.max(0, o.optInt("recoveries", 0));
 
+        // Los registros antiguos no tienen este campo.
+        // Se consideran inactivos para no contabilizar
+        // periodos cuya supervisión no podemos confirmar.
+        e.periodActive = o.optBoolean("periodActive", false);
+
+        if (!e.periodActive) {
+            e.stateSince = 0L;
+        }
+
         return e;
     }
 
@@ -416,5 +502,7 @@ public class ServiceEntry {
         totalDowntimeMs = 0L;
         outages = 0;
         recoveries = 0;
+
+        periodActive = false;
     }
 }
