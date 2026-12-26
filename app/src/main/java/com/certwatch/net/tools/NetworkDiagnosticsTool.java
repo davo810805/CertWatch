@@ -349,7 +349,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 Object response = DnsClient.query(
                         ip,
                         host,
-                        "A",
+                        1,
                         timeout
                 );
 
