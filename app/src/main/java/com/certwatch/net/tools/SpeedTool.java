@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -7,6 +8,7 @@ import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 
+import com.certwatch.net.BuildConfig;
 import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 
@@ -29,8 +31,8 @@ import java.util.concurrent.TimeUnit;
  * Medidor de velocidad de Internet:
  * latencia TCP, descarga, subida y datos del enlace WiFi.
  *
- * Las pruebas tienen límites de transferencia para evitar un consumo
- * excesivo de datos móviles.
+ * Las transferencias HTTP respetan el proxy configurado en Redes.
+ * La latencia TCP se mide directamente.
  */
 public class SpeedTool extends NetTool {
 
@@ -75,6 +77,8 @@ public class SpeedTool extends NetTool {
                 + "de Cloudflare y muestra la velocidad de enlace WiFi. "
                 + "Las pruebas tienen límites de consumo: hasta 32 MB de "
                 + "descarga y 8 MB de subida por ejecución. "
+                + "Las transferencias HTTP respetan el proxy de Redes. "
+                + "La latencia TCP se mide directamente. "
                 + "El consumo puede afectar a los datos móviles.";
     }
 
@@ -105,6 +109,46 @@ public class SpeedTool extends NetTool {
                 || Thread.currentThread().isInterrupted();
     }
 
+    /**
+     * Obtiene el proxy que se utilizará realmente para una URL.
+     */
+    private Proxy getConnectionProxy(Context context, URL url) {
+
+        return ProxySettings.getProxy(
+                context,
+                ProxySettings.PROFILE_NETWORK,
+                url.getProtocol(),
+                url.getHost()
+        );
+    }
+
+    /**
+     * Describe el proxy seleccionado para la conexión.
+     */
+    private String describeProxy(Proxy proxy) {
+
+        if (proxy == null || proxy.type() == Proxy.Type.DIRECT) {
+            return "Conexión directa (sin proxy)";
+        }
+
+        String type;
+
+        if (proxy.type() == Proxy.Type.HTTP) {
+            type = "HTTP";
+        } else if (proxy.type() == Proxy.Type.SOCKS) {
+            type = "SOCKS";
+        } else {
+            return "Conexión directa (sin proxy)";
+        }
+
+        String address = proxy.address() == null
+                ? ""
+                : proxy.address().toString();
+
+        return "Proxy utilizado: " + type
+                + (address.isEmpty() ? "" : " · " + address);
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public void run(
@@ -120,6 +164,7 @@ public class SpeedTool extends NetTool {
         }
 
         Context appContext = ctx.getApplicationContext();
+
         if (appContext == null) {
             appContext = ctx;
         }
@@ -129,6 +174,7 @@ public class SpeedTool extends NetTool {
         }
 
         String mode = get(in, "mode");
+
         if (!"Solo descarga".equals(mode)
                 && !"Solo subida".equals(mode)
                 && !"Solo latencia".equals(mode)) {
@@ -152,9 +198,11 @@ public class SpeedTool extends NetTool {
 
         try {
             network = cm.getActiveNetwork();
+
             capabilities = network == null
                     ? null
                     : cm.getNetworkCapabilities(network);
+
         } catch (SecurityException e) {
             out.println(
                     "No hay permiso para consultar el estado de la red."
@@ -166,23 +214,28 @@ public class SpeedTool extends NetTool {
                 || !capabilities.hasCapability(
                         NetworkCapabilities.NET_CAPABILITY_INTERNET
                 )) {
+
             out.println("Sin conexión a Internet.");
             return;
         }
 
         String type;
+
         if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_WIFI
         )) {
             type = "WiFi";
+
         } else if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_CELLULAR
         )) {
             type = "Datos móviles";
+
         } else if (capabilities.hasTransport(
                 NetworkCapabilities.TRANSPORT_ETHERNET
         )) {
             type = "Ethernet";
+
         } else {
             type = "Otra";
         }
@@ -192,7 +245,9 @@ public class SpeedTool extends NetTool {
         if ("WiFi".equals(type)) {
             try {
                 WifiManager wm = (WifiManager)
-                        appContext.getSystemService(Context.WIFI_SERVICE);
+                        appContext.getSystemService(
+                                Context.WIFI_SERVICE
+                        );
 
                 WifiInfo info = wm == null
                         ? null
@@ -206,6 +261,7 @@ public class SpeedTool extends NetTool {
                                     + "señal " + info.getRssi() + " dBm"
                     );
                 }
+
             } catch (SecurityException e) {
                 out.println(
                         "No se pudo consultar la información del enlace WiFi."
@@ -214,8 +270,8 @@ public class SpeedTool extends NetTool {
         }
 
         out.println("");
-        out.println("Las transferencias HTTP respetan el proxy de Redes y sus exclusiones.");
-        out.println("La medición de latencia TCP se realiza directamente, sin proxy.");
+        out.println("Transferencias HTTP: utilizan el proxy de Redes si corresponde.");
+        out.println("Latencia TCP: conexión directa, sin proxy.");
         out.println("");
 
         if (cancelled(out)) {
@@ -250,11 +306,12 @@ public class SpeedTool extends NetTool {
     /**
      * Mide el tiempo de establecimiento TCP contra el puerto HTTPS.
      * No es una prueba ICMP ni una medición completa de latencia HTTP.
+     * Se realiza directamente, sin proxy.
      */
     private void latency(Output out) throws Exception {
 
         out.println(
-                "── Latencia TCP (speed.cloudflare.com:443) ──"
+                "── Latencia TCP directa (speed.cloudflare.com:443) ──"
         );
 
         if (cancelled(out)) {
@@ -262,12 +319,17 @@ public class SpeedTool extends NetTool {
         }
 
         InetAddress address;
+
         try {
-            address = InetAddress.getByName("speed.cloudflare.com");
+            address = InetAddress.getByName(
+                    "speed.cloudflare.com"
+            );
+
         } catch (Exception e) {
             if (cancelled(out)) {
                 return;
             }
+
             out.println("No se pudo resolver el servidor de latencia.");
             return;
         }
@@ -275,9 +337,11 @@ public class SpeedTool extends NetTool {
         List<Long> times = new ArrayList<>();
 
         for (int i = 0; i < 6 && !cancelled(out); i++) {
+
             long start = System.nanoTime();
 
             try (Socket socket = new Socket()) {
+
                 socket.connect(
                         new InetSocketAddress(address, 443),
                         3000
@@ -287,13 +351,20 @@ public class SpeedTool extends NetTool {
                         (System.nanoTime() - start) / 1_000_000L;
 
                 times.add(elapsed);
-                out.println("  #" + (i + 1) + ": " + elapsed + " ms");
+
+                out.println(
+                        "  #" + (i + 1) + ": " + elapsed + " ms"
+                );
 
             } catch (Exception e) {
+
                 if (cancelled(out)) {
                     return;
                 }
-                out.println("  #" + (i + 1) + ": sin respuesta");
+
+                out.println(
+                        "  #" + (i + 1) + ": sin respuesta"
+                );
             }
 
             if (!cancelled(out)) {
@@ -327,14 +398,18 @@ public class SpeedTool extends NetTool {
                         max - min
                 )
         );
+
         out.println("");
     }
 
     /**
      * Descarga datos en bloques secuenciales con un límite total de 32 MB.
      */
-    private void download(Context context, Output out, int durationSeconds)
-            throws Exception {
+    private void download(
+            Context context,
+            Output out,
+            int durationSeconds
+    ) throws Exception {
 
         out.println(
                 "── Descarga (" + durationSeconds
@@ -342,13 +417,16 @@ public class SpeedTool extends NetTool {
         );
 
         final long start = System.nanoTime();
+
         final long deadline = start
                 + TimeUnit.SECONDS.toNanos(durationSeconds);
 
         byte[] buffer = new byte[BUFFER_SIZE];
+
         long totalBytes = 0;
         long lastReportTime = start;
         long lastReportBytes = 0;
+
         boolean failed = false;
 
         while (!cancelled(out)
@@ -356,6 +434,7 @@ public class SpeedTool extends NetTool {
                 && totalBytes < MAX_DOWNLOAD_BYTES) {
 
             long remainingTotal = MAX_DOWNLOAD_BYTES - totalBytes;
+
             int requestBytes = (int) Math.min(
                     DOWNLOAD_REQUEST_BYTES,
                     remainingTotal
@@ -365,27 +444,33 @@ public class SpeedTool extends NetTool {
 
             try {
                 URL url = new URL(DOWN + requestBytes);
-                Proxy proxy = ProxySettings.getProxy(
-                        context,
-                        ProxySettings.PROFILE_NETWORK,
-                        url.getProtocol(),
-                        url.getHost()
+
+                Proxy proxy = getConnectionProxy(context, url);
+
+                out.println(
+                        "Conexión de descarga: "
+                                + describeProxy(proxy)
                 );
-                connection = (HttpURLConnection) url.openConnection(proxy);
+
+                connection = (HttpURLConnection)
+                        url.openConnection(proxy);
 
                 connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 connection.setReadTimeout(READ_TIMEOUT_MS);
                 connection.setRequestMethod("GET");
+
                 connection.setRequestProperty(
                         "Accept-Encoding",
                         "identity"
                 );
+
                 connection.setRequestProperty(
                         "User-Agent",
-                        "CertWatch/1.0"
+                        "CertWatch/" + BuildConfig.VERSION_NAME
                 );
 
                 int response = connection.getResponseCode();
+
                 if (response < 200 || response >= 300) {
                     throw new Exception(
                             "El servidor de descarga respondió HTTP "
@@ -394,6 +479,7 @@ public class SpeedTool extends NetTool {
                 }
 
                 try (InputStream input = connection.getInputStream()) {
+
                     int count;
 
                     while (!cancelled(out)
@@ -409,9 +495,11 @@ public class SpeedTool extends NetTool {
                             )) != -1) {
 
                         if (count > 0) {
+
                             totalBytes += count;
 
                             long now = System.nanoTime();
+
                             if (now - lastReportTime
                                     >= TimeUnit.SECONDS.toNanos(1)) {
 
@@ -429,18 +517,22 @@ public class SpeedTool extends NetTool {
                 }
 
             } catch (Exception e) {
+
                 if (cancelled(out)) {
                     break;
                 }
 
                 failed = true;
+
                 out.println(
                         "La conexión de descarga se interrumpió: "
                                 + cleanMessage(e.getMessage())
                 );
+
                 break;
 
             } finally {
+
                 if (connection != null) {
                     connection.disconnect();
                 }
@@ -448,13 +540,25 @@ public class SpeedTool extends NetTool {
         }
 
         long finish = System.nanoTime();
-        printFinalSpeed(out, totalBytes, start, finish, "Descarga");
+
+        printFinalSpeed(
+                out,
+                totalBytes,
+                start,
+                finish,
+                "Descarga"
+        );
 
         if (cancelled(out)) {
+
             out.println("Descarga cancelada.");
+
         } else if (totalBytes >= MAX_DOWNLOAD_BYTES) {
+
             out.println("Se alcanzó el límite de descarga de 32 MB.");
+
         } else if (failed && totalBytes == 0) {
+
             out.println("No se pudieron descargar datos.");
         }
 
@@ -466,11 +570,13 @@ public class SpeedTool extends NetTool {
      *
      * Los bytes se contabilizan después de que OutputStream.write()
      * termina correctamente. Es una estimación de bytes entregados
-     * al flujo local, no una confirmación de recepción de la aplicación
-     * remota.
+     * al flujo local, no una confirmación de recepción remota.
      */
-    private void upload(Context context, Output out, int durationSeconds)
-            throws Exception {
+    private void upload(
+            Context context,
+            Output out,
+            int durationSeconds
+    ) throws Exception {
 
         out.println(
                 "── Subida (" + durationSeconds
@@ -478,14 +584,18 @@ public class SpeedTool extends NetTool {
         );
 
         final long start = System.nanoTime();
+
         final long deadline = start
                 + TimeUnit.SECONDS.toNanos(durationSeconds);
 
         HttpURLConnection connection = null;
+
         long totalBytes = 0;
+
         boolean failed = false;
 
         byte[] chunk = new byte[BUFFER_SIZE];
+
         new Random().nextBytes(chunk);
 
         try {
@@ -494,27 +604,34 @@ public class SpeedTool extends NetTool {
             }
 
             URL url = new URL(UP);
-            Proxy proxy = ProxySettings.getProxy(
-                    context,
-                    ProxySettings.PROFILE_NETWORK,
-                    url.getProtocol(),
-                    url.getHost()
+
+            Proxy proxy = getConnectionProxy(context, url);
+
+            out.println(
+                    "Conexión de subida: "
+                            + describeProxy(proxy)
             );
-            connection = (HttpURLConnection) url.openConnection(proxy);
+
+            connection = (HttpURLConnection)
+                    url.openConnection(proxy);
+
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(READ_TIMEOUT_MS);
             connection.setDoOutput(true);
             connection.setRequestMethod("POST");
+
             connection.setChunkedStreamingMode(BUFFER_SIZE);
+
             connection.setRequestProperty(
                     "User-Agent",
-                    "CertWatch/1.0"
+                    "CertWatch/" + BuildConfig.VERSION_NAME
             );
 
             long lastReportTime = start;
             long lastReportBytes = 0;
 
             try (OutputStream output = connection.getOutputStream()) {
+
                 while (!cancelled(out)
                         && System.nanoTime() < deadline
                         && totalBytes < MAX_UPLOAD_BYTES) {
@@ -525,9 +642,11 @@ public class SpeedTool extends NetTool {
                     );
 
                     output.write(chunk, 0, count);
+
                     totalBytes += count;
 
                     long now = System.nanoTime();
+
                     if (now - lastReportTime
                             >= TimeUnit.SECONDS.toNanos(1)) {
 
@@ -546,21 +665,26 @@ public class SpeedTool extends NetTool {
             }
 
             if (!cancelled(out)) {
+
                 int response = connection.getResponseCode();
 
                 if (response < 200 || response >= 300) {
                     out.println(
-                            "El servidor respondió HTTP " + response
+                            "El servidor respondió HTTP "
+                                    + response
                                     + " al finalizar la subida."
                     );
                 }
             }
 
         } catch (Exception e) {
+
             if (cancelled(out)) {
-                // La cancelación no debe presentarse como un error de red.
+                // La cancelación no debe presentarse como error de red.
             } else {
+
                 failed = true;
+
                 out.println(
                         "La conexión de subida se interrumpió: "
                                 + cleanMessage(e.getMessage())
@@ -568,19 +692,32 @@ public class SpeedTool extends NetTool {
             }
 
         } finally {
+
             if (connection != null) {
                 connection.disconnect();
             }
         }
 
         long finish = System.nanoTime();
-        printFinalSpeed(out, totalBytes, start, finish, "Subida");
+
+        printFinalSpeed(
+                out,
+                totalBytes,
+                start,
+                finish,
+                "Subida"
+        );
 
         if (cancelled(out)) {
+
             out.println("Subida cancelada.");
+
         } else if (totalBytes >= MAX_UPLOAD_BYTES) {
+
             out.println("Se alcanzó el límite de subida de 8 MB.");
+
         } else if (failed && totalBytes == 0) {
+
             out.println("No se pudieron enviar datos.");
         }
 
@@ -589,6 +726,7 @@ public class SpeedTool extends NetTool {
                         + "en el flujo local; no equivale a una confirmación "
                         + "de recepción del servidor.)"
         );
+
         out.println("");
     }
 
@@ -597,6 +735,7 @@ public class SpeedTool extends NetTool {
             long bytes,
             long nanos
     ) {
+
         if (nanos <= 0 || bytes < 0) {
             return;
         }
@@ -606,7 +745,11 @@ public class SpeedTool extends NetTool {
                 / 1_000_000.0;
 
         out.println(
-                String.format(Locale.ROOT, "  %.1f Mbps", mbps)
+                String.format(
+                        Locale.ROOT,
+                        "  %.1f Mbps",
+                        mbps
+                )
         );
     }
 
@@ -617,6 +760,7 @@ public class SpeedTool extends NetTool {
             long finish,
             String label
     ) {
+
         double seconds = Math.max(
                 0.001,
                 (finish - start) / 1_000_000_000.0
@@ -638,9 +782,11 @@ public class SpeedTool extends NetTool {
     }
 
     private String cleanMessage(String message) {
+
         if (message == null || message.trim().isEmpty()) {
             return "error de conexión desconocido";
         }
+
         return message.trim();
     }
 }
