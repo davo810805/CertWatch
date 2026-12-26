@@ -26,6 +26,7 @@ import java.util.Map;
  * referencias al registro y al registrador.
  *
  * Soporta WHOIS (puerto 43) y RWHOIS (puerto 4321).
+ * Compatible con conexiones directas y proxy SOCKS.
  */
 public class WhoisTool extends NetTool {
 
@@ -39,6 +40,7 @@ public class WhoisTool extends NetTool {
     private static final int MAX_RESPONSE_SIZE = 96 * 1024;
 
     private static final class ServerAddress {
+
         final String host;
         final int port;
 
@@ -48,9 +50,11 @@ public class WhoisTool extends NetTool {
         }
 
         String display() {
+
             if (host.indexOf(':') >= 0) {
                 return "[" + host + "]:" + port;
             }
+
             return host + ":" + port;
         }
     }
@@ -77,6 +81,7 @@ public class WhoisTool extends NetTool {
 
     @Override
     public String help() {
+
         return "Consulta el propietario o registro de un dominio o IP. "
                 + "Localiza automáticamente el servidor WHOIS "
                 + "(IANA → registro → registrador). "
@@ -88,30 +93,53 @@ public class WhoisTool extends NetTool {
 
         List<Field> fields = new ArrayList<>();
 
-        fields.add(Field.text(
-                "query",
-                "Dominio o IP",
-                "example.com"
-        ));
+        fields.add(
+                Field.text(
+                        "query",
+                        "Dominio o IP",
+                        "example.com"
+                )
+        );
 
-        fields.add(Field.text(
-                "server",
-                "Servidor WHOIS (opcional)",
-                ""
-        ));
+        fields.add(
+                Field.text(
+                        "server",
+                        "Servidor WHOIS (opcional)",
+                        ""
+                )
+        );
 
         return fields;
     }
 
     @Override
-    public void run(Context ctx, Map<String, String> in, Output out)
-            throws Exception {
+    public void run(
+            Context ctx,
+            Map<String, String> in,
+            Output out
+    ) throws Exception {
 
-        String query = NetUtil.hostOf(get(in, "query"));
+        if (out == null) {
+
+            throw new IllegalArgumentException(
+                    "Canal de salida no disponible."
+            );
+        }
+
+        if (ctx == null) {
+
+            throw new IllegalArgumentException(
+                    "Contexto de la aplicación no disponible."
+            );
+        }
+
+        String query = NetUtil.hostOf(
+                get(in, "query")
+        );
 
         query = validateQuery(query);
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
             return;
         }
 
@@ -121,31 +149,50 @@ public class WhoisTool extends NetTool {
 
         ServerAddress server = null;
 
-        if (customServer != null && !customServer.trim().isEmpty()) {
+        if (customServer != null
+                && !customServer.trim().isEmpty()) {
+
             server = parseServer(customServer);
         }
 
-        // Localización automática mediante IANA.
+        /*
+         * Localización automática mediante IANA.
+         */
         if (server == null) {
 
-            out.println("Consultando IANA para localizar el servidor WHOIS…");
+            out.println(
+                    "Consultando IANA para localizar "
+                            + "el servidor WHOIS…"
+            );
 
             String response = query(
                     ctx,
-                    new ServerAddress("whois.iana.org", DEFAULT_WHOIS_PORT),
+                    new ServerAddress(
+                            "whois.iana.org",
+                            DEFAULT_WHOIS_PORT
+                    ),
                     query,
                     out
             );
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
+
                 out.println("Consulta cancelada.");
+
                 return;
             }
 
-            String referral = field(response, "whois");
+            String referral = field(
+                    response,
+                    "whois"
+            );
 
             if (referral.isEmpty()) {
-                referral = field(response, "refer");
+
+                referral = field(
+                        response,
+                        "refer"
+                );
             }
 
             if (referral.isEmpty()) {
@@ -161,53 +208,83 @@ public class WhoisTool extends NetTool {
             server = parseServer(referral);
         }
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
             return;
         }
 
-        out.println("Servidor: " + server.display() + "\n");
+        out.println(
+                "Servidor: "
+                        + server.display()
+                        + "\n"
+        );
 
-        String response = query(ctx, server, query, out);
+        String response = query(
+                ctx,
+                server,
+                query,
+                out
+        );
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
+
             out.println("Consulta cancelada.");
+
             return;
         }
 
         out.println(response);
 
-        // Buscar servidor WHOIS del registrador.
-        String referral = field(response, "Registrar WHOIS Server");
+        /*
+         * Buscar servidor WHOIS del registrador.
+         */
+        String referral = field(
+                response,
+                "Registrar WHOIS Server"
+        );
 
         if (referral.isEmpty()) {
-            referral = field(response, "ReferralServer");
+
+            referral = field(
+                    response,
+                    "ReferralServer"
+            );
         }
 
         if (referral.isEmpty()) {
-            referral = field(response, "refer");
+
+            referral = field(
+                    response,
+                    "refer"
+            );
         }
 
-        if (referral.isEmpty() || out.isCancelled()) {
+        if (referral.isEmpty() || isCancelled(out)) {
             return;
         }
 
         ServerAddress registrar;
 
         try {
+
             registrar = parseServer(referral);
+
         } catch (Exception e) {
+
             out.println(
-                    "\nReferencia WHOIS no válida: " + safeMessage(e)
+                    "\nReferencia WHOIS no válida: "
+                            + safeMessage(e)
             );
+
             return;
         }
 
         if (registrar.host.equalsIgnoreCase(server.host)
                 && registrar.port == server.port) {
+
             return;
         }
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
             return;
         }
 
@@ -226,19 +303,32 @@ public class WhoisTool extends NetTool {
                     out
             );
 
-            if (!out.isCancelled()) {
+            if (!isCancelled(out)) {
+
                 out.println(registrarResponse);
             }
 
         } catch (Exception e) {
 
-            if (!out.isCancelled()) {
+            if (!isCancelled(out)) {
+
                 out.println(
                         "(No se pudo consultar el registrador: "
-                                + safeMessage(e) + ")"
+                                + safeMessage(e)
+                                + ")"
                 );
             }
         }
+    }
+
+    /**
+     * Comprueba cancelación e interrupción.
+     */
+    private static boolean isCancelled(Output out) {
+
+        return out == null
+                || out.isCancelled()
+                || Thread.currentThread().isInterrupted();
     }
 
     /**
@@ -248,17 +338,26 @@ public class WhoisTool extends NetTool {
             throws IOException {
 
         if (query == null) {
-            throw new IOException("Ingrese un dominio o una IP");
+
+            throw new IOException(
+                    "Ingrese un dominio o una IP."
+            );
         }
 
         String value = query.trim();
 
         if (value.isEmpty()) {
-            throw new IOException("Ingrese un dominio o una IP");
+
+            throw new IOException(
+                    "Ingrese un dominio o una IP."
+            );
         }
 
         if (value.length() > 253) {
-            throw new IOException("La consulta es demasiado larga");
+
+            throw new IOException(
+                    "La consulta es demasiado larga."
+            );
         }
 
         for (int i = 0; i < value.length(); i++) {
@@ -269,7 +368,7 @@ public class WhoisTool extends NetTool {
                     || Character.isWhitespace(c)) {
 
                 throw new IOException(
-                        "La consulta contiene caracteres no permitidos"
+                        "La consulta contiene caracteres no permitidos."
                 );
             }
         }
@@ -280,7 +379,10 @@ public class WhoisTool extends NetTool {
     /**
      * Extrae un campo de una respuesta WHOIS.
      */
-    private static String field(String text, String name) {
+    private static String field(
+            String text,
+            String name
+    ) {
 
         if (text == null || name == null) {
             return "";
@@ -294,11 +396,16 @@ public class WhoisTool extends NetTool {
                 continue;
             }
 
-            String key = line.substring(0, separator).trim();
+            String key = line.substring(
+                    0,
+                    separator
+            ).trim();
 
             if (key.equalsIgnoreCase(name)) {
 
-                String value = line.substring(separator + 1).trim();
+                String value = line.substring(
+                        separator + 1
+                ).trim();
 
                 if (!value.isEmpty()) {
                     return value;
@@ -319,17 +426,24 @@ public class WhoisTool extends NetTool {
      * rwhois://rwhois.example.com
      * [2001:db8::1]:43
      */
-    private static ServerAddress parseServer(String value)
-            throws IOException {
+    private static ServerAddress parseServer(
+            String value
+    ) throws IOException {
 
         if (value == null) {
-            throw new IOException("Servidor WHOIS vacío");
+
+            throw new IOException(
+                    "Servidor WHOIS vacío."
+            );
         }
 
         String server = value.trim();
 
         if (server.isEmpty()) {
-            throw new IOException("Servidor WHOIS vacío");
+
+            throw new IOException(
+                    "Servidor WHOIS vacío."
+            );
         }
 
         int defaultPort = DEFAULT_WHOIS_PORT;
@@ -343,11 +457,14 @@ public class WhoisTool extends NetTool {
         } else if (lower.startsWith("rwhois://")) {
 
             server = server.substring(9);
+
             defaultPort = DEFAULT_RWHOIS_PORT;
 
         } else if (server.contains("://")) {
 
-            throw new IOException("Protocolo de servidor no compatible");
+            throw new IOException(
+                    "Protocolo de servidor no compatible."
+            );
         }
 
         // No se admiten rutas, credenciales ni parámetros.
@@ -356,7 +473,9 @@ public class WhoisTool extends NetTool {
                 || server.contains("#")
                 || server.contains("@")) {
 
-            throw new IOException("Dirección de servidor no válida");
+            throw new IOException(
+                    "Dirección de servidor no válida."
+            );
         }
 
         for (int i = 0; i < server.length(); i++) {
@@ -365,7 +484,7 @@ public class WhoisTool extends NetTool {
                     || Character.isISOControl(server.charAt(i))) {
 
                 throw new IOException(
-                        "El servidor contiene caracteres no válidos"
+                        "El servidor contiene caracteres no válidos."
                 );
             }
         }
@@ -378,20 +497,33 @@ public class WhoisTool extends NetTool {
             int end = server.indexOf(']');
 
             if (end <= 1) {
-                throw new IOException("Dirección IPv6 no válida");
+
+                throw new IOException(
+                        "Dirección IPv6 no válida."
+                );
             }
 
-            host = server.substring(1, end);
+            host = server.substring(
+                    1,
+                    end
+            );
 
-            String remaining = server.substring(end + 1);
+            String remaining = server.substring(
+                    end + 1
+            );
 
             if (!remaining.isEmpty()) {
 
                 if (!remaining.startsWith(":")) {
-                    throw new IOException("Puerto de servidor no válido");
+
+                    throw new IOException(
+                            "Puerto de servidor no válido."
+                    );
                 }
 
-                port = parsePort(remaining.substring(1));
+                port = parsePort(
+                        remaining.substring(1)
+                );
             }
 
         } else {
@@ -399,9 +531,13 @@ public class WhoisTool extends NetTool {
             int firstColon = server.indexOf(':');
             int lastColon = server.lastIndexOf(':');
 
-            if (firstColon >= 0 && firstColon == lastColon) {
+            if (firstColon >= 0
+                    && firstColon == lastColon) {
 
-                host = server.substring(0, firstColon);
+                host = server.substring(
+                        0,
+                        firstColon
+                );
 
                 port = parsePort(
                         server.substring(firstColon + 1)
@@ -418,31 +554,52 @@ public class WhoisTool extends NetTool {
         host = host.trim();
 
         if (host.isEmpty()) {
-            throw new IOException("Nombre de servidor vacío");
+
+            throw new IOException(
+                    "Nombre de servidor vacío."
+            );
         }
 
-        return new ServerAddress(host, port);
+        return new ServerAddress(
+                host,
+                port
+        );
     }
 
-    private static int parsePort(String value) throws IOException {
+    /**
+     * Valida el puerto del servidor.
+     */
+    private static int parsePort(
+            String value
+    ) throws IOException {
 
         if (value == null || value.trim().isEmpty()) {
-            throw new IOException("Puerto WHOIS vacío");
+
+            throw new IOException(
+                    "Puerto WHOIS vacío."
+            );
         }
 
         try {
 
-            int port = Integer.parseInt(value.trim());
+            int port = Integer.parseInt(
+                    value.trim()
+            );
 
             if (port < 1 || port > 65535) {
-                throw new IOException("Puerto fuera de rango");
+
+                throw new IOException(
+                        "Puerto fuera de rango."
+                );
             }
 
             return port;
 
         } catch (NumberFormatException e) {
 
-            throw new IOException("Puerto WHOIS no válido");
+            throw new IOException(
+                    "Puerto WHOIS no válido."
+            );
         }
     }
 
@@ -457,28 +614,38 @@ public class WhoisTool extends NetTool {
             Output out
     ) throws Exception {
 
-        if (server == null || server.host.trim().isEmpty()) {
-            throw new IOException("Servidor WHOIS no válido");
+        if (server == null
+                || server.host.trim().isEmpty()) {
+
+            throw new IOException(
+                    "Servidor WHOIS no válido."
+            );
         }
 
         if (query == null || query.trim().isEmpty()) {
-            throw new IOException("Consulta WHOIS vacía");
+
+            throw new IOException(
+                    "Consulta WHOIS vacía."
+            );
         }
 
-        if (out.isCancelled()) {
+        if (isCancelled(out)) {
             return "(consulta cancelada)";
         }
 
         String line = query;
 
-        String normalizedServer = server.host.toLowerCase(Locale.ROOT);
+        String normalizedServer =
+                server.host.toLowerCase(Locale.ROOT);
 
         if (normalizedServer.equals("whois.arin.net")
                 && NetUtil.isIp(query)) {
 
             line = "n + " + query;
 
-        } else if (normalizedServer.equals("whois.verisign-grs.com")) {
+        } else if (
+                normalizedServer.equals("whois.verisign-grs.com")
+        ) {
 
             line = "domain " + query;
         }
@@ -492,42 +659,67 @@ public class WhoisTool extends NetTool {
                 server.host
         );
 
-        // WHOIS utiliza TCP sin HTTP. SOCKS puede transportar esta conexión;
-        // un proxy HTTP convencional no puede hacerlo sin CONNECT específico.
+        /*
+         * WHOIS utiliza TCP sin HTTP.
+         * SOCKS puede transportar esta conexión.
+         * Un proxy HTTP convencional no puede hacerlo
+         * sin implementar CONNECT.
+         */
         if (configuredProxy != null
                 && configuredProxy.type() == Proxy.Type.HTTP) {
+
             throw new IOException(
-                    "WHOIS utiliza TCP (puerto " + server.port + "). "
-                            + "El proxy HTTP no admite esta consulta. "
+                    "WHOIS utiliza TCP (puerto "
+                            + server.port
+                            + "). El proxy HTTP no admite esta consulta. "
                             + "Seleccione SOCKS o desactive el proxy para WHOIS."
             );
         }
 
-        Socket created = configuredProxy != null
-                && configuredProxy.type() == Proxy.Type.SOCKS
+        boolean usingSocks = configuredProxy != null
+                && configuredProxy.type() == Proxy.Type.SOCKS;
+
+        Socket created = usingSocks
                 ? new Socket(configuredProxy)
                 : new Socket();
 
         try (Socket socket = created) {
 
+            /*
+             * Con SOCKS se envía el nombre sin resolver
+             * para permitir que el proxy gestione el DNS.
+             */
+            InetSocketAddress destination = usingSocks
+                    ? InetSocketAddress.createUnresolved(
+                            server.host,
+                            server.port
+                    )
+                    : new InetSocketAddress(
+                            server.host,
+                            server.port
+                    );
+
             socket.connect(
-                    new InetSocketAddress(server.host, server.port),
+                    destination,
                     CONNECT_TIMEOUT
             );
 
             socket.setSoTimeout(READ_TIMEOUT);
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return "(consulta cancelada)";
             }
 
-            socket.getOutputStream().write(
-                    (line + "\r\n").getBytes(StandardCharsets.UTF_8)
-            );
+            byte[] request = (
+                    line + "\r\n"
+            ).getBytes(StandardCharsets.UTF_8);
+
+            socket.getOutputStream().write(request);
 
             socket.getOutputStream().flush();
 
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            ByteArrayOutputStream buffer =
+                    new ByteArrayOutputStream();
 
             byte[] data = new byte[4096];
 
@@ -535,27 +727,32 @@ public class WhoisTool extends NetTool {
 
                 while (buffer.size() < MAX_RESPONSE_SIZE) {
 
-                    if (out.isCancelled()) {
+                    if (isCancelled(out)) {
                         return "(consulta cancelada)";
                     }
 
-                    long elapsed = System.nanoTime() - start;
+                    long elapsed =
+                            System.nanoTime() - start;
 
                     if (elapsed >= MAX_QUERY_TIME * 1_000_000L) {
 
                         throw new SocketTimeoutException(
-                                "Tiempo máximo de consulta WHOIS agotado"
+                                "Tiempo máximo de consulta WHOIS agotado."
                         );
                     }
 
-                    int remaining = MAX_RESPONSE_SIZE - buffer.size();
+                    int remaining =
+                            MAX_RESPONSE_SIZE - buffer.size();
 
                     try {
 
                         int count = input.read(
                                 data,
                                 0,
-                                Math.min(data.length, remaining)
+                                Math.min(
+                                        data.length,
+                                        remaining
+                                )
                         );
 
                         if (count == -1) {
@@ -563,20 +760,25 @@ public class WhoisTool extends NetTool {
                         }
 
                         if (count > 0) {
-                            buffer.write(data, 0, count);
+                            buffer.write(
+                                    data,
+                                    0,
+                                    count
+                            );
                         }
 
                     } catch (SocketTimeoutException e) {
 
-                        // Permite comprobar periódicamente la cancelación.
-                        if (out.isCancelled()) {
+                        // Permite comprobar periódicamente
+                        // la cancelación y el tiempo máximo.
+                        if (isCancelled(out)) {
                             return "(consulta cancelada)";
                         }
                     }
                 }
             }
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return "(consulta cancelada)";
             }
 
@@ -586,7 +788,9 @@ public class WhoisTool extends NetTool {
             );
 
             if (buffer.size() >= MAX_RESPONSE_SIZE) {
-                response += "\n\n(Respuesta limitada a 96 KB)";
+
+                response +=
+                        "\n\n(Respuesta limitada a 96 KB)";
             }
 
             return response.isEmpty()
@@ -595,7 +799,7 @@ public class WhoisTool extends NetTool {
 
         } catch (IOException e) {
 
-            if (out.isCancelled()) {
+            if (isCancelled(out)) {
                 return "(consulta cancelada)";
             }
 
@@ -603,11 +807,15 @@ public class WhoisTool extends NetTool {
         }
     }
 
+    /**
+     * Obtiene un mensaje de error legible.
+     */
     private static String safeMessage(Exception e) {
 
         String message = e.getMessage();
 
         if (message == null || message.trim().isEmpty()) {
+
             return e.getClass().getSimpleName();
         }
 
