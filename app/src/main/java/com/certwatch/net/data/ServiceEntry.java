@@ -1,4 +1,4 @@
-```java
+
 package com.certwatch.net.data;
 
 import org.json.JSONObject;
@@ -8,11 +8,14 @@ import org.json.JSONObject;
  *
  * Compatible con los datos anteriores de CertWatch.
  * Permite registrar disponibilidad, caídas y recuperaciones.
+ * Admite TCP, UDP, HTTP y HTTPS.
  */
 public class ServiceEntry {
 
     public static final String TCP = "TCP";
     public static final String UDP = "UDP";
+    public static final String HTTP = "HTTP";
+    public static final String HTTPS = "HTTPS";
 
     public static final int UNKNOWN = 0;
     public static final int UP = 1;
@@ -48,8 +51,51 @@ public class ServiceEntry {
         this.host = safe(host);
         this.port = port;
 
-        this.protocol = UDP.equalsIgnoreCase(protocol)
-                ? UDP : TCP;
+        this.protocol = normalizeProtocol(protocol);
+    }
+
+    /**
+     * Normaliza el protocolo.
+     * Los protocolos desconocidos conservan el comportamiento TCP anterior.
+     */
+    private static String normalizeProtocol(String protocol) {
+
+        if (protocol == null) {
+            return TCP;
+        }
+
+        String value = protocol.trim().toUpperCase(
+                java.util.Locale.ROOT
+        );
+
+        switch (value) {
+            case UDP:
+                return UDP;
+
+            case HTTP:
+                return HTTP;
+
+            case HTTPS:
+                return HTTPS;
+
+            case TCP:
+            default:
+                return TCP;
+        }
+    }
+
+    /**
+     * Indica si el servicio utiliza comprobación web.
+     */
+    public boolean isWebProtocol() {
+        return HTTP.equals(protocol) || HTTPS.equals(protocol);
+    }
+
+    /**
+     * Indica si el servicio utiliza conexión cifrada.
+     */
+    public boolean isSecureProtocol() {
+        return HTTPS.equals(protocol);
     }
 
     /**
@@ -300,7 +346,10 @@ public class ServiceEntry {
                 && !host.isEmpty()
                 && port >= 1
                 && port <= 65535
-                && (TCP.equals(protocol) || UDP.equals(protocol));
+                && (TCP.equals(protocol)
+                || UDP.equals(protocol)
+                || HTTP.equals(protocol)
+                || HTTPS.equals(protocol));
     }
 
     public synchronized void resetResult() {
@@ -319,4 +368,3 @@ public class ServiceEntry {
         recoveries = 0;
     }
 }
-```
