@@ -61,7 +61,7 @@ public class ServicesFragment extends Fragment {
             new Handler(Looper.getMainLooper());
 
     private boolean receiverRegistered = false;
-    private boolean manualChecking = false;
+    private volatile boolean manualChecking = false;
 
     private ActivityResultLauncher<String> exportBackupLauncher;
     private ActivityResultLauncher<String[]> importBackupLauncher;
@@ -188,7 +188,7 @@ public class ServicesFragment extends Fragment {
 
         heading(
                 "Servicios",
-                "Supervisión de puertos y servicios TCP/UDP"
+                "Supervisión de puertos y servicios TCP/UDP/HTTP/HTTPS"
         );
 
         List<ServiceEntry> entries =
@@ -575,22 +575,37 @@ public class ServicesFragment extends Fragment {
 
         Spinner protocol = new Spinner(context);
 
+        String[] protocols = {
+                ServiceEntry.TCP,
+                ServiceEntry.UDP,
+                ServiceEntry.HTTP,
+                ServiceEntry.HTTPS
+        };
+
         protocol.setAdapter(
                 new ArrayAdapter<>(
                         context,
                         android.R.layout.simple_spinner_dropdown_item,
-                        new String[]{"TCP", "UDP"}
+                        protocols
                 )
         );
 
         if (old != null) {
+
             name.setText(old.name);
             host.setText(old.host);
             port.setText(String.valueOf(old.port));
 
-            protocol.setSelection(
-                    ServiceEntry.UDP.equals(old.protocol) ? 1 : 0
-            );
+            int selectedProtocol = 0;
+
+            for (int i = 0; i < protocols.length; i++) {
+                if (protocols[i].equals(old.protocol)) {
+                    selectedProtocol = i;
+                    break;
+                }
+            }
+
+            protocol.setSelection(selectedProtocol);
         }
 
         form.addView(name);
@@ -862,6 +877,17 @@ public class ServicesFragment extends Fragment {
                     )
             );
 
+            // Código HTTP/HTTPS, cuando existe.
+            if (entry.isWebProtocol() && entry.httpCode > 0) {
+                info.addView(
+                        text(
+                                "HTTP " + entry.httpCode,
+                                12,
+                                true
+                        )
+                );
+            }
+
             info.addView(
                     text(
                             entry.lastCheck > 0
@@ -963,70 +989,101 @@ public class ServicesFragment extends Fragment {
 
             try {
 
-                for (ServiceEntry entry : entries) {
+                for (ServiceEntry snapshot : entries) {
 
-                    int previousStatus = entry.status;
+                    try {
 
-                    ServiceProbe.Result result =
-                            ServiceProbe.check(entry, 5000);
+                        ServiceProbe.Result result =
+                                ServiceProbe.check(snapshot, 5000);
 
-                    long checkedAt = System.currentTimeMillis();
-
-                    // La comprobación manual utiliza el mismo registro
-                    // estadístico que el monitoreo automático.
-                    entry.recordCheck(
-                            result.status,
-                            result.elapsed,
-                            checkedAt
-                    );
-
-                    boolean saved = ServiceStore.updateResult(
-                            context,
-                            entry
-                    );
-
-                    if (saved && previousStatus != result.status) {
-
-                        if (result.status == ServiceEntry.INCONCLUSIVE
-                                && previousStatus == ServiceEntry.UNKNOWN) {
+                        if (result == null) {
                             continue;
                         }
 
-                        String level;
+                        // Recupera el registro más reciente.
+                        List<ServiceEntry> currentEntries =
+                                ServiceStore.load(context);
 
-                        if (result.status == ServiceEntry.DOWN) {
-                            level = EventItem.CRIT;
+                        ServiceEntry entry = null;
 
-                        } else if (result.status == ServiceEntry.UP) {
-                            level = EventItem.OK;
-
-                        } else {
-                            level = EventItem.WARN;
+                        for (ServiceEntry current : currentEntries) {
+                            if (current.id.equals(snapshot.id)) {
+                                entry = current;
+                                break;
+                            }
                         }
 
-                        String message;
-
-                        if (previousStatus == ServiceEntry.UNKNOWN) {
-                            message = "Estado inicial: "
-                                    + statusText(result.status);
-                        } else {
-                            message = "Cambio de estado: "
-                                    + statusText(previousStatus)
-                                    + " → "
-                                    + statusText(result.status);
+                        if (entry == null) {
+                            continue;
                         }
 
-                        message += " · "
-                                + entry.host + ":" + entry.port
-                                + " " + entry.protocol
-                                + " · " + result.detail;
+                        int previousStatus = entry.status;
 
-                        SiteStore.addEvent(
-                                context,
-                                level,
-                                "Servicio: " + entry.name,
-                                message
+                        long checkedAt = System.currentTimeMillis();
+
+                        // Guarda también el código HTTP/HTTPS.
+                        entry.recordCheck(
+                                result.status,
+                                result.elapsed,
+                                checkedAt,
+                                result.httpCode
                         );
+
+                        boolean saved = ServiceStore.updateResult(
+                                context,
+                                entry
+                        );
+
+                        if (saved && previousStatus != result.status) {
+
+                            if (result.status == ServiceEntry.INCONCLUSIVE
+                                    && previousStatus == ServiceEntry.UNKNOWN) {
+                                continue;
+                            }
+
+                            String level;
+
+                            if (result.status == ServiceEntry.DOWN) {
+                                level = EventItem.CRIT;
+
+                            } else if (result.status == ServiceEntry.UP) {
+                                level = EventItem.OK;
+
+                            } else {
+                                level = EventItem.WARN;
+                            }
+
+                            String message;
+
+                            if (previousStatus == ServiceEntry.UNKNOWN) {
+                                message = "Estado inicial: "
+                                        + statusText(result.status);
+                            } else {
+                                message = "Cambio de estado: "
+                                        + statusText(previousStatus)
+                                        + " → " + statusText(result.status);
+                            }
+
+                            message += " · "
+                                    + entry.host + ":" + entry.port
+                                    + " " + entry.protocol
+                                    + " · " + result.detail;
+
+                            if (entry.isWebProtocol()
+                                    && entry.httpCode > 0) {
+                                message += " · HTTP " + entry.httpCode;
+                            }
+
+                            SiteStore.addEvent(
+                                    context,
+                                    level,
+                                    "Servicio: " + entry.name,
+                                    message
+                            );
+                        }
+
+                    } catch (Exception serviceError) {
+                        // Continúa con el siguiente servicio.
                     }
                 }
 
@@ -1050,7 +1107,7 @@ public class ServicesFragment extends Fragment {
 
             }
 
-        }).start();
+        }, "CertWatch-ManualCheck").start();
     }
 
     // ---------------------------------------------------------
@@ -1143,21 +1200,26 @@ public class ServicesFragment extends Fragment {
                     )
                     : "Sin datos suficientes";
 
-            card(
-                    entry.name,
+            String details =
                     "Dirección: " + entry.host + ":" + entry.port
                             + "\nProtocolo: " + entry.protocol
-                            + "\nEstado actual: " + statusText(entry.status)
-                            + "\nDisponibilidad: " + percentage
-                            + "\nTiempo arriba: "
-                            + formatDuration(entry.getUptimeMs())
-                            + "\nTiempo caído: "
-                            + formatDuration(entry.getDowntimeMs())
-                            + "\nComprobaciones: " + entry.checks
-                            + "\nFallos: " + entry.failures
-                            + "\nCaídas: " + entry.outages
-                            + "\nRecuperaciones: " + entry.recoveries
-            );
+                            + "\nEstado actual: " + statusText(entry.status);
+
+            if (entry.isWebProtocol() && entry.httpCode > 0) {
+                details += "\nCódigo HTTP: " + entry.httpCode;
+            }
+
+            details += "\nDisponibilidad: " + percentage
+                    + "\nTiempo arriba: "
+                    + formatDuration(entry.getUptimeMs())
+                    + "\nTiempo caído: "
+                    + formatDuration(entry.getDowntimeMs())
+                    + "\nComprobaciones: " + entry.checks
+                    + "\nFallos: " + entry.failures
+                    + "\nCaídas: " + entry.outages
+                    + "\nRecuperaciones: " + entry.recoveries;
+
+            card(entry.name, details);
         }
 
         if (entries.isEmpty()) {
