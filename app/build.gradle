@@ -1,3 +1,4 @@
+
 plugins {
     id 'com.android.application'
 }
@@ -39,6 +40,9 @@ dependencies {
 
     // Actualización por gesto de los WebView
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+
+    // Configuración de proxy para WebView
+    implementation 'androidx.webkit:webkit:1.18.0'
 
     // Cliente SSH para la consola remota
     implementation 'com.github.mwiede:jsch:2.28.9'
