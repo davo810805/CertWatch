@@ -65,7 +65,7 @@ import java.util.concurrent.RejectedExecutionException;
  * - Pestañas Correo / Relay y Listas negras.
  * - Comprobaciones DNSBL en segundo plano.
  * - Indicadores visuales de estado.
- * - Copiar, exportar y limpiar resultados.
+ * - Copiar, compartir, exportar y limpiar resultados.
  * - Ventana de resultados completos.
  *
  * Compatible con Java 8 y Android API 24+.
@@ -342,6 +342,16 @@ public class ToolActivity extends AppCompatActivity {
 
             copy.setOnClickListener(v -> {
 
+                if (running) {
+                    Ui.toast(
+                            this,
+                            "Espera a que termine la prueba."
+                    );
+                    return;
+                }
+
+                flush();
+
                 if (tvOut == null || tvOut.length() == 0) {
                     Ui.toast(this, "No hay salida para copiar");
                 } else {
@@ -358,6 +368,12 @@ public class ToolActivity extends AppCompatActivity {
 
         if (export != null) {
             export.setOnClickListener(v -> exportGenericReport());
+        }
+
+        View share = findViewById(R.id.btnShare);
+
+        if (share != null) {
+            share.setOnClickListener(v -> shareGenericReport());
         }
 
         View clear = findViewById(R.id.btnClear);
@@ -966,7 +982,6 @@ public class ToolActivity extends AppCompatActivity {
                     SslErrorHandler handler,
                     SslError error
             ) {
-                // Nunca ignorar errores de certificados.
                 handler.cancel();
 
                 Ui.toast(
@@ -1186,6 +1201,14 @@ public class ToolActivity extends AppCompatActivity {
 
     private void clearGenericResults() {
 
+        if (running) {
+            Ui.toast(
+                    this,
+                    "Detén la prueba antes de limpiar los resultados."
+            );
+            return;
+        }
+
         Bg.MAIN.removeCallbacks(flushRunnable);
 
         synchronized (pending) {
@@ -1200,9 +1223,46 @@ public class ToolActivity extends AppCompatActivity {
         Ui.toast(this, "Resultados limpiados");
     }
 
+    private void shareGenericReport() {
+
+        if (running) {
+            Ui.toast(
+                    this,
+                    "Espera a que termine la prueba para compartir el informe completo."
+            );
+            return;
+        }
+
+        if (tvOut == null) {
+            Ui.toast(this, "No hay resultados para compartir");
+            return;
+        }
+
+        flush();
+
+        String content = tvOut.getText().toString();
+
+        if (content.trim().isEmpty()
+                || "Los resultados aparecerán aquí.".equals(content.trim())) {
+
+            Ui.toast(this, "No hay resultados para compartir");
+            return;
+        }
+
+        shareReport(tool.title(), content);
+    }
+
     private void exportGenericReport() {
 
-        if (tvOut == null || tvOut.length() == 0) {
+        if (running) {
+            Ui.toast(
+                    this,
+                    "Espera a que termine la prueba para exportar el informe."
+            );
+            return;
+        }
+
+        if (tvOut == null) {
             Ui.toast(this, "No hay resultados para exportar");
             return;
         }
@@ -1409,6 +1469,11 @@ public class ToolActivity extends AppCompatActivity {
 
         copy.setOnClickListener(v -> {
 
+            if (blacklistRunning) {
+                Ui.toast(this, "Espera a que termine la comprobación.");
+                return;
+            }
+
             if (blacklistReport.trim().isEmpty()) {
                 Ui.toast(this, "Todavía no hay un informe disponible");
             } else {
@@ -1420,15 +1485,37 @@ public class ToolActivity extends AppCompatActivity {
             }
         });
 
+        MaterialButton share = new MaterialButton(this);
+        share.setText("Compartir");
+
+        share.setOnClickListener(v -> {
+
+            if (blacklistRunning) {
+                Ui.toast(this, "Espera a que termine la comprobación.");
+                return;
+            }
+
+            shareReport(
+                    "Informe de listas negras",
+                    blacklistReport
+            );
+        });
+
         MaterialButton export = new MaterialButton(this);
         export.setText("Exportar");
 
-        export.setOnClickListener(v ->
-                exportReport(
-                        "CertWatch_Listas_Negras",
-                        blacklistReport
-                )
-        );
+        export.setOnClickListener(v -> {
+
+            if (blacklistRunning) {
+                Ui.toast(this, "Espera a que termine la comprobación.");
+                return;
+            }
+
+            exportReport(
+                    "CertWatch_Listas_Negras",
+                    blacklistReport
+            );
+        });
 
         MaterialButton clear = new MaterialButton(this);
         clear.setText("Limpiar");
@@ -1436,6 +1523,7 @@ public class ToolActivity extends AppCompatActivity {
         clear.setOnClickListener(v -> clearBlacklistResults());
 
         actions.addView(copy, createActionButtonParams());
+        actions.addView(share, createActionButtonParams());
         actions.addView(export, createActionButtonParams());
         actions.addView(clear, createActionButtonParams());
 
@@ -1909,17 +1997,104 @@ public class ToolActivity extends AppCompatActivity {
         blacklistResults.addView(card);
     }
 
+    /**
+     * Mensaje DNSBL sin presentar el detalle como si fuera una IP.
+     */
     private void addBlacklistMessage(
             String message,
             String detail,
             int backgroundColor
     ) {
 
-        addBlacklistEntry(
-                message,
-                detail,
-                backgroundColor
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+
+        card.setPadding(
+                Ui.dp(this, 14),
+                Ui.dp(this, 12),
+                Ui.dp(this, 14),
+                Ui.dp(this, 12)
         );
+
+        LinearLayout.LayoutParams cardParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        cardParams.setMargins(
+                0,
+                Ui.dp(this, 5),
+                0,
+                Ui.dp(this, 5)
+        );
+
+        card.setLayoutParams(cardParams);
+
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(backgroundColor);
+        background.setCornerRadius(Ui.dp(this, 9));
+        background.setStroke(
+                Ui.dp(this, 1),
+                Color.BLACK
+        );
+
+        card.setBackground(background);
+
+        int bulbColor;
+
+        if (backgroundColor == BG_RED) {
+            bulbColor = 0xFFE53935;
+        } else if (backgroundColor == BG_GREEN) {
+            bulbColor = 0xFF2E9D50;
+        } else {
+            bulbColor = 0xFFFFC107;
+        }
+
+        card.addView(createBulb(bulbColor, 24));
+
+        LinearLayout textContainer = new LinearLayout(this);
+        textContainer.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout.LayoutParams textParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+
+        textParams.leftMargin = Ui.dp(this, 12);
+
+        textContainer.setLayoutParams(textParams);
+
+        TextView statusView = new TextView(this);
+        statusView.setText(message);
+        statusView.setTextColor(Color.BLACK);
+        statusView.setTextSize(16);
+        statusView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+
+        textContainer.addView(statusView);
+
+        if (detail != null && !detail.trim().isEmpty()) {
+
+            TextView detailView = new TextView(this);
+
+            detailView.setText(detail);
+            detailView.setTextColor(Color.BLACK);
+            detailView.setTextSize(14);
+            detailView.setPadding(
+                    0,
+                    Ui.dp(this, 4),
+                    0,
+                    0
+            );
+
+            textContainer.addView(detailView);
+        }
+
+        card.addView(textContainer);
+        blacklistResults.addView(card);
     }
 
     // =========================================================
