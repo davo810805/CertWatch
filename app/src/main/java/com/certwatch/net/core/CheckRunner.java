@@ -153,6 +153,10 @@ public final class CheckRunner {
                         String prevStatus = s.status;
                         String prevReach = s.reach;
 
+                        // Guardar la identidad del certificado anterior.
+                        String prevFingerprint = s.certFingerprint;
+                        String prevSerial = s.certSerial;
+
                         if (http) {
                             HttpChecker.check(app, s, timeoutMs);
                         }
@@ -176,12 +180,14 @@ public final class CheckRunner {
                             return;
                         }
 
-                        // Registra los cambios de estado.
+                        // Registra los cambios de estado y de certificado.
                         logChanges(
                                 app,
                                 s,
                                 prevStatus,
                                 prevReach,
+                                prevFingerprint,
+                                prevSerial,
                                 ssl,
                                 http
                         );
@@ -345,6 +351,8 @@ public final class CheckRunner {
             SiteEntry s,
             String prevStatus,
             String prevReach,
+            String prevFingerprint,
+            String prevSerial,
             boolean ssl,
             boolean http
     ) {
@@ -353,6 +361,49 @@ public final class CheckRunner {
 
         String status = s.status == null ? "" : s.status;
         String reach = s.reach == null ? "" : s.reach;
+
+        /*
+         * Detectar sustitución, renovación o modificación del certificado.
+         *
+         * La primera lectura establece la huella de referencia.
+         * Solo se registra un cambio cuando ya existía una huella anterior
+         * y la nueva comprobación obtuvo un certificado correctamente.
+         */
+        if (ssl
+                && s.hasCert
+                && prevFingerprint != null
+                && !prevFingerprint.trim().isEmpty()
+                && s.certFingerprint != null
+                && !s.certFingerprint.trim().isEmpty()
+                && !same(s.certFingerprint, prevFingerprint)) {
+
+            StringBuilder message = new StringBuilder();
+
+            message.append("¡Cambio de certificado detectado!");
+
+            message.append("\nHuella SHA-256 anterior: ")
+                    .append(shortFingerprint(prevFingerprint));
+
+            message.append("\nHuella SHA-256 nueva: ")
+                    .append(shortFingerprint(s.certFingerprint));
+
+            if (prevSerial != null && !prevSerial.trim().isEmpty()) {
+                message.append("\nSerie anterior: ")
+                        .append(prevSerial);
+            }
+
+            if (s.certSerial != null && !s.certSerial.trim().isEmpty()) {
+                message.append("\nSerie nueva: ")
+                        .append(s.certSerial);
+            }
+
+            SiteStore.addEvent(
+                    c,
+                    EventItem.WARN,
+                    s.displayUrl(),
+                    message.toString()
+            );
+        }
 
         if (ssl && !same(status, prevStatus)) {
 
@@ -430,6 +481,22 @@ public final class CheckRunner {
                 );
             }
         }
+    }
+
+    /**
+     * Acorta una huella SHA-256 para facilitar su lectura en Eventos.
+     */
+    private static String shortFingerprint(String fingerprint) {
+
+        if (fingerprint == null) return "";
+
+        String value = fingerprint.trim();
+
+        if (value.length() <= 23) {
+            return value;
+        }
+
+        return value.substring(0, 23) + "...";
     }
 
     private static boolean same(String a, String b) {
