@@ -48,12 +48,14 @@ import java.io.IOException;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 public class ServicesFragment extends Fragment {
 
     private LinearLayout content;
     private String section = "HOME";
+    private String selectedServiceName = "";
 
     private final Handler mainHandler =
             new Handler(Looper.getMainLooper());
@@ -172,6 +174,9 @@ public class ServicesFragment extends Fragment {
 
         } else if ("EVENTS".equals(section)) {
             showEvents();
+
+        } else if ("SERVICE_EVENTS".equals(section)) {
+            showServiceEvents();
         }
     }
 
@@ -225,7 +230,7 @@ public class ServicesFragment extends Fragment {
 
         action(
                 "Estadísticas",
-                "Disponibilidad, verificaciones y fallos",
+                "Disponibilidad, tiempos, caídas y recuperaciones",
                 "STATS"
         );
 
@@ -468,7 +473,6 @@ public class ServicesFragment extends Fragment {
                     interval
             );
 
-            // El respaldo nunca inicia automáticamente el monitoreo.
             ServiceMonitorService.send(
                     requireContext(),
                     ServiceMonitorService.ACTION_STOP
@@ -500,7 +504,6 @@ public class ServicesFragment extends Fragment {
                     .show();
 
         } catch (IOException | JSONException | RuntimeException e) {
-
             toast("No se pudo importar el respaldo: " + safeError(e));
         }
     }
@@ -819,8 +822,10 @@ public class ServicesFragment extends Fragment {
 
             MaterialCardView card = cardView();
 
+            LinearLayout box = vertical();
+            box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
             LinearLayout row = horizontal();
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
 
             TextView lamp = text(
                     lamp(entry.status),
@@ -878,7 +883,42 @@ public class ServicesFragment extends Fragment {
                     )
             );
 
-            card.addView(row);
+            box.addView(row);
+
+            double availability = entry.getAvailabilityPercent();
+
+            String availabilityText = availability >= 0
+                    ? String.format(
+                            Locale.getDefault(),
+                            "%.2f%%",
+                            availability
+                    )
+                    : "Sin datos suficientes";
+
+            box.addView(
+                    text(
+                            "Disponibilidad: " + availabilityText
+                                    + "\nTiempo arriba: "
+                                    + formatDuration(entry.getUptimeMs())
+                                    + "\nTiempo caído: "
+                                    + formatDuration(entry.getDowntimeMs())
+                                    + "\nCaídas: " + entry.outages
+                                    + " · Recuperaciones: " + entry.recoveries,
+                            12,
+                            false
+                    )
+            );
+
+            MaterialButton history = button("Ver historial");
+            history.setOnClickListener(v -> {
+                selectedServiceName = entry.name;
+                section = "SERVICE_EVENTS";
+                showSection();
+            });
+
+            box.addView(history);
+
+            card.addView(box);
             content.addView(card);
         }
 
@@ -930,14 +970,15 @@ public class ServicesFragment extends Fragment {
                     ServiceProbe.Result result =
                             ServiceProbe.check(entry, 5000);
 
-                    entry.status = result.status;
-                    entry.responseMs = result.elapsed;
-                    entry.lastCheck = System.currentTimeMillis();
-                    entry.checks++;
+                    long checkedAt = System.currentTimeMillis();
 
-                    if (result.status == ServiceEntry.DOWN) {
-                        entry.failures++;
-                    }
+                    // La comprobación manual utiliza el mismo registro
+                    // estadístico que el monitoreo automático.
+                    entry.recordCheck(
+                            result.status,
+                            result.elapsed,
+                            checkedAt
+                    );
 
                     boolean saved = ServiceStore.updateResult(
                             context,
@@ -1006,6 +1047,7 @@ public class ServicesFragment extends Fragment {
                         showSection();
                     }
                 });
+
             }
 
         }).start();
@@ -1027,6 +1069,11 @@ public class ServicesFragment extends Fragment {
         int unknown = 0;
         int checks = 0;
         int failures = 0;
+        int outages = 0;
+        int recoveries = 0;
+
+        long totalUptime = 0;
+        long totalDowntime = 0;
 
         for (ServiceEntry entry : entries) {
 
@@ -1042,16 +1089,26 @@ public class ServicesFragment extends Fragment {
 
             checks += entry.checks;
             failures += entry.failures;
+
+            outages += entry.outages;
+            recoveries += entry.recoveries;
+
+            totalUptime += entry.getUptimeMs();
+            totalDowntime += entry.getDowntimeMs();
         }
 
-        int confirmed = up + down;
+        long confirmedTime = totalUptime + totalDowntime;
 
-        String availability = confirmed > 0
-                ? (up * 100 / confirmed) + "%"
+        String availability = confirmedTime > 0
+                ? String.format(
+                        Locale.getDefault(),
+                        "%.2f%%",
+                        totalUptime * 100.0 / confirmedTime
+                )
                 : "—";
 
         card(
-                "Disponibilidad confirmada",
+                "Disponibilidad global",
                 availability
                         + "\nServicios configurados: " + entries.size()
                         + "\nArriba: " + up
@@ -1060,26 +1117,62 @@ public class ServicesFragment extends Fragment {
         );
 
         card(
+                "Tiempo acumulado",
+                "Tiempo arriba: " + formatDuration(totalUptime)
+                        + "\nTiempo caído: " + formatDuration(totalDowntime)
+        );
+
+        card(
                 "Actividad general",
                 "Comprobaciones realizadas: " + checks
                         + "\nFallos detectados: " + failures
+                        + "\nCaídas registradas: " + outages
+                        + "\nRecuperaciones: " + recoveries
         );
 
         for (ServiceEntry entry : entries) {
+
+            double serviceAvailability =
+                    entry.getAvailabilityPercent();
+
+            String percentage = serviceAvailability >= 0
+                    ? String.format(
+                            Locale.getDefault(),
+                            "%.2f%%",
+                            serviceAvailability
+                    )
+                    : "Sin datos suficientes";
 
             card(
                     entry.name,
                     "Dirección: " + entry.host + ":" + entry.port
                             + "\nProtocolo: " + entry.protocol
+                            + "\nEstado actual: " + statusText(entry.status)
+                            + "\nDisponibilidad: " + percentage
+                            + "\nTiempo arriba: "
+                            + formatDuration(entry.getUptimeMs())
+                            + "\nTiempo caído: "
+                            + formatDuration(entry.getDowntimeMs())
                             + "\nComprobaciones: " + entry.checks
                             + "\nFallos: " + entry.failures
-                            + "\nEstado: " + statusText(entry.status)
+                            + "\nCaídas: " + entry.outages
+                            + "\nRecuperaciones: " + entry.recoveries
+            );
+        }
+
+        if (entries.isEmpty()) {
+            content.addView(
+                    text(
+                            "No hay servicios configurados para calcular estadísticas.",
+                            14,
+                            false
+                    )
             );
         }
     }
 
     // ---------------------------------------------------------
-    // EVENTOS
+    // EVENTOS GENERALES
     // ---------------------------------------------------------
 
     private void showEvents() {
@@ -1114,6 +1207,53 @@ public class ServicesFragment extends Fragment {
                     text(
                             "Todavía no hay cambios de estado registrados. "
                                     + "Inicia el monitoreo para comenzar.",
+                            14,
+                            false
+                    )
+            );
+        }
+    }
+
+    // ---------------------------------------------------------
+    // HISTORIAL INDIVIDUAL
+    // ---------------------------------------------------------
+
+    private void showServiceEvents() {
+
+        toolbarBack(
+                "Historial: " + selectedServiceName,
+                "MONITOR"
+        );
+
+        List<EventItem> events =
+                SiteStore.events(requireContext());
+
+        int shown = 0;
+
+        String expectedSite = "Servicio: " + selectedServiceName;
+
+        for (int i = events.size() - 1; i >= 0; i--) {
+
+            EventItem event = events.get(i);
+
+            if (event.site != null
+                    && event.site.equals(expectedSite)) {
+
+                card(
+                        DateFormat.getDateTimeInstance().format(
+                                new Date(event.time)
+                        ) + " · " + event.site,
+                        event.message
+                );
+
+                shown++;
+            }
+        }
+
+        if (shown == 0) {
+            content.addView(
+                    text(
+                            "Todavía no hay eventos registrados para este servicio.",
                             14,
                             false
                     )
@@ -1318,6 +1458,38 @@ public class ServicesFragment extends Fragment {
         edit.setInputType(inputType);
 
         return edit;
+    }
+
+    // ---------------------------------------------------------
+    // FORMATO DE TIEMPOS
+    // ---------------------------------------------------------
+
+    private String formatDuration(long milliseconds) {
+
+        if (milliseconds < 0) {
+            milliseconds = 0;
+        }
+
+        long totalSeconds = milliseconds / 1000;
+
+        long days = totalSeconds / 86400;
+        long hours = (totalSeconds % 86400) / 3600;
+        long minutes = (totalSeconds % 3600) / 60;
+        long seconds = totalSeconds % 60;
+
+        if (days > 0) {
+            return days + " d " + hours + " h " + minutes + " min";
+        }
+
+        if (hours > 0) {
+            return hours + " h " + minutes + " min";
+        }
+
+        if (minutes > 0) {
+            return minutes + " min " + seconds + " s";
+        }
+
+        return seconds + " s";
     }
 
     // ---------------------------------------------------------
