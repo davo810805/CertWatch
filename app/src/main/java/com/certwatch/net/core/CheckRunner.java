@@ -149,7 +149,7 @@ public final class CheckRunner {
                         String prevReach = s.reach;
 
                         if (http) {
-                            HttpChecker.check(s, timeoutMs);
+                            HttpChecker.check(app, s, timeoutMs);
                         }
 
                         if (Thread.currentThread().isInterrupted()) {
