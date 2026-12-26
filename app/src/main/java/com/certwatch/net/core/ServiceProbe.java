@@ -5,6 +5,7 @@ import com.certwatch.net.data.ServiceEntry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -14,21 +15,33 @@ import java.net.NoRouteToHostException;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.net.URL;
+import java.net.HttpURLConnection;
+import java.util.Locale;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 
 /**
- * Comprobación de servicios TCP y UDP.
+ * Comprobación de servicios TCP, UDP, HTTP y HTTPS.
  *
  * TCP:
  * - UP: conexión establecida.
- * - DOWN: conexión rechazada o tiempo de espera agotado.
- * - INCONCLUSIVE: problemas de resolución o conectividad
- *   que impiden determinar el estado.
+ * - DOWN: conexión rechazada o tiempo agotado.
+ * - INCONCLUSIVE: problemas de resolución o conectividad.
  *
  * UDP:
  * - DNS: consulta DNS real.
  * - NTP: solicitud NTP real.
  * - SNMP: requiere configuración de comunidad.
  * - Otros: sondeo genérico.
+ *
+ * HTTP / HTTPS:
+ * - Realiza una petición web real.
+ * - Registra el código HTTP.
+ * - Mide el tiempo de respuesta.
+ * - HTTPS conserva la validación TLS del sistema.
  *
  * La ausencia de respuesta UDP nunca confirma una caída.
  */
@@ -38,12 +51,15 @@ public final class ServiceProbe {
     private static final int NTP_PORT = 123;
     private static final int SNMP_PORT = 161;
 
+    private static final String USER_AGENT =
+            "CertWatch-ServiceMonitor/1.0";
+
     private ServiceProbe() {
     }
 
     public static Result check(ServiceEntry entry, int timeoutMs) {
 
-        long start = System.currentTimeMillis();
+        long start = System.nanoTime();
 
         if (entry == null || !entry.isValid()) {
             return new Result(
@@ -68,6 +84,14 @@ public final class ServiceProbe {
 
         if (ServiceEntry.UDP.equals(entry.protocol)) {
             return checkUdp(entry, timeout, start);
+        }
+
+        if (ServiceEntry.HTTP.equals(entry.protocol)) {
+            return checkHttp(entry, timeout, start, false);
+        }
+
+        if (ServiceEntry.HTTPS.equals(entry.protocol)) {
+            return checkHttp(entry, timeout, start, true);
         }
 
         return new Result(
@@ -175,6 +199,279 @@ public final class ServiceProbe {
     }
 
     /**
+     * Comprueba un servicio HTTP o HTTPS mediante una petición real.
+     *
+     * HTTPS utiliza la validación TLS normal de Android.
+     * No se aceptan certificados inválidos de forma automática.
+     */
+    private static Result checkHttp(
+            ServiceEntry entry,
+            int timeout,
+            long start,
+            boolean secure
+    ) {
+
+        HttpURLConnection connection = null;
+
+        try {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            String host = entry.host;
+
+            // IPv6 necesita corchetes dentro de una URL.
+            if (host.indexOf(':') >= 0
+                    && !host.startsWith("[")) {
+                host = "[" + host + "]";
+            }
+
+            String scheme = secure ? "https" : "http";
+
+            String address = scheme + "://"
+                    + host + ":" + entry.port + "/";
+
+            URL url = new URL(address);
+
+            connection = (HttpURLConnection) url.openConnection();
+
+            connection.setConnectTimeout(timeout);
+            connection.setReadTimeout(timeout);
+
+            connection.setRequestMethod("HEAD");
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setDefaultUseCaches(false);
+
+            connection.setRequestProperty(
+                    "User-Agent",
+                    USER_AGENT
+            );
+
+            connection.setRequestProperty(
+                    "Accept",
+                    "*/*"
+            );
+
+            connection.setRequestProperty(
+                    "Connection",
+                    "close"
+            );
+
+            connection.setRequestProperty(
+                    "Cache-Control",
+                    "no-cache"
+            );
+
+            int code = connection.getResponseCode();
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            /*
+             * Algunos servidores no admiten HEAD.
+             * En ese caso se realiza una petición GET.
+             */
+            if (code == HttpURLConnection.HTTP_BAD_METHOD
+                    || code == HttpURLConnection.HTTP_NOT_IMPLEMENTED) {
+
+                connection.disconnect();
+                connection = null;
+
+                if (Thread.currentThread().isInterrupted()) {
+                    return cancelled(start);
+                }
+
+                connection = (HttpURLConnection) url.openConnection();
+
+                connection.setConnectTimeout(timeout);
+                connection.setReadTimeout(timeout);
+
+                connection.setRequestMethod("GET");
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setDefaultUseCaches(false);
+
+                connection.setRequestProperty(
+                        "User-Agent",
+                        USER_AGENT
+                );
+
+                connection.setRequestProperty(
+                        "Accept",
+                        "*/*"
+                );
+
+                connection.setRequestProperty(
+                        "Connection",
+                        "close"
+                );
+
+                connection.setRequestProperty(
+                        "Cache-Control",
+                        "no-cache"
+                );
+
+                code = connection.getResponseCode();
+            }
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            String message = connection.getResponseMessage();
+
+            if (message == null) {
+                message = "";
+            }
+
+            String detail = (secure ? "HTTPS" : "HTTP")
+                    + " respondió: "
+                    + code
+                    + (message.isEmpty() ? "" : " " + message);
+
+            if (code >= 500) {
+
+                return new Result(
+                        ServiceEntry.DOWN,
+                        elapsed(start),
+                        detail + " · Error del servidor",
+                        code
+                );
+            }
+
+            /*
+             * 2xx: respuesta satisfactoria.
+             * 3xx: redirección.
+             * 4xx: el servidor responde, aunque rechace la petición.
+             */
+            return new Result(
+                    ServiceEntry.UP,
+                    elapsed(start),
+                    detail,
+                    code
+            );
+
+        } catch (SocketTimeoutException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    (secure ? "HTTPS" : "HTTP")
+                            + " agotó el tiempo de espera"
+            );
+
+        } catch (UnknownHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host: " + safeMessage(ex)
+            );
+
+        } catch (NoRouteToHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No existe una ruta de red disponible: "
+                            + safeMessage(ex)
+            );
+
+        } catch (SSLHandshakeException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    "Error de negociación TLS o certificado HTTPS: "
+                            + safeMessage(ex)
+            );
+
+        } catch (SSLException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    "Error de seguridad SSL/TLS: " + safeMessage(ex)
+            );
+
+        } catch (ConnectException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    "Conexión web rechazada: " + safeMessage(ex)
+            );
+
+        } catch (SecurityException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Restricción de seguridad: " + safeMessage(ex)
+            );
+
+        } catch (IOException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error en la comprobación web: " + safeMessage(ex)
+            );
+
+        } catch (Exception ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error HTTP/HTTPS: " + safeMessage(ex)
+            );
+
+        } finally {
+
+            if (connection != null) {
+
+                try {
+                    InputStream stream = connection.getErrorStream();
+
+                    if (stream != null) {
+                        stream.close();
+                    }
+                } catch (Exception ignored) {
+                }
+
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
      * Selecciona la comprobación UDP según el puerto.
      */
     private static Result checkUdp(
@@ -208,9 +505,6 @@ public final class ServiceProbe {
 
     /**
      * Comprueba DNS mediante una consulta A válida.
-     *
-     * Una respuesta DNS válida cuenta como servicio disponible,
-     * incluso si el resultado DNS es NXDOMAIN.
      */
     private static Result checkDns(
             ServiceEntry entry,
@@ -323,15 +617,12 @@ public final class ServiceProbe {
         output.write((id >>> 8) & 0xFF);
         output.write(id & 0xFF);
 
-        // Consulta estándar con recursión solicitada.
         output.write(0x01);
         output.write(0x00);
 
-        // Una pregunta.
         output.write(0x00);
         output.write(0x01);
 
-        // Sin respuestas, autoridad ni adicionales.
         output.write(0x00);
         output.write(0x00);
         output.write(0x00);
@@ -339,7 +630,6 @@ public final class ServiceProbe {
         output.write(0x00);
         output.write(0x00);
 
-        // example.com.
         output.write(7);
         output.write('e');
         output.write('x');
@@ -356,11 +646,9 @@ public final class ServiceProbe {
 
         output.write(0);
 
-        // Tipo A.
         output.write(0x00);
         output.write(0x01);
 
-        // Clase IN.
         output.write(0x00);
         output.write(0x01);
 
@@ -384,7 +672,6 @@ public final class ServiceProbe {
             return false;
         }
 
-        // Comprueba el identificador.
         if (response[0] != query[0]
                 || response[1] != query[1]) {
             return false;
@@ -393,17 +680,14 @@ public final class ServiceProbe {
         int flags = ((response[2] & 0xFF) << 8)
                 | (response[3] & 0xFF);
 
-        // Debe ser una respuesta DNS.
         if ((flags & 0x8000) == 0) {
             return false;
         }
 
-        // Consulta estándar.
         if ((flags & 0x7800) != 0) {
             return false;
         }
 
-        // Una pregunta.
         int questions = ((response[4] & 0xFF) << 8)
                 | (response[5] & 0xFF);
 
@@ -411,7 +695,6 @@ public final class ServiceProbe {
             return false;
         }
 
-        // Comprueba la pregunta enviada.
         for (int i = 12; i < query.length; i++) {
             if (response[i] != query[i]) {
                 return false;
@@ -440,7 +723,6 @@ public final class ServiceProbe {
 
             byte[] requestData = new byte[48];
 
-            // Solicitud NTP de cliente, versión 4.
             requestData[0] = 0x23;
 
             try (DatagramSocket socket = new DatagramSocket()) {
@@ -563,12 +845,10 @@ public final class ServiceProbe {
         int version = (firstByte >> 3) & 0x07;
         int mode = firstByte & 0x07;
 
-        // Modo servidor o difusión.
         if (mode != 4 && mode != 5) {
             return false;
         }
 
-        // Versiones NTP 3 o 4.
         if (version != 3 && version != 4) {
             return false;
         }
@@ -679,8 +959,18 @@ public final class ServiceProbe {
         );
     }
 
+    /**
+     * Calcula duración con reloj monotónico.
+     */
     private static long elapsed(long start) {
-        return Math.max(0L, System.currentTimeMillis() - start);
+
+        long duration = System.nanoTime() - start;
+
+        if (duration <= 0L) {
+            return 0L;
+        }
+
+        return duration / 1_000_000L;
     }
 
     private static String safeMessage(Exception ex) {
@@ -696,17 +986,32 @@ public final class ServiceProbe {
 
     /**
      * Resultado de una comprobación.
+     *
+     * httpCode:
+     * - 0: no se recibió código HTTP.
+     * - Otro valor: código devuelto por el servidor.
      */
     public static final class Result {
 
         public final int status;
         public final long elapsed;
         public final String detail;
+        public final int httpCode;
 
         Result(int status, long elapsed, String detail) {
+            this(status, elapsed, detail, 0);
+        }
+
+        Result(
+                int status,
+                long elapsed,
+                String detail,
+                int httpCode
+        ) {
             this.status = status;
             this.elapsed = elapsed;
             this.detail = detail;
+            this.httpCode = httpCode;
         }
     }
 }
