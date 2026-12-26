@@ -225,6 +225,58 @@ public class ServiceEntry {
     }
 
     /**
+     * Registra una comprobación manual.
+     *
+     * Actualiza el último resultado y los contadores generales,
+     * pero NO modifica las estadísticas de disponibilidad.
+     *
+     * No inicia ni modifica periodos de uptime/downtime.
+     * Tampoco incrementa caídas ni recuperaciones estadísticas.
+     */
+    public synchronized void recordManualCheck(
+            int newStatus,
+            long newResponseMs,
+            long checkedAt,
+            int newHttpCode
+    ) {
+
+        if (newStatus < UNKNOWN || newStatus > INCONCLUSIVE) {
+            newStatus = UNKNOWN;
+        }
+
+        long now = checkedAt > 0L
+                ? checkedAt : System.currentTimeMillis();
+
+        status = newStatus;
+        responseMs = Math.max(-1L, newResponseMs);
+        lastCheck = now;
+        checks++;
+
+        httpCode = newHttpCode >= 100 && newHttpCode <= 599
+                ? newHttpCode : 0;
+
+        if (newStatus == DOWN) {
+            failures++;
+        }
+    }
+
+    /**
+     * Sobrecarga para comprobaciones manuales sin código HTTP.
+     */
+    public synchronized void recordManualCheck(
+            int newStatus,
+            long newResponseMs,
+            long checkedAt
+    ) {
+        recordManualCheck(
+                newStatus,
+                newResponseMs,
+                checkedAt,
+                0
+        );
+    }
+
+    /**
      * Cierra el periodo estadístico actual.
      *
      * Debe llamarse al pausar o detener el monitor.
