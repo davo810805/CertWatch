@@ -1,4 +1,4 @@
-
+```java
 package com.certwatch.net.core;
 
 import android.app.Notification;
@@ -70,7 +70,7 @@ public class ServiceMonitorService extends Service {
     private final Object stateLock = new Object();
 
     private volatile boolean running;
-    private volatile long generation = 0;
+    private volatile long generation = 0L;
 
     private boolean checking;
 
@@ -204,6 +204,39 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
+     * Busca la versión más reciente de un servicio almacenado.
+     */
+    private ServiceEntry findCurrentEntry(String id) {
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(getApplicationContext());
+
+        if (entries == null) {
+            return null;
+        }
+
+        for (ServiceEntry entry : entries) {
+
+            if (entry != null
+                    && entry.id != null
+                    && entry.id.equals(id)) {
+
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Comprueba si el ciclo todavía pertenece a la ejecución actual.
+     */
+    private boolean isCurrentGeneration(long token) {
+
+        return running && token == generation;
+    }
+
+    /**
      * Ejecuta las comprobaciones fuera del hilo principal.
      */
     private void performChecks(long token) {
@@ -217,74 +250,87 @@ public class ServiceMonitorService extends Service {
                 entries = Collections.emptyList();
             }
 
-            for (ServiceEntry entry : entries) {
+            for (ServiceEntry snapshot : entries) {
 
-                synchronized (stateLock) {
-
-                    if (!running || token != generation) {
-                        break;
-                    }
+                if (!isCurrentGeneration(token)) {
+                    break;
                 }
 
-                if (entry == null) {
+                if (snapshot == null || snapshot.id == null) {
                     continue;
                 }
 
-                ServiceProbe.Result result =
-                        ServiceProbe.check(entry, 5000);
+                try {
 
-                if (result == null) {
-                    continue;
-                }
+                    ServiceProbe.Result result =
+                            ServiceProbe.check(snapshot, 5000);
 
-                synchronized (stateLock) {
-
-                    if (!running || token != generation) {
-                        break;
+                    if (result == null) {
+                        continue;
                     }
 
-                    int previousStatus = entry.status;
+                    synchronized (stateLock) {
 
-                    int previousAvailabilityStatus =
-                            entry.availabilityStatus;
+                        if (!isCurrentGeneration(token)) {
+                            break;
+                        }
 
-                    long checkedAt = System.currentTimeMillis();
+                        /*
+                         * Recuperamos el registro actualizado para
+                         * no sobrescribir estadísticas más recientes.
+                         */
+                        ServiceEntry entry =
+                                findCurrentEntry(snapshot.id);
 
+                        if (entry == null) {
+                            continue;
+                        }
+
+                        int previousStatus = entry.status;
+
+                        int previousAvailabilityStatus =
+                                entry.availabilityStatus;
+
+                        long checkedAt =
+                                System.currentTimeMillis();
+
+                        entry.recordCheck(
+                                result.status,
+                                result.elapsed,
+                                checkedAt
+                        );
+
+                        boolean saved = ServiceStore.updateResult(
+                                getApplicationContext(),
+                                entry
+                        );
+
+                        if (saved) {
+
+                            registerTransition(
+                                    entry,
+                                    previousStatus,
+                                    result
+                            );
+
+                            registerAlert(
+                                    entry,
+                                    previousAvailabilityStatus,
+                                    result.status
+                            );
+                        }
+                    }
+
+                } catch (Exception serviceError) {
                     /*
-                     * Actualiza el resultado y las estadísticas.
-                     * Los estados inconclusos no generan caídas
-                     * ni recuperaciones.
+                     * Un servicio con problemas no debe impedir
+                     * que se comprueben los demás.
                      */
-                    entry.recordCheck(
-                            result.status,
-                            result.elapsed,
-                            checkedAt
-                    );
-
-                    boolean saved = ServiceStore.updateResult(
-                            getApplicationContext(),
-                            entry
-                    );
-
-                    if (saved) {
-
-                        registerTransition(
-                                entry,
-                                previousStatus,
-                                result
-                        );
-
-                        registerAlert(
-                                entry,
-                                previousAvailabilityStatus,
-                                result.status
-                        );
-                    }
                 }
             }
 
         } catch (Exception ignored) {
-            // El servicio permanece preparado para el siguiente ciclo.
+            // Se conserva el monitor para el siguiente ciclo.
         }
 
         handler.post(() -> finishCycle(token));
@@ -351,8 +397,7 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Genera una alerta solamente cuando cambia el estado
-     * concluyente de disponibilidad.
+     * Genera una alerta cuando cambia la disponibilidad.
      */
     private void registerAlert(
             ServiceEntry entry,
@@ -362,18 +407,12 @@ public class ServiceMonitorService extends Service {
         if (newStatus == ServiceEntry.DOWN
                 && previousAvailability != ServiceEntry.DOWN) {
 
-            showServiceAlert(
-                    entry,
-                    false
-            );
+            showServiceAlert(entry, false);
 
         } else if (newStatus == ServiceEntry.UP
                 && previousAvailability == ServiceEntry.DOWN) {
 
-            showServiceAlert(
-                    entry,
-                    true
-            );
+            showServiceAlert(entry, true);
         }
     }
 
@@ -614,3 +653,4 @@ public class ServiceMonitorService extends Service {
         return null;
     }
 }
+```
