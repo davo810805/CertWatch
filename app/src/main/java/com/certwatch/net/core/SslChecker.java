@@ -49,7 +49,7 @@ import javax.security.auth.x500.X500Principal;
  * Lee certificados SSL/TLS, calcula su vigencia y valida
  * la cadena de confianza y la identidad del servidor.
  *
- * Permite inspeccionar certificados no confiables para diagnóstico.
+ * También detecta protocolos y cifrados TLS débiles.
  */
 public final class SslChecker {
 
@@ -88,11 +88,6 @@ public final class SslChecker {
 
         try {
 
-            /*
-             * TrustManager de diagnóstico.
-             * Permite capturar certificados sin rechazarlos por falta
-             * de confianza. La validación se realiza posteriormente.
-             */
             X509TrustManager capture = new X509TrustManager() {
 
                 @Override
@@ -100,7 +95,6 @@ public final class SslChecker {
                         X509Certificate[] chain,
                         String auth
                 ) {
-                    // No se utiliza autenticación de cliente.
                 }
 
                 @Override
@@ -130,7 +124,6 @@ public final class SslChecker {
                     new SecureRandom()
             );
 
-            // Conexión directa o a través del proxy configurado para Certificados.
             Proxy proxy = ProxySettings.getProxy(
                     context,
                     ProxySettings.PROFILE_CERTS,
@@ -143,13 +136,11 @@ public final class SslChecker {
 
             if (Thread.currentThread().isInterrupted()) return;
 
-            // Crear socket TLS sobre la conexión TCP.
             ssl = (SSLSocket) sslContext.getSocketFactory()
                     .createSocket(raw, host, s.port, true);
 
             ssl.setSoTimeout(timeout);
 
-            // Configurar SNI únicamente para nombres DNS.
             if (!isIpAddress(host)) {
 
                 try {
@@ -189,7 +180,6 @@ public final class SslChecker {
 
             if (Thread.currentThread().isInterrupted()) return;
 
-            // Iniciar negociación TLS.
             ssl.startHandshake();
 
             if (Thread.currentThread().isInterrupted()) return;
@@ -198,7 +188,6 @@ public final class SslChecker {
 
             X509Certificate[] chain = captured[0];
 
-            // Obtener certificados de la sesión si no fueron capturados.
             if (chain == null || chain.length == 0) {
 
                 Certificate[] peerCertificates =
@@ -224,20 +213,33 @@ public final class SslChecker {
 
             X509Certificate leaf = chain[0];
 
-            // Identificadores del certificado del servidor.
             String certFingerprint = fingerprint(leaf, "SHA-256");
 
             String certSerial = leaf.getSerialNumber()
                     .toString(16)
                     .toUpperCase(Locale.ROOT);
 
-            // Validaciones independientes.
             List<String> problems = new ArrayList<>();
 
             validateTrust(chain, authType[0], problems);
             validateHostname(host, leaf, problems);
 
             if (Thread.currentThread().isInterrupted()) return;
+
+            /*
+             * Analizar la seguridad de la conexión TLS.
+             * Esta evaluación es independiente del estado del certificado.
+             */
+            String protocol = session.getProtocol();
+            String cipherSuite = session.getCipherSuite();
+
+            List<String> tlsWarnings = analyzeTls(
+                    protocol,
+                    cipherSuite
+            );
+
+            boolean tlsWeak = !tlsWarnings.isEmpty();
+            String tlsWarning = join(tlsWarnings);
 
             long now = System.currentTimeMillis();
 
@@ -262,7 +264,6 @@ public final class SslChecker {
             String status;
             String error = "";
 
-            // Determinar el estado del certificado.
             if (now >= notAfter) {
 
                 status = SiteEntry.EXPIRED;
@@ -295,20 +296,25 @@ public final class SslChecker {
 
             if (Thread.currentThread().isInterrupted()) return;
 
-            // Actualizar SiteEntry después de completar las validaciones.
+            // Actualizar los datos del certificado.
             s.hasCert = true;
             s.notBefore = notBefore;
             s.notAfter = notAfter;
             s.daysLeft = daysLeft;
             s.subject = subject;
             s.issuer = issuer;
-            s.protocol = session.getProtocol();
+            s.protocol = protocol;
             s.status = status;
             s.error = error;
 
-            // Guardar la huella y el número de serie para detectar cambios.
+            // Identificadores para detectar cambios de certificado.
             s.certFingerprint = certFingerprint;
             s.certSerial = certSerial;
+
+            // Resultado del análisis de seguridad TLS.
+            s.cipherSuite = cipherSuite;
+            s.tlsWeak = tlsWeak;
+            s.tlsWarning = tlsWarning;
 
             s.details = buildDetails(
                     s,
@@ -379,8 +385,74 @@ public final class SslChecker {
     }
 
     /**
+     * Analiza el protocolo y el conjunto de cifrado negociados.
+     */
+    private static List<String> analyzeTls(
+            String protocol,
+            String cipherSuite
+    ) {
+
+        List<String> warnings = new ArrayList<>();
+
+        String p = protocol == null
+                ? ""
+                : protocol.toUpperCase(Locale.ROOT);
+
+        String c = cipherSuite == null
+                ? ""
+                : cipherSuite.toUpperCase(Locale.ROOT);
+
+        // Protocolos obsoletos.
+        if ("SSLV2".equals(p) || "SSLV3".equals(p)) {
+
+            warnings.add(
+                    "Protocolo obsoleto e inseguro: " + protocol
+            );
+
+        } else if ("TLSV1".equals(p)
+                || "TLSV1.0".equals(p)
+                || "TLSV1.1".equals(p)) {
+
+            warnings.add(
+                    "Protocolo TLS obsoleto: " + protocol
+            );
+        }
+
+        // Cifrados sin protección de confidencialidad.
+        if (c.contains("_NULL_") || c.endsWith("_NULL")) {
+
+            warnings.add("Cifrado NULL sin protección de confidencialidad");
+        }
+
+        if (c.contains("EXPORT")) {
+            warnings.add("Cifrado EXPORT con seguridad insuficiente");
+        }
+
+        if (c.contains("RC4")) {
+            warnings.add("Cifrado RC4 obsoleto e inseguro");
+        }
+
+        if (c.contains("3DES") || c.contains("DES_CBC")) {
+            warnings.add("Cifrado DES/3DES obsoleto");
+        }
+
+        if (c.contains("_ANON_") || c.contains("ADH")
+                || c.contains("AECDH")) {
+
+            warnings.add(
+                    "Cifrado anónimo sin autenticación del servidor"
+            );
+        }
+
+        if (c.contains("MD5")) {
+            warnings.add("Cifrado o autenticación basada en MD5");
+        }
+
+        return warnings;
+    }
+
+    /**
      * Abre el socket hacia el servidor, respetando el proxy del perfil Certificados.
-     * Para proxy HTTP crea un túnel CONNECT; para SOCKS utiliza el soporte del socket.
      */
     private static Socket openSocket(
             String host,
@@ -391,22 +463,31 @@ public final class SslChecker {
 
         if (proxy == null || proxy == Proxy.NO_PROXY
                 || proxy.type() == Proxy.Type.DIRECT) {
+
             Socket direct = new Socket();
             direct.connect(new InetSocketAddress(host, port), timeoutMs);
             return direct;
         }
 
         if (proxy.type() == Proxy.Type.SOCKS) {
+
             Socket socks = new Socket(proxy);
             socks.connect(new InetSocketAddress(host, port), timeoutMs);
             return socks;
         }
 
         if (proxy.type() == Proxy.Type.HTTP) {
+
             Socket tunnel = new Socket();
             boolean connected = false;
+
             try {
-                tunnel.connect((InetSocketAddress) proxy.address(), timeoutMs);
+
+                tunnel.connect(
+                        (InetSocketAddress) proxy.address(),
+                        timeoutMs
+                );
+
                 tunnel.setSoTimeout(timeoutMs);
 
                 String target = host.indexOf(':') >= 0
@@ -414,30 +495,49 @@ public final class SslChecker {
                         ? "[" + host + "]" : host;
 
                 OutputStream output = tunnel.getOutputStream();
+
                 String request = "CONNECT " + target + ":" + port
                         + " HTTP/1.1\r\n"
                         + "Host: " + target + ":" + port + "\r\n"
                         + "Proxy-Connection: Keep-Alive\r\n\r\n";
-                output.write(request.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+
+                output.write(
+                        request.getBytes(
+                                java.nio.charset.StandardCharsets.US_ASCII
+                        )
+                );
+
                 output.flush();
 
                 InputStream input = tunnel.getInputStream();
+
                 String statusLine = readProxyLine(input);
-                if (statusLine == null || !statusLine.matches("HTTP/1\\.[01] 200(?: .*)?")) {
-                    throw new IOException("El proxy rechazó el túnel CONNECT: "
-                            + (statusLine == null ? "sin respuesta" : statusLine));
+
+                if (statusLine == null
+                        || !statusLine.matches(
+                                "HTTP/1\\.[01] 200(?: .*)?"
+                        )) {
+
+                    throw new IOException(
+                            "El proxy rechazó el túnel CONNECT: "
+                                    + (statusLine == null
+                                    ? "sin respuesta" : statusLine)
+                    );
                 }
 
                 String header;
-                while ((header = readProxyLine(input)) != null && !header.isEmpty()) {
-                    // Consumir las cabeceras de respuesta del proxy.
+
+                while ((header = readProxyLine(input)) != null
+                        && !header.isEmpty()) {
                 }
 
                 tunnel.setSoTimeout(timeoutMs);
                 connected = true;
+
                 return tunnel;
 
             } finally {
+
                 if (!connected) {
                     try {
                         tunnel.close();
@@ -450,15 +550,20 @@ public final class SslChecker {
         throw new IOException("Tipo de proxy no compatible");
     }
 
-    /** Lee una línea ASCII sin almacenar bytes posteriores al encabezado CONNECT. */
-    private static String readProxyLine(InputStream input) throws IOException {
+    private static String readProxyLine(
+            InputStream input
+    ) throws IOException {
+
         StringBuilder line = new StringBuilder();
         int value;
         boolean sawCarriageReturn = false;
 
         while ((value = input.read()) != -1) {
+
             if (sawCarriageReturn) {
+
                 if (value == '\n') return line.toString();
+
                 line.append('\r');
                 sawCarriageReturn = false;
             }
@@ -471,13 +576,10 @@ public final class SslChecker {
         }
 
         if (sawCarriageReturn) line.append('\r');
+
         return line.length() == 0 ? null : line.toString();
     }
 
-    /**
-     * Valida la cadena utilizando los certificados de confianza
-     * del sistema Android.
-     */
     private static void validateTrust(
             X509Certificate[] chain,
             String authType,
@@ -539,9 +641,6 @@ public final class SslChecker {
         }
     }
 
-    /**
-     * Comprueba la identidad del servidor utilizando los SAN.
-     */
     private static void validateHostname(
             String host,
             X509Certificate certificate,
@@ -625,7 +724,6 @@ public final class SslChecker {
         }
     }
 
-    /** Compara un nombre DNS con un SAN DNS, admitiendo comodín de un nivel. */
     private static boolean dnsMatches(
             String host,
             String certificateName
@@ -683,7 +781,6 @@ public final class SslChecker {
         }
     }
 
-    /** Compara direcciones IP representadas como texto. */
     private static boolean ipMatches(
             String host,
             String certificateIp
@@ -697,7 +794,6 @@ public final class SslChecker {
                 && Arrays.equals(hostBytes, certBytes);
     }
 
-    /** Compara una IP con el valor binario de un SAN IP. */
     private static boolean ipMatches(
             String host,
             byte[] certificateIp
@@ -710,10 +806,6 @@ public final class SslChecker {
                 && Arrays.equals(hostBytes, certificateIp);
     }
 
-    /**
-     * Convierte una IP literal a bytes.
-     * No realiza resolución DNS para nombres de dominio.
-     */
     private static byte[] parseIp(String value) {
 
         if (value == null || value.trim().isEmpty()) {
@@ -726,10 +818,8 @@ public final class SslChecker {
             host = host.substring(1, host.length() - 1);
         }
 
-        // IPv6
         if (host.indexOf(':') >= 0) {
 
-            // El identificador de zona no forma parte de la IP.
             int zone = host.indexOf('%');
 
             if (zone >= 0) {
@@ -753,7 +843,6 @@ public final class SslChecker {
             }
         }
 
-        // IPv4
         if (!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
             return null;
         }
@@ -783,7 +872,6 @@ public final class SslChecker {
         return address;
     }
 
-    /** Identifica direcciones IPv4 e IPv6 sin consultar DNS. */
     private static boolean isIpAddress(String host) {
         return parseIp(host) != null;
     }
@@ -875,6 +963,19 @@ public final class SslChecker {
         }
 
         b.append('\n');
+
+        // Advertencias de seguridad TLS.
+        if (s.tlsWeak) {
+
+            b.append("\n⚠ CONFIGURACIÓN TLS DÉBIL\n");
+
+            b.append(s.tlsWarning).append('\n');
+
+        } else {
+
+            b.append("Seguridad TLS: sin debilidades detectadas "
+                    + "en el protocolo y cifrado negociados.\n");
+        }
 
         for (String problem : problems) {
             b.append("⚠ ").append(problem).append('\n');
@@ -1045,7 +1146,6 @@ public final class SslChecker {
         return sb.toString();
     }
 
-    /** Devuelve CN y opcionalmente O de un nombre X.500. */
     public static String shortName(
             X500Principal principal,
             boolean withOrg
