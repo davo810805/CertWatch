@@ -14,6 +14,9 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -179,7 +182,6 @@ public class TelnetTool extends NetTool {
                         + " …"
         );
 
-        // Obtener el proxy configurado para Redes.
         Proxy proxy = ProxySettings.getProxy(
                 ctx,
                 ProxySettings.PROFILE_NETWORK,
@@ -230,7 +232,6 @@ public class TelnetTool extends NetTool {
                 return;
             }
 
-            // SOCKS permite resolver el host desde el proxy.
             InetSocketAddress destination = usingSocks
                     ? InetSocketAddress.createUnresolved(host, port)
                     : new InetSocketAddress(host, port);
@@ -313,7 +314,9 @@ public class TelnetTool extends NetTool {
 
             read(input, end, out, parser);
 
-            if (!send.isEmpty() && !isCancelled(out)) {
+            if (!send.isEmpty()
+                    && !isCancelled(out)
+                    && parser.getReceivedBytes() < MAX_RECEIVED) {
 
                 out.println("\n→ Enviado: " + send);
 
@@ -334,16 +337,24 @@ public class TelnetTool extends NetTool {
                 }
             }
 
+            parser.finish();
+
+            if (parser.getReceivedBytes() >= MAX_RECEIVED) {
+
+                out.println(
+                        "\n(Límite total de recepción alcanzado: 64 KB)"
+                );
+            }
+
         } finally {
 
-            // Cerrar siempre el socket TLS o TCP.
             try {
                 socket.close();
             } catch (Exception ignored) {
             }
 
-            // Cerrar también el socket original si se creó TLS.
             if (socket != raw) {
+
                 try {
                     raw.close();
                 } catch (Exception ignored) {
@@ -373,7 +384,7 @@ public class TelnetTool extends NetTool {
 
     /**
      * Lee datos hasta alcanzar el tiempo establecido,
-     * recibir el límite máximo o cancelar la operación.
+     * el límite total de recepción o cancelar la operación.
      */
     private void read(
             InputStream input,
@@ -384,15 +395,13 @@ public class TelnetTool extends NetTool {
 
         byte[] buffer = new byte[2048];
 
-        int total = 0;
-
         while (System.currentTimeMillis() < end
                 && !isCancelled(out)
-                && total < MAX_RECEIVED) {
+                && parser.getReceivedBytes() < MAX_RECEIVED) {
 
             int available = Math.min(
                     buffer.length,
-                    MAX_RECEIVED - total
+                    MAX_RECEIVED - parser.getReceivedBytes()
             );
 
             int length;
@@ -427,19 +436,11 @@ public class TelnetTool extends NetTool {
                 continue;
             }
 
-            total += length;
-
             parser.process(buffer, length);
         }
 
         parser.flush();
 
-        if (total >= MAX_RECEIVED) {
-
-            out.println(
-                    "\n(Límite de recepción alcanzado: 64 KB)"
-            );
-        }
     }
 
     /**
@@ -455,6 +456,8 @@ public class TelnetTool extends NetTool {
 
         private int state = DATA;
         private int command;
+
+        private int receivedBytes = 0;
 
         private final OutputStream output;
         private final Output result;
@@ -474,6 +477,8 @@ public class TelnetTool extends NetTool {
                 byte[] buffer,
                 int length
         ) throws Exception {
+
+            receivedBytes += length;
 
             for (int i = 0; i < length; i++) {
 
@@ -559,6 +564,10 @@ public class TelnetTool extends NetTool {
             flush();
         }
 
+        int getReceivedBytes() {
+            return receivedBytes;
+        }
+
         /**
          * Rechaza las opciones Telnet solicitadas por el servidor.
          *
@@ -595,19 +604,130 @@ public class TelnetTool extends NetTool {
             }
         }
 
+        /**
+         * Muestra solamente secuencias UTF-8 completas.
+         * Conserva bytes incompletos para el siguiente paquete.
+         */
         void flush() {
 
-            if (text.size() > 0) {
+            if (text.size() == 0) {
+                return;
+            }
 
-                String decoded = new String(
-                        text.toByteArray(),
-                        StandardCharsets.UTF_8
-                );
+            byte[] bytes = text.toByteArray();
+
+            int completeLength = getCompleteUtf8Length(bytes);
+
+            if (completeLength <= 0) {
+                return;
+            }
+
+            try {
+
+                String decoded = StandardCharsets.UTF_8
+                        .newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPLACE)
+                        .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                        .decode(
+                                ByteBuffer.wrap(
+                                        bytes,
+                                        0,
+                                        completeLength
+                                )
+                        )
+                        .toString();
 
                 result.print(decoded);
 
-                text.reset();
+            } catch (CharacterCodingException ignored) {
+                // Se conserva la información restante.
             }
+
+            if (completeLength >= bytes.length) {
+
+                text.reset();
+
+            } else {
+
+                text.reset();
+
+                text.write(
+                        bytes,
+                        completeLength,
+                        bytes.length - completeLength
+                );
+            }
+        }
+
+        /**
+         * Calcula el tramo UTF-8 completo, evitando cortar
+         * un carácter multibyte al final de un paquete.
+         */
+        private int getCompleteUtf8Length(byte[] bytes) {
+
+            int length = bytes.length;
+
+            if (length == 0) {
+                return 0;
+            }
+
+            int index = length - 1;
+
+            while (index >= 0
+                    && (bytes[index] & 0xC0) == 0x80) {
+
+                index--;
+            }
+
+            if (index < 0) {
+                return 0;
+            }
+
+            int lead = bytes[index] & 0xFF;
+
+            int expected;
+
+            if (lead >= 0xC2 && lead <= 0xDF) {
+
+                expected = 2;
+
+            } else if (lead >= 0xE0 && lead <= 0xEF) {
+
+                expected = 3;
+
+            } else if (lead >= 0xF0 && lead <= 0xF4) {
+
+                expected = 4;
+
+            } else {
+
+                return length;
+            }
+
+            int actual = length - index;
+
+            return actual < expected
+                    ? index
+                    : length;
+        }
+
+        /**
+         * Fuerza la salida del texto restante al finalizar.
+         */
+        void finish() {
+
+            if (text.size() == 0) {
+                return;
+            }
+
+            String decoded = new String(
+                    text.toByteArray(),
+                    StandardCharsets.UTF_8
+            );
+
+            result.print(decoded);
+
+            text.reset();
         }
     }
 }
