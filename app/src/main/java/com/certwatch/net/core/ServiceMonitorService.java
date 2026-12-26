@@ -1,4 +1,4 @@
-```java
+
 package com.certwatch.net.core;
 
 import android.app.Notification;
@@ -33,7 +33,8 @@ import java.util.concurrent.RejectedExecutionException;
  * Monitoreo periódico independiente del monitoreo SSL.
  *
  * Incluye:
- * - Comprobaciones TCP y UDP.
+ * - Comprobaciones TCP, UDP, HTTP y HTTPS.
+ * - Registro de códigos de respuesta HTTP.
  * - Estadísticas de disponibilidad.
  * - Registro de caídas y recuperaciones.
  * - Eventos en el historial de CertWatch.
@@ -294,10 +295,14 @@ public class ServiceMonitorService extends Service {
                         long checkedAt =
                                 System.currentTimeMillis();
 
+                        /*
+                         * Guarda también el código HTTP/HTTPS.
+                         */
                         entry.recordCheck(
                                 result.status,
                                 result.elapsed,
-                                checkedAt
+                                checkedAt,
+                                result.httpCode
                         );
 
                         boolean saved = ServiceStore.updateResult(
@@ -387,6 +392,10 @@ public class ServiceMonitorService extends Service {
                 + ":" + entry.port
                 + " " + entry.protocol
                 + " · " + result.detail;
+
+        if (entry.isWebProtocol() && entry.httpCode > 0) {
+            message += " · HTTP " + entry.httpCode;
+        }
 
         SiteStore.addEvent(
                 getApplicationContext(),
@@ -653,4 +662,3 @@ public class ServiceMonitorService extends Service {
         return null;
     }
 }
-```
