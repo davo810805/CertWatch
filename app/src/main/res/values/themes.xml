@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
@@ -30,22 +31,36 @@
         <item name="android:popupBackground">#D3E4FF</item>
     </style>
 
-    <style name="Widget.CertWatch.Btn" parent="Widget.Material3.Button.OutlinedButton">
+    <!-- Botón azul claro para acciones secundarias -->
+    <style name="Widget.CertWatch.Btn"
+        parent="Widget.Material3.Button">
+
         <item name="android:textSize">12sp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:paddingLeft">8dp</item>
         <item name="android:paddingRight">8dp</item>
         <item name="android:maxLines">1</item>
         <item name="iconPadding">4dp</item>
+
+        <item name="backgroundTint">#D3E4FF</item>
+        <item name="android:textColor">#001C39</item>
+        <item name="iconTint">#001C39</item>
     </style>
 
-    <style name="Widget.CertWatch.BtnFilled" parent="Widget.Material3.Button.TonalButton">
+    <!-- Botón azul claro para la acción principal -->
+    <style name="Widget.CertWatch.BtnFilled"
+        parent="Widget.Material3.Button">
+
         <item name="android:textSize">12sp</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:paddingLeft">8dp</item>
         <item name="android:paddingRight">8dp</item>
         <item name="android:maxLines">1</item>
         <item name="iconPadding">4dp</item>
+
+        <item name="backgroundTint">#D3E4FF</item>
+        <item name="android:textColor">#001C39</item>
+        <item name="iconTint">#001C39</item>
     </style>
 
 </resources>
