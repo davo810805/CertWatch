@@ -52,7 +52,16 @@ public class SiteEntry {
     public boolean hasCert;
     public long notBefore, notAfter, lastCheck, lastNotify;
     public int daysLeft;
-    public String issuer = "", subject = "", details = "", error = "", protocol = "";
+
+    public String issuer = "";
+    public String subject = "";
+    public String details = "";
+    public String error = "";
+    public String protocol = "";
+
+    // Datos para detectar cambios de certificado
+    public String certFingerprint = "";
+    public String certSerial = "";
 
     // Resultado de disponibilidad HTTP
     public String reach = "";
@@ -90,6 +99,9 @@ public class SiteEntry {
         error = o.error;
         protocol = o.protocol;
 
+        certFingerprint = o.certFingerprint;
+        certSerial = o.certSerial;
+
         reach = o.reach;
         httpCode = o.httpCode;
         httpMs = o.httpMs;
@@ -123,6 +135,9 @@ public class SiteEntry {
         j.put("error", error);
         j.put("protocol", protocol);
 
+        j.put("certFingerprint", certFingerprint);
+        j.put("certSerial", certSerial);
+
         j.put("reach", reach);
         j.put("httpCode", httpCode);
         j.put("httpMs", httpMs);
@@ -153,6 +168,9 @@ public class SiteEntry {
         s.details = j.optString("details", "");
         s.error = j.optString("error", "");
         s.protocol = j.optString("protocol", "");
+
+        s.certFingerprint = j.optString("certFingerprint", "");
+        s.certSerial = j.optString("certSerial", "");
 
         s.reach = j.optString("reach", "");
         s.httpCode = j.optInt("httpCode", 0);
