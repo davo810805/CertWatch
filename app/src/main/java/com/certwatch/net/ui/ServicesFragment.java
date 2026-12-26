@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.BroadcastReceiver;
@@ -41,6 +42,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.text.DateFormat;
@@ -48,10 +50,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Módulo de servicios TCP/UDP.
- * Incluye configuración, monitoreo, estadísticas e historial.
- */
 public class ServicesFragment extends Fragment {
 
     private LinearLayout content;
@@ -293,9 +291,7 @@ public class ServicesFragment extends Fragment {
         toolbarBack("Configuración de servicios", "HOME");
 
         MaterialButton add = button("＋ Agregar servicio");
-
         add.setOnClickListener(v -> editService(null));
-
         content.addView(add);
 
         MaterialButton interval = button(
@@ -305,10 +301,8 @@ public class ServicesFragment extends Fragment {
         );
 
         interval.setOnClickListener(v -> chooseInterval());
-
         content.addView(interval);
 
-        // Respaldo de la configuración de servicios.
         LinearLayout backupRow = horizontal();
 
         MaterialButton exportButton = button("Exportar");
@@ -329,25 +323,24 @@ public class ServicesFragment extends Fragment {
         importButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
         importButton.setOnClickListener(v -> importConfiguration());
 
-        LinearLayout.LayoutParams backupButtonParams =
+        LinearLayout.LayoutParams exportParams =
                 new LinearLayout.LayoutParams(
                         0,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         1
                 );
-        backupButtonParams.setMargins(dp(2), dp(4), dp(2), dp(8));
+        exportParams.setMargins(dp(2), dp(4), dp(2), dp(8));
 
-        backupRow.addView(exportButton, backupButtonParams);
-
-        LinearLayout.LayoutParams importButtonParams =
+        LinearLayout.LayoutParams importParams =
                 new LinearLayout.LayoutParams(
                         0,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         1
                 );
-        importButtonParams.setMargins(dp(2), dp(4), dp(2), dp(8));
+        importParams.setMargins(dp(2), dp(4), dp(2), dp(8));
 
-        backupRow.addView(importButton, importButtonParams);
+        backupRow.addView(exportButton, exportParams);
+        backupRow.addView(importButton, importParams);
         content.addView(backupRow);
 
         List<ServiceEntry> entries =
@@ -396,10 +389,9 @@ public class ServicesFragment extends Fragment {
     }
 
     // ---------------------------------------------------------
-    // RESPALDO DE CONFIGURACIÓN
+    // RESPALDO COMPLETO
     // ---------------------------------------------------------
 
-    /** Abre el selector de Android para guardar el respaldo JSON. */
     private void exportConfiguration() {
 
         if (ServiceStore.load(requireContext()).isEmpty()) {
@@ -412,7 +404,6 @@ public class ServicesFragment extends Fragment {
         }
     }
 
-    /** Recibe el destino elegido y escribe el respaldo. */
     private void onBackupExportDestination(@Nullable Uri destination) {
 
         if (destination == null || !isAdded()) {
@@ -420,23 +411,27 @@ public class ServicesFragment extends Fragment {
         }
 
         try {
-            JSONArray services = ServiceStore.exportConfig(requireContext());
+            JSONObject config = ServiceStore.exportFullConfig(
+                    requireContext()
+            );
+
+            JSONArray services = config.getJSONArray("services");
+            int interval = config.getInt("interval_seconds");
 
             ServiceBackup.exportServices(
                     requireContext(),
                     destination,
-                    services
+                    services,
+                    interval
             );
 
-            toast("Respaldo exportado correctamente");
+            toast("Respaldo completo exportado correctamente");
 
         } catch (IOException | JSONException | RuntimeException e) {
-            toast("No se pudo exportar el respaldo: "
-                    + safeError(e));
+            toast("No se pudo exportar el respaldo: " + safeError(e));
         }
     }
 
-    /** Abre el selector de Android para elegir un respaldo JSON. */
     private void importConfiguration() {
 
         if (importBackupLauncher != null) {
@@ -448,7 +443,6 @@ public class ServicesFragment extends Fragment {
         }
     }
 
-    /** Valida el archivo y agrega únicamente servicios nuevos. */
     private void onBackupImportSource(@Nullable Uri source) {
 
         if (source == null || !isAdded()) {
@@ -456,38 +450,72 @@ public class ServicesFragment extends Fragment {
         }
 
         try {
-            JSONArray services = ServiceBackup.importServices(
+            JSONObject backup = ServiceBackup.importBackup(
                     requireContext(),
                     source
             );
+
+            JSONArray services = backup.getJSONArray("services");
+            int interval = backup.getInt("interval_seconds");
 
             int added = ServiceStore.importConfig(
                     requireContext(),
                     services
             );
 
-            if (added > 0) {
-                toast("Respaldo importado: " + added
-                        + (added == 1 ? " servicio agregado" : " servicios agregados"));
-            } else {
-                toast("No se agregaron servicios nuevos. "
-                        + "Pueden estar repetidos o no ser válidos.");
+            ServiceStore.importInterval(
+                    requireContext(),
+                    interval
+            );
+
+            // El respaldo nunca inicia automáticamente el monitoreo.
+            ServiceMonitorService.send(
+                    requireContext(),
+                    ServiceMonitorService.ACTION_STOP
+            );
+
+            ServiceStore.setState(
+                    requireContext(),
+                    "STOPPED"
+            );
+
+            String message = "Intervalo restaurado: "
+                    + interval + " segundos.\n";
+
+            message += added == 1
+                    ? "Se agregó 1 servicio nuevo."
+                    : "Se agregaron " + added + " servicios nuevos.";
+
+            if (added == 0) {
+                message += "\nLos servicios ya existían o no eran válidos.";
             }
 
-            section = "CONFIG";
-            showSection();
+            new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Respaldo importado")
+                    .setMessage(message)
+                    .setPositiveButton("Aceptar", (dialog, which) -> {
+                        section = "CONFIG";
+                        showSection();
+                    })
+                    .show();
 
         } catch (IOException | JSONException | RuntimeException e) {
-            toast("No se pudo importar el respaldo: "
-                    + safeError(e));
+
+            toast("No se pudo importar el respaldo: " + safeError(e));
         }
     }
 
     private String safeError(Exception error) {
         String message = error.getMessage();
+
         return message == null || message.trim().isEmpty()
-                ? "archivo no válido" : message;
+                ? "archivo no válido"
+                : message;
     }
+
+    // ---------------------------------------------------------
+    // ADMINISTRACIÓN DE SERVICIOS
+    // ---------------------------------------------------------
 
     private void confirmDelete(ServiceEntry entry) {
 
@@ -505,11 +533,11 @@ public class ServicesFragment extends Fragment {
                             entry.id
                     );
 
-                    if (removed) {
-                        toast("Servicio eliminado");
-                    } else {
-                        toast("No se pudo eliminar el servicio");
-                    }
+                    toast(
+                            removed
+                                    ? "Servicio eliminado"
+                                    : "No se pudo eliminar el servicio"
+                    );
 
                     showSection();
                 })
@@ -622,10 +650,7 @@ public class ServicesFragment extends Fragment {
                                 selectedProtocol
                         );
 
-                        boolean added = ServiceStore.add(
-                                context,
-                                entry
-                        );
+                        boolean added = ServiceStore.add(context, entry);
 
                         if (!added) {
                             toast(
@@ -804,7 +829,6 @@ public class ServicesFragment extends Fragment {
             );
 
             lamp.setTextColor(statusColor(entry.status));
-
             row.addView(lamp);
 
             LinearLayout info = vertical();
@@ -869,10 +893,6 @@ public class ServicesFragment extends Fragment {
         }
     }
 
-    /**
-     * Comprobación manual disponible cuando el monitoreo automático
-     * está detenido o pausado.
-     */
     private void checkAll() {
 
         Context context = requireContext().getApplicationContext();
@@ -975,7 +995,6 @@ public class ServicesFragment extends Fragment {
 
                     manualChecking = false;
 
-                    // Actualiza las pantallas aunque el usuario haya cambiado de pestaña.
                     Intent update = new Intent(
                             ServiceMonitorService.ACTION_UPDATED
                     );
@@ -1107,7 +1126,6 @@ public class ServicesFragment extends Fragment {
     // ---------------------------------------------------------
 
     private void heading(String title, String subtitle) {
-
         content.addView(text(title, 22, true));
         content.addView(text(subtitle, 13, false));
     }
@@ -1203,7 +1221,6 @@ public class ServicesFragment extends Fragment {
             params.setMargins(dp(2), dp(4), dp(2), dp(8));
 
             row.addView(button, params);
-
             button.setOnClickListener(v -> action.run());
         }
 
