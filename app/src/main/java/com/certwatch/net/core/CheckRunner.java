@@ -153,11 +153,11 @@ public final class CheckRunner {
                         String prevStatus = s.status;
                         String prevReach = s.reach;
 
-                        // Guardar la identidad del certificado anterior.
+                        // Identidad del certificado anterior.
                         String prevFingerprint = s.certFingerprint;
                         String prevSerial = s.certSerial;
 
-                        // Guardar el estado de seguridad TLS anterior.
+                        // Estado de seguridad TLS anterior.
                         boolean prevTlsWeak = s.tlsWeak;
                         String prevTlsWarning = s.tlsWarning;
 
@@ -170,21 +170,27 @@ public final class CheckRunner {
                         }
 
                         if (ssl) {
-                            SslChecker.check(app, s, timeoutMs, warn, crit);
+                            SslChecker.check(
+                                    app,
+                                    s,
+                                    timeoutMs,
+                                    warn,
+                                    crit
+                            );
                         }
 
                         if (Thread.currentThread().isInterrupted()) {
                             return;
                         }
 
-                        // Guarda los resultados de la comprobación.
+                        // Guardar los resultados.
                         SiteStore.applyResult(app, s);
 
                         if (Thread.currentThread().isInterrupted()) {
                             return;
                         }
 
-                        // Registra cambios de estado, certificado y TLS.
+                        // Registrar cambios de certificado, estado y TLS.
                         logChanges(
                                 app,
                                 s,
@@ -201,6 +207,15 @@ public final class CheckRunner {
                         if (ssl && notify
                                 && !Thread.currentThread().isInterrupted()) {
 
+                            // Notificar nuevas debilidades TLS.
+                            maybeNotifyTls(
+                                    app,
+                                    s,
+                                    prevTlsWeak,
+                                    prevTlsWarning
+                            );
+
+                            // Notificar vencimientos y estados SSL.
                             boolean notificationSent =
                                     maybeNotify(app, s, prevStatus);
 
@@ -294,7 +309,7 @@ public final class CheckRunner {
     }
 
     /**
-     * Envía siempre las actualizaciones de progreso al hilo principal.
+     * Envía las actualizaciones de progreso al hilo principal.
      */
     private static void reportProgress(
             final Progress p,
@@ -323,7 +338,46 @@ public final class CheckRunner {
     }
 
     /**
-     * Envía una notificación si el estado es de alerta.
+     * Comprueba si el certificado ha alcanzado un hito de vencimiento.
+     */
+    private static boolean isMilestone(int days) {
+
+        return days == 15 || days == 3 || days == 1;
+    }
+
+    /**
+     * Envía una alerta cuando aparece una debilidad TLS nueva
+     * o cambia la advertencia detectada anteriormente.
+     */
+    private static void maybeNotifyTls(
+            Context c,
+            SiteEntry s,
+            boolean prevTlsWeak,
+            String prevTlsWarning
+    ) {
+
+        if (s == null || !s.hasCert || !s.tlsWeak) {
+            return;
+        }
+
+        String currentWarning = s.tlsWarning == null
+                ? ""
+                : s.tlsWarning.trim();
+
+        String previousWarning = prevTlsWarning == null
+                ? ""
+                : prevTlsWarning.trim();
+
+        boolean newWeakness = !prevTlsWeak
+                || !same(currentWarning, previousWarning);
+
+        if (newWeakness) {
+            Notifier.alertTls(c, s);
+        }
+    }
+
+    /**
+     * Envía una notificación de estado o de vencimiento.
      */
     private static boolean maybeNotify(
             Context c,
@@ -331,15 +385,44 @@ public final class CheckRunner {
             String prevStatus
     ) {
 
-        if (s == null || !isAlert(s.status)) {
+        if (s == null) {
             return false;
         }
 
         long now = System.currentTimeMillis();
 
+        // Evitar notificaciones repetidas dentro de 24 horas.
+        if (now - s.lastNotify < RENOTIFY_MS) {
+            return false;
+        }
+
+        /*
+         * Los hitos tienen prioridad sobre la alerta genérica
+         * de certificado próximo a vencer.
+         */
+        if (s.hasCert
+                && s.notAfter > 0
+                && isMilestone(s.daysLeft)) {
+
+            Notifier.alertMilestone(
+                    c,
+                    s,
+                    s.daysLeft
+            );
+
+            s.lastNotify = now;
+
+            return true;
+        }
+
+        // Alertas habituales del certificado.
+        if (!isAlert(s.status)) {
+            return false;
+        }
+
         boolean changed = !same(s.status, prevStatus);
 
-        if (changed || now - s.lastNotify >= RENOTIFY_MS) {
+        if (changed || s.lastNotify == 0) {
 
             Notifier.alert(c, s);
             s.lastNotify = now;
@@ -409,9 +492,6 @@ public final class CheckRunner {
 
         /*
          * Detectar cambios en la seguridad TLS.
-         *
-         * Solo se registra una advertencia cuando aparece una debilidad
-         * nueva o cambia el conjunto de debilidades detectadas.
          */
         if (ssl && s.hasCert) {
 
@@ -462,7 +542,6 @@ public final class CheckRunner {
 
             } else if (prevTlsWeak) {
 
-                // Registrar la recuperación de una configuración TLS.
                 SiteStore.addEvent(
                         c,
                         EventItem.OK,
@@ -532,8 +611,10 @@ public final class CheckRunner {
         /*
          * Registrar cambios de disponibilidad HTTP.
          */
-        if (http && !same(reach, prevReach)
-                && prevReach != null && !prevReach.isEmpty()) {
+        if (http
+                && !same(reach, prevReach)
+                && prevReach != null
+                && !prevReach.isEmpty()) {
 
             if ("DOWN".equals(reach)) {
 
