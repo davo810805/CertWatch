@@ -1021,8 +1021,9 @@ public class ServicesFragment extends Fragment {
 
                         long checkedAt = System.currentTimeMillis();
 
-                        // Guarda también el código HTTP/HTTPS.
-                        entry.recordCheck(
+                        // Guarda el resultado manual sin alterar
+                        // las estadísticas del monitoreo automático.
+                        entry.recordManualCheck(
                                 result.status,
                                 result.elapsed,
                                 checkedAt,
