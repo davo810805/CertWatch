@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -17,10 +18,14 @@ import java.nio.charset.StandardCharsets;
  *
  * Utiliza la configuración de proxy de Redes para consultas HTTP
  * y HTTPS, respetando las excepciones configuradas.
+ *
+ * Las redirecciones se procesan manualmente para aplicar nuevamente
+ * las reglas de proxy en cada destino.
  */
 final class Http {
 
     private static final int MAX_RESPONSE_SIZE = 512 * 1024;
+    private static final int MAX_REDIRECTS = 5;
 
     private Http() {
     }
@@ -39,110 +44,154 @@ final class Http {
             throw new IOException("La dirección URL está vacía");
         }
 
-        URL target = new URL(url);
-
-        String scheme = target.getProtocol();
-        String host = target.getHost();
-
-        if (!"http".equalsIgnoreCase(scheme)
-                && !"https".equalsIgnoreCase(scheme)) {
-            throw new IOException("Protocolo no compatible: " + scheme);
-        }
-
-        if (host == null || host.trim().isEmpty()) {
-            throw new IOException("El destino no tiene un host válido");
-        }
-
         int timeout = Math.max(1000, timeoutMs);
 
-        Proxy proxy = ProxySettings.getProxy(
-                context,
-                ProxySettings.PROFILE_NETWORK,
-                scheme,
-                host
-        );
+        URL target = new URL(url.trim());
 
-        HttpURLConnection connection =
-                (HttpURLConnection) target.openConnection(proxy);
+        for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
 
-        try {
+            String scheme = target.getProtocol();
+            String host = target.getHost();
 
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(timeout);
-            connection.setReadTimeout(timeout);
-            connection.setUseCaches(false);
-            connection.setInstanceFollowRedirects(true);
-
-            connection.setRequestProperty(
-                    "User-Agent",
-                    "CertWatch/2.0 (Android)"
-            );
-
-            connection.setRequestProperty(
-                    "Accept",
-                    "application/json"
-            );
-
-            int responseCode = connection.getResponseCode();
-
-            InputStream input = responseCode >= 400
-                    ? connection.getErrorStream()
-                    : connection.getInputStream();
-
-            if (input == null) {
+            if (!"http".equalsIgnoreCase(scheme)
+                    && !"https".equalsIgnoreCase(scheme)) {
                 throw new IOException(
-                        "El servidor no devolvió contenido. HTTP "
-                                + responseCode
+                        "Protocolo no compatible: " + scheme
                 );
             }
 
-            String body;
+            if (host == null || host.trim().isEmpty()) {
+                throw new IOException(
+                        "El destino no tiene un host válido"
+                );
+            }
 
-            try (InputStream in = input;
-                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            Proxy proxy = ProxySettings.getProxy(
+                    context,
+                    ProxySettings.PROFILE_NETWORK,
+                    scheme,
+                    host
+            );
 
-                byte[] buffer = new byte[4096];
-                int count;
+            HttpURLConnection connection =
+                    (HttpURLConnection) target.openConnection(proxy);
 
-                while ((count = in.read(buffer)) != -1) {
+            try {
 
-                    if (output.size() + count > MAX_RESPONSE_SIZE) {
-                        int remaining = MAX_RESPONSE_SIZE - output.size();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(timeout);
+                connection.setReadTimeout(timeout);
+                connection.setUseCaches(false);
 
-                        if (remaining > 0) {
-                            output.write(buffer, 0, remaining);
-                        }
+                // Las redirecciones se controlan manualmente.
+                connection.setInstanceFollowRedirects(false);
 
+                connection.setRequestProperty(
+                        "User-Agent",
+                        "CertWatch/2.0 (Android)"
+                );
+
+                connection.setRequestProperty(
+                        "Accept",
+                        "application/json"
+                );
+
+                int responseCode = connection.getResponseCode();
+
+                // Procesar redirecciones.
+                if (responseCode == HttpURLConnection.HTTP_MOVED_PERM
+                        || responseCode == HttpURLConnection.HTTP_MOVED_TEMP
+                        || responseCode == HttpURLConnection.HTTP_SEE_OTHER
+                        || responseCode == 307
+                        || responseCode == 308) {
+
+                    String location =
+                            connection.getHeaderField("Location");
+
+                    if (location == null || location.trim().isEmpty()) {
                         throw new IOException(
-                                "La respuesta supera el límite de 512 KB"
+                                "El servidor indicó una redirección "
+                                        + "sin proporcionar destino"
                         );
                     }
 
-                    output.write(buffer, 0, count);
+                    if (redirect >= MAX_REDIRECTS) {
+                        throw new IOException(
+                                "Se superó el límite de "
+                                        + MAX_REDIRECTS
+                                        + " redirecciones"
+                        );
+                    }
+
+                    target = new URL(target, location);
+
+                    continue;
                 }
 
-                body = new String(
-                        output.toByteArray(),
-                        StandardCharsets.UTF_8
-                );
+                InputStream input = responseCode >= 400
+                        ? connection.getErrorStream()
+                        : connection.getInputStream();
+
+                if (input == null) {
+                    throw new IOException(
+                            "El servidor no devolvió contenido. HTTP "
+                                    + responseCode
+                    );
+                }
+
+                String body;
+
+                try (InputStream in = input;
+                     ByteArrayOutputStream output =
+                             new ByteArrayOutputStream()) {
+
+                    byte[] buffer = new byte[4096];
+                    int count;
+
+                    while ((count = in.read(buffer)) != -1) {
+
+                        if (output.size() + count > MAX_RESPONSE_SIZE) {
+
+                            int remaining =
+                                    MAX_RESPONSE_SIZE - output.size();
+
+                            if (remaining > 0) {
+                                output.write(buffer, 0, remaining);
+                            }
+
+                            throw new IOException(
+                                    "La respuesta supera el límite de 512 KB"
+                            );
+                        }
+
+                        output.write(buffer, 0, count);
+                    }
+
+                    body = new String(
+                            output.toByteArray(),
+                            StandardCharsets.UTF_8
+                    );
+                }
+
+                if (responseCode >= 400) {
+
+                    String detail = body.substring(
+                            0,
+                            Math.min(200, body.length())
+                    );
+
+                    throw new IOException(
+                            "Error HTTP " + responseCode + ": " + detail
+                    );
+                }
+
+                return body;
+
+            } finally {
+                connection.disconnect();
             }
-
-            if (responseCode >= 400) {
-
-                String detail = body.substring(
-                        0,
-                        Math.min(200, body.length())
-                );
-
-                throw new IOException(
-                        "Error HTTP " + responseCode + ": " + detail
-                );
-            }
-
-            return body;
-
-        } finally {
-            connection.disconnect();
         }
+
+        throw new IOException("No se pudo completar la petición HTTP");
     }
 }
