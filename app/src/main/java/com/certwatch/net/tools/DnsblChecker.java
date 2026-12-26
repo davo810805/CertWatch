@@ -1,7 +1,9 @@
 
 package com.certwatch.net.tools;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -9,6 +11,7 @@ import java.net.DatagramSocket;
 import java.net.IDN;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -20,8 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Comprobador DNSBL para CertWatch.
- *
- * Consultas DNS directas, sin scraping ni dependencias externas.
+ * Consultas DNS directas mediante UDP y TCP.
  * Compatible con Java 8 y Android API 24+.
  */
 public final class DnsblChecker {
@@ -36,6 +38,7 @@ public final class DnsblChecker {
 
     private static final int MAX_ADDRESSES = 8;
     private static final int MAX_CNAME_DEPTH = 5;
+    private static final int MAX_DNS_PACKET = 4096;
 
     private DnsblChecker() {
     }
@@ -231,7 +234,7 @@ public final class DnsblChecker {
     }
 
     /**
-     * Ejecuta la comprobación.
+     * Ejecuta la comprobación DNSBL.
      */
     public static Result check(
             String target,
@@ -261,7 +264,15 @@ public final class DnsblChecker {
             );
         }
 
-        InetAddress dnsServer = InetAddress.getByName(resolver.trim());
+        InetAddress dnsServer;
+
+        try {
+            dnsServer = InetAddress.getByName(resolver.trim());
+        } catch (Exception e) {
+            throw new IllegalArgumentException(
+                    "El servidor DNS introducido no es válido."
+            );
+        }
 
         List<String> addresses = new ArrayList<>();
         List<Entry> entries = new ArrayList<>();
@@ -344,7 +355,7 @@ public final class DnsblChecker {
                         ip,
                         Status.NOT_LISTED,
                         "NXDOMAIN",
-                        "El servidor DNS respondió que el registro consultado no existe. Algunos resolvers públicos pueden alterar las respuestas DNSBL."
+                        "El registro consultado no existe. Algunos resolvers públicos pueden alterar las respuestas DNSBL."
                 );
             }
 
@@ -445,7 +456,6 @@ public final class DnsblChecker {
 
     /**
      * Obtiene las direcciones A del dominio y de sus servidores MX.
-     * También sigue registros CNAME con un límite de profundidad.
      */
     private static void discoverDomainAddresses(
             String domain,
@@ -459,7 +469,7 @@ public final class DnsblChecker {
         try {
             resolveA(domain, resolver, timeoutMs, found, 0);
         } catch (Exception ignored) {
-            // Se continúa intentando obtener las direcciones de los MX.
+            // Se intenta también obtener las direcciones de los MX.
         }
 
         try {
@@ -490,13 +500,13 @@ public final class DnsblChecker {
                                 0
                         );
                     } catch (Exception ignored) {
-                        // Un MX sin resolución no se considera limpio.
+                        // Se continúa con los demás servidores MX.
                     }
                 }
             }
 
         } catch (Exception ignored) {
-            // Se conservan las direcciones A que se hayan podido obtener.
+            // Se conservan las direcciones A obtenidas.
         }
 
         for (String ip : found) {
@@ -535,6 +545,7 @@ public final class DnsblChecker {
         }
 
         for (String ip : response.ipAnswers()) {
+
             if (isIPv4(ip)) {
                 found.add(ip);
 
@@ -565,14 +576,22 @@ public final class DnsblChecker {
         final byte[] packet;
         final int rcode;
         final int answerCount;
-        final boolean truncated;
 
-        DnsResponse(byte[] packet) throws IOException {
+        DnsResponse(
+                byte[] packet,
+                int expectedId,
+                String expectedName,
+                int expectedType
+        ) throws IOException {
 
             this.packet = packet;
 
             if (packet.length < 12) {
                 throw new IOException("Respuesta DNS incompleta.");
+            }
+
+            if (readUnsignedShort(packet, 0) != expectedId) {
+                throw new IOException("Identificador DNS incorrecto.");
             }
 
             int flags = readUnsignedShort(packet, 2);
@@ -581,13 +600,36 @@ public final class DnsblChecker {
                 throw new IOException("La respuesta recibida no es DNS.");
             }
 
-            rcode = flags & 0x000F;
-            truncated = (flags & 0x0200) != 0;
-            answerCount = readUnsignedShort(packet, 6);
+            if ((flags & 0x7800) != 0) {
+                throw new IOException("Tipo de respuesta DNS inesperado.");
+            }
 
-            if (truncated) {
+            if ((flags & 0x0200) != 0) {
                 throw new IOException("Respuesta DNS truncada.");
             }
+
+            int questionCount = readUnsignedShort(packet, 4);
+
+            if (questionCount != 1) {
+                throw new IOException("Pregunta DNS no válida.");
+            }
+
+            NameResult question = readName(packet, 12);
+            int position = question.nextPosition;
+
+            ensure(packet, position, 4);
+
+            int questionType = readUnsignedShort(packet, position);
+            int questionClass = readUnsignedShort(packet, position + 2);
+
+            if (!question.name.equalsIgnoreCase(expectedName)
+                    || questionType != expectedType
+                    || questionClass != DNS_CLASS_IN) {
+                throw new IOException("La respuesta no corresponde a la consulta enviada.");
+            }
+
+            rcode = flags & 0x000F;
+            answerCount = readUnsignedShort(packet, 6);
         }
 
         List<String> ipAnswers() throws IOException {
@@ -607,7 +649,6 @@ public final class DnsblChecker {
                 int length = readUnsignedShort(packet, position + 8);
 
                 position += 10;
-
                 ensure(packet, position, length);
 
                 if (type == DNS_TYPE_A
@@ -645,7 +686,6 @@ public final class DnsblChecker {
                 int length = readUnsignedShort(packet, position + 8);
 
                 position += 10;
-
                 ensure(packet, position, length);
 
                 if (type == DNS_TYPE_CNAME
@@ -653,7 +693,8 @@ public final class DnsblChecker {
 
                     NameResult cname = readName(packet, position);
 
-                    if (!cname.name.isEmpty()) {
+                    if (cname.nextPosition <= position + length
+                            && !cname.name.isEmpty()) {
                         result.add(cname.name);
                     }
                 }
@@ -681,7 +722,6 @@ public final class DnsblChecker {
                 int length = readUnsignedShort(packet, position + 8);
 
                 position += 10;
-
                 ensure(packet, position, length);
 
                 if (type == DNS_TYPE_MX
@@ -690,7 +730,9 @@ public final class DnsblChecker {
 
                     NameResult mx = readName(packet, position + 2);
 
-                    if (!mx.name.isEmpty() && !mx.name.equals(".")) {
+                    if (mx.nextPosition <= position + length
+                            && !mx.name.isEmpty()
+                            && !mx.name.equals(".")) {
                         result.add(mx.name);
                     }
                 }
@@ -702,6 +744,10 @@ public final class DnsblChecker {
         }
     }
 
+    /**
+     * Consulta DNS por UDP.
+     * Si la respuesta viene truncada, repite la consulta por TCP.
+     */
     private static DnsResponse dnsQuery(
             String hostname,
             int type,
@@ -709,23 +755,28 @@ public final class DnsblChecker {
             int timeoutMs
     ) throws IOException {
 
-        byte[] query = buildDnsQuery(hostname, type);
+        String cleanName = hostname.toLowerCase(Locale.US);
+
+        byte[] query = buildDnsQuery(cleanName, type);
+        int queryId = readUnsignedShort(query, 0);
+
+        byte[] received = null;
 
         DatagramSocket socket = new DatagramSocket();
 
         try {
 
+            socket.connect(new InetSocketAddress(resolver, DNS_PORT));
             socket.setSoTimeout(timeoutMs);
 
             DatagramPacket request = new DatagramPacket(
                     query,
-                    query.length,
-                    new InetSocketAddress(resolver, DNS_PORT)
+                    query.length
             );
 
             socket.send(request);
 
-            byte[] buffer = new byte[4096];
+            byte[] buffer = new byte[MAX_DNS_PACKET];
 
             DatagramPacket response = new DatagramPacket(
                     buffer,
@@ -734,7 +785,7 @@ public final class DnsblChecker {
 
             socket.receive(response);
 
-            byte[] received = new byte[response.getLength()];
+            received = new byte[response.getLength()];
 
             System.arraycopy(
                     response.getData(),
@@ -744,31 +795,81 @@ public final class DnsblChecker {
                     response.getLength()
             );
 
-            if (received.length < 12) {
-                throw new IOException("Respuesta DNS incompleta.");
-            }
-
-            int receivedId = readUnsignedShort(received, 0);
-            int expectedId = readUnsignedShort(query, 0);
-
-            if (receivedId != expectedId) {
-                throw new IOException("Identificador DNS incorrecto.");
-            }
-
-            int flags = readUnsignedShort(received, 2);
-
-            if ((flags & 0x8000) == 0) {
-                throw new IOException("La respuesta recibida no es DNS.");
-            }
-
-            if ((flags & 0x7800) != 0) {
-                throw new IOException("Tipo de respuesta DNS inesperado.");
-            }
-
-            return new DnsResponse(received);
-
         } finally {
             socket.close();
+        }
+
+        if (received == null || received.length < 12) {
+            throw new IOException("Respuesta DNS incompleta.");
+        }
+
+        int flags = readUnsignedShort(received, 2);
+
+        if ((flags & 0x0200) != 0) {
+            received = dnsQueryTcp(
+                    query,
+                    resolver,
+                    timeoutMs
+            );
+        }
+
+        return new DnsResponse(
+                received,
+                queryId,
+                cleanName,
+                type
+        );
+    }
+
+    /**
+     * Reintenta una consulta DNS mediante TCP.
+     * DNS utiliza un prefijo de dos bytes para indicar la longitud.
+     */
+    private static byte[] dnsQueryTcp(
+            byte[] query,
+            InetAddress resolver,
+            int timeoutMs
+    ) throws IOException {
+
+        Socket socket = new Socket();
+
+        try {
+
+            socket.connect(
+                    new InetSocketAddress(resolver, DNS_PORT),
+                    timeoutMs
+            );
+
+            socket.setSoTimeout(timeoutMs);
+
+            DataOutputStream out = new DataOutputStream(
+                    socket.getOutputStream()
+            );
+
+            out.writeShort(query.length);
+            out.write(query);
+            out.flush();
+
+            DataInputStream in = new DataInputStream(
+                    socket.getInputStream()
+            );
+
+            int length = in.readUnsignedShort();
+
+            if (length < 12 || length > 65535) {
+                throw new IOException("Longitud de respuesta DNS TCP no válida.");
+            }
+
+            byte[] response = new byte[length];
+            in.readFully(response);
+
+            return response;
+
+        } finally {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -918,7 +1019,10 @@ public final class DnsblChecker {
             position += length;
         }
 
-        return new NameResult(name.toString(), nextPosition);
+        return new NameResult(
+                name.toString(),
+                nextPosition
+        );
     }
 
     private static int readUnsignedShort(
@@ -1043,7 +1147,10 @@ public final class DnsblChecker {
             }
 
             for (int i = 0; i < part.length(); i++) {
-                if (!Character.isDigit(part.charAt(i))) {
+
+                char c = part.charAt(i);
+
+                if (c < '0' || c > '9') {
                     return false;
                 }
             }
