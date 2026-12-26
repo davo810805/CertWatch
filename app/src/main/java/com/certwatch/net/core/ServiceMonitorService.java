@@ -14,6 +14,7 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 
 import com.certwatch.net.MainActivity;
 import com.certwatch.net.R;
@@ -22,6 +23,7 @@ import com.certwatch.net.data.ServiceEntry;
 import com.certwatch.net.data.ServiceStore;
 import com.certwatch.net.data.SiteStore;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,6 +31,13 @@ import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Monitoreo periódico independiente del monitoreo SSL.
+ *
+ * Incluye:
+ * - Comprobaciones TCP y UDP.
+ * - Estadísticas de disponibilidad.
+ * - Registro de caídas y recuperaciones.
+ * - Eventos en el historial de CertWatch.
+ * - Alertas cuando un servicio cae o se recupera.
  */
 public class ServiceMonitorService extends Service {
 
@@ -48,6 +57,8 @@ public class ServiceMonitorService extends Service {
             "com.certwatch.net.services.INTERVAL_CHANGED";
 
     private static final String CHANNEL = "service_monitor";
+    private static final String ALERT_CHANNEL = "service_monitor_alerts";
+
     private static final int NOTIFICATION_ID = 7312;
 
     private final Handler handler =
@@ -117,7 +128,7 @@ public class ServiceMonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        createChannel();
+        createChannels();
     }
 
     @Override
@@ -203,7 +214,7 @@ public class ServiceMonitorService extends Service {
                     ServiceStore.load(getApplicationContext());
 
             if (entries == null) {
-                entries = java.util.Collections.emptyList();
+                entries = Collections.emptyList();
             }
 
             for (ServiceEntry entry : entries) {
@@ -234,14 +245,21 @@ public class ServiceMonitorService extends Service {
 
                     int previousStatus = entry.status;
 
-                    entry.status = result.status;
-                    entry.responseMs = result.elapsed;
-                    entry.lastCheck = System.currentTimeMillis();
-                    entry.checks++;
+                    int previousAvailabilityStatus =
+                            entry.availabilityStatus;
 
-                    if (result.status == ServiceEntry.DOWN) {
-                        entry.failures++;
-                    }
+                    long checkedAt = System.currentTimeMillis();
+
+                    /*
+                     * Actualiza el resultado y las estadísticas.
+                     * Los estados inconclusos no generan caídas
+                     * ni recuperaciones.
+                     */
+                    entry.recordCheck(
+                            result.status,
+                            result.elapsed,
+                            checkedAt
+                    );
 
                     boolean saved = ServiceStore.updateResult(
                             getApplicationContext(),
@@ -254,6 +272,12 @@ public class ServiceMonitorService extends Service {
                                 entry,
                                 previousStatus,
                                 result
+                        );
+
+                        registerAlert(
+                                entry,
+                                previousAvailabilityStatus,
+                                result.status
                         );
                     }
                 }
@@ -327,6 +351,99 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
+     * Genera una alerta solamente cuando cambia el estado
+     * concluyente de disponibilidad.
+     */
+    private void registerAlert(
+            ServiceEntry entry,
+            int previousAvailability,
+            int newStatus) {
+
+        if (newStatus == ServiceEntry.DOWN
+                && previousAvailability != ServiceEntry.DOWN) {
+
+            showServiceAlert(
+                    entry,
+                    false
+            );
+
+        } else if (newStatus == ServiceEntry.UP
+                && previousAvailability == ServiceEntry.DOWN) {
+
+            showServiceAlert(
+                    entry,
+                    true
+            );
+        }
+    }
+
+    /**
+     * Notificación de caída o recuperación.
+     */
+    private void showServiceAlert(
+            ServiceEntry entry,
+            boolean recovered) {
+
+        String title;
+        String message;
+
+        if (recovered) {
+
+            title = "Servicio recuperado";
+
+            message = entry.name
+                    + " vuelve a responder en "
+                    + entry.host + ":" + entry.port;
+
+        } else {
+
+            title = "Servicio no disponible";
+
+            message = entry.name
+                    + " no responde en "
+                    + entry.host + ":" + entry.port;
+        }
+
+        Intent open = new Intent(this, MainActivity.class);
+
+        PendingIntent pendingIntent =
+                PendingIntent.getActivity(
+                        this,
+                        entry.id.hashCode(),
+                        open,
+                        PendingIntent.FLAG_UPDATE_CURRENT
+                                | PendingIntent.FLAG_IMMUTABLE
+                );
+
+        Notification notification =
+                new NotificationCompat.Builder(this, ALERT_CHANNEL)
+                        .setSmallIcon(R.drawable.ic_dashboard)
+                        .setContentTitle("CertWatch · " + title)
+                        .setContentText(message)
+                        .setStyle(
+                                new NotificationCompat.BigTextStyle()
+                                        .bigText(message)
+                        )
+                        .setContentIntent(pendingIntent)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                        .build();
+
+        int notificationId =
+                7400 + (entry.id.hashCode() & 0x0FFFFFFF);
+
+        try {
+
+            NotificationManagerCompat
+                    .from(this)
+                    .notify(notificationId, notification);
+
+        } catch (SecurityException ignored) {
+            // Puede faltar el permiso de notificaciones.
+        }
+    }
+
+    /**
      * Convierte los estados internos en textos.
      */
     private String statusLabel(int status) {
@@ -374,7 +491,7 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Actualiza las pantallas que muestran los estados y eventos.
+     * Actualiza las pantallas que muestran estados y eventos.
      */
     private void sendUpdateBroadcast() {
 
@@ -390,11 +507,18 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Crea el canal de notificaciones.
+     * Crea los canales de notificaciones.
      */
-    private void createChannel() {
+    private void createChannels() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
+            NotificationManager manager =
+                    getSystemService(NotificationManager.class);
+
+            if (manager == null) {
+                return;
+            }
 
             NotificationChannel channel =
                     new NotificationChannel(
@@ -403,12 +527,15 @@ public class ServiceMonitorService extends Service {
                             NotificationManager.IMPORTANCE_LOW
                     );
 
-            NotificationManager manager =
-                    getSystemService(NotificationManager.class);
+            NotificationChannel alertChannel =
+                    new NotificationChannel(
+                            ALERT_CHANNEL,
+                            "Alertas de servicios",
+                            NotificationManager.IMPORTANCE_DEFAULT
+                    );
 
-            if (manager != null) {
-                manager.createNotificationChannel(channel);
-            }
+            manager.createNotificationChannel(channel);
+            manager.createNotificationChannel(alertChannel);
         }
     }
 
@@ -472,13 +599,6 @@ public class ServiceMonitorService extends Service {
 
         executor.shutdownNow();
 
-        /*
-         * Si Android destruye el servicio mientras estaba funcionando,
-         * guardamos PAUSED para evitar dejar un RUNNING incorrecto.
-         *
-         * Si el usuario ya había pausado o detenido el servicio,
-         * respetamos el estado que guardó stopMonitoring().
-         */
         if (wasRunning) {
 
             ServiceStore.setState(this, "PAUSED");
