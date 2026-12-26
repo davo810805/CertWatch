@@ -39,7 +39,11 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
+import androidx.webkit.WebViewFeature;
 
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 import com.certwatch.net.core.Bg;
 import com.certwatch.net.tools.DnsblChecker;
@@ -65,6 +69,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
@@ -164,6 +169,10 @@ public class ToolActivity extends AppCompatActivity {
     private String originalToolbarTitle = "CertWatch";
 
     private boolean speedPanelVisible;
+
+    // Control de solicitudes y proxy del WebView.
+    private int speedProxyRequestId = 0;
+    private boolean speedProxyOverrideActive = false;
 
     // =========================================================
     // SELECTORES DE ARCHIVOS
@@ -881,13 +890,9 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        // Mostrar el cuadrante completo debajo del botón Ejecutar.
         speedOptionsCard.setVisibility(View.VISIBLE);
-
-        // Mostrar las dos filas de botones de proveedores.
         speedProviderButtons.setVisibility(View.VISIBLE);
 
-        // Colores principales del tema de CertWatch.
         int primaryColor = MaterialColors.getColor(
                 this,
                 com.google.android.material.R.attr.colorPrimary,
@@ -938,10 +943,6 @@ public class ToolActivity extends AppCompatActivity {
         speedPanelVisible = false;
     }
 
-    /**
-     * Aplica un fondo sólido a los botones de proveedores.
-     * Mantiene el color principal de CertWatch en todos sus estados.
-     */
     private void applySpeedButtonStyle(
             View view,
             int backgroundColor,
@@ -973,7 +974,6 @@ public class ToolActivity extends AppCompatActivity {
 
         button.setBackgroundTintMode(PorterDuff.Mode.SRC_IN);
         button.setBackgroundTintList(solidBackground);
-
         button.setTextColor(textColor);
 
         button.setIconTint(
@@ -1188,6 +1188,18 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Carga el proveedor después de aplicar el proxy del perfil Redes.
+     *
+     * NONE:
+     *   Conexión directa, sin proxy.
+     *
+     * SYSTEM:
+     *   Utiliza la configuración de proxy del sistema Android.
+     *
+     * MANUAL:
+     *   Utiliza HTTP, HTTPS o SOCKS configurado en ProxySettings.
+     */
     private void loadSpeedProvider(String name, String url) {
 
         if (!speedPanelVisible || speedWebView == null) {
@@ -1212,10 +1224,354 @@ public class ToolActivity extends AppCompatActivity {
             speedWebProgress.setVisibility(View.VISIBLE);
         }
 
-        speedWebView.loadUrl(url);
+        if (!WebViewFeature.isFeatureSupported(
+                WebViewFeature.PROXY_OVERRIDE
+        )) {
+
+            if (speedWebProgress != null) {
+                speedWebProgress.setVisibility(View.GONE);
+            }
+
+            Ui.toast(
+                    this,
+                    "El componente WebView instalado no admite "
+                            + "la configuración de proxy requerida."
+            );
+
+            return;
+        }
+
+        final int requestId = ++speedProxyRequestId;
+
+        final String mode = ProxySettings.getMode(
+                getApplicationContext(),
+                ProxySettings.PROFILE_NETWORK
+        );
+
+        final Executor executor =
+                ContextCompat.getMainExecutor(this);
+
+        final ProxyController controller =
+                ProxyController.getInstance();
+
+        Runnable loadPage = () -> {
+
+            if (uiDestroyed
+                    || isFinishing()
+                    || isDestroyed()
+                    || !speedPanelVisible
+                    || requestId != speedProxyRequestId
+                    || speedWebView == null) {
+                return;
+            }
+
+            speedWebView.loadUrl(url);
+        };
+
+        try {
+
+            // Proxy del sistema: retirar el override de WebView.
+            if (ProxySettings.MODE_SYSTEM.equalsIgnoreCase(mode)) {
+
+                speedProxyOverrideActive = false;
+
+                controller.clearProxyOverride(
+                        executor,
+                        loadPage
+                );
+
+                return;
+            }
+
+            ProxyConfig.Builder builder =
+                    new ProxyConfig.Builder();
+
+            // Sin proxy: configuración vacía para conexión directa.
+            if (ProxySettings.MODE_NONE.equalsIgnoreCase(mode)) {
+
+                ProxyConfig config = builder.build();
+
+                speedProxyOverrideActive = true;
+
+                controller.setProxyOverride(
+                        config,
+                        executor,
+                        loadPage
+                );
+
+                return;
+            }
+
+            // Configuración manual.
+            if (!ProxySettings.MODE_MANUAL.equalsIgnoreCase(mode)) {
+
+                if (speedWebProgress != null) {
+                    speedWebProgress.setVisibility(View.GONE);
+                }
+
+                Ui.toast(
+                        this,
+                        "El modo de proxy configurado no es válido."
+                );
+
+                return;
+            }
+
+            String proxyType = ProxySettings.getProxyType(
+                    getApplicationContext(),
+                    ProxySettings.PROFILE_NETWORK
+            );
+
+            if (ProxySettings.TYPE_SOCKS.equalsIgnoreCase(proxyType)) {
+
+                String host = ProxySettings.getSocksHost(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                int port = ProxySettings.getSocksPort(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                if (host == null || host.trim().isEmpty()
+                        || port < 1 || port > 65535) {
+
+                    if (speedWebProgress != null) {
+                        speedWebProgress.setVisibility(View.GONE);
+                    }
+
+                    Ui.toast(
+                            this,
+                            "Configura un servidor SOCKS válido en el perfil Redes."
+                    );
+
+                    return;
+                }
+
+                builder.addProxyRule(
+                        "socks://"
+                                + formatProxyHost(host)
+                                + ":"
+                                + port
+                );
+
+            } else if (ProxySettings.TYPE_HTTP.equalsIgnoreCase(proxyType)) {
+
+                String httpHost = ProxySettings.getHttpHost(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                int httpPort = ProxySettings.getHttpPort(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                String httpsHost = ProxySettings.getHttpsHost(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                int httpsPort = ProxySettings.getHttpsPort(
+                        getApplicationContext(),
+                        ProxySettings.PROFILE_NETWORK
+                );
+
+                if (httpHost != null
+                        && !httpHost.trim().isEmpty()
+                        && httpPort >= 1
+                        && httpPort <= 65535) {
+
+                    builder.addProxyRule(
+                            formatProxyHost(httpHost) + ":" + httpPort,
+                            ProxyConfig.MATCH_HTTP
+                    );
+                }
+
+                if (httpsHost != null
+                        && !httpsHost.trim().isEmpty()
+                        && httpsPort >= 1
+                        && httpsPort <= 65535) {
+
+                    builder.addProxyRule(
+                            formatProxyHost(httpsHost) + ":" + httpsPort,
+                            ProxyConfig.MATCH_HTTPS
+                    );
+                }
+
+                if ((httpHost == null || httpHost.trim().isEmpty()
+                        || httpPort < 1 || httpPort > 65535)
+                        && (httpsHost == null || httpsHost.trim().isEmpty()
+                        || httpsPort < 1 || httpsPort > 65535)) {
+
+                    if (speedWebProgress != null) {
+                        speedWebProgress.setVisibility(View.GONE);
+                    }
+
+                    Ui.toast(
+                            this,
+                            "Configura al menos un proxy HTTP o HTTPS válido."
+                    );
+
+                    return;
+                }
+
+            } else {
+
+                if (speedWebProgress != null) {
+                    speedWebProgress.setVisibility(View.GONE);
+                }
+
+                Ui.toast(
+                        this,
+                        "El tipo de proxy manual no es válido."
+                );
+
+                return;
+            }
+
+            addSpeedProxyBypassRules(builder);
+
+            ProxyConfig config = builder.build();
+
+            speedProxyOverrideActive = true;
+
+            controller.setProxyOverride(
+                    config,
+                    executor,
+                    loadPage
+            );
+
+        } catch (Exception e) {
+
+            if (speedWebProgress != null) {
+                speedWebProgress.setVisibility(View.GONE);
+            }
+
+            String message = e.getMessage();
+
+            if (message == null || message.trim().isEmpty()) {
+                message = e.getClass().getSimpleName();
+            }
+
+            Ui.toast(
+                    this,
+                    "No se pudo configurar el proxy: " + message
+            );
+        }
+    }
+
+    /**
+     * Normaliza direcciones IPv6 para usarlas en una regla de proxy.
+     */
+    private String formatProxyHost(String host) {
+
+        if (host == null) {
+            return "";
+        }
+
+        String value = host.trim();
+
+        if (value.startsWith("[") && value.endsWith("]")) {
+            return value;
+        }
+
+        if (value.contains(":")) {
+            return "[" + value + "]";
+        }
+
+        return value;
+    }
+
+    /**
+     * Incorpora las exclusiones configuradas en ProxySettings.
+     *
+     * Ejemplos:
+     *   *.desoft.cu
+     *   .desoft.cu
+     *   servidor.local
+     *   192.168.1.10
+     */
+    private void addSpeedProxyBypassRules(
+            ProxyConfig.Builder builder
+    ) {
+
+        String bypassList = ProxySettings.getBypassList(
+                getApplicationContext(),
+                ProxySettings.PROFILE_NETWORK
+        );
+
+        if (bypassList == null || bypassList.trim().isEmpty()) {
+            return;
+        }
+
+        String[] patterns = bypassList.split("[,;\\s]+");
+
+        for (String item : patterns) {
+
+            if (item == null) {
+                continue;
+            }
+
+            String pattern = item.trim();
+
+            if (pattern.isEmpty()) {
+                continue;
+            }
+
+            // Normalizar el formato .dominio para convertirlo
+            // en una exclusión de subdominios.
+            if (pattern.startsWith(".") && pattern.length() > 1) {
+                pattern = "*" + pattern;
+            }
+
+            try {
+                builder.addBypassRule(pattern);
+            } catch (IllegalArgumentException ignored) {
+                // Una regla inválida no debe impedir cargar
+                // el resto de las exclusiones configuradas.
+            }
+        }
+    }
+
+    /**
+     * Retira el proxy específico de WebView.
+     *
+     * Se ejecuta al cerrar el panel y al destruir la actividad.
+     * También invalida cualquier carga pendiente.
+     */
+    private void clearSpeedProxyOverride() {
+
+        speedProxyRequestId++;
+
+        speedProxyOverrideActive = false;
+
+        if (!WebViewFeature.isFeatureSupported(
+                WebViewFeature.PROXY_OVERRIDE
+        )) {
+            return;
+        }
+
+        try {
+
+            ProxyController.getInstance().clearProxyOverride(
+                    ContextCompat.getMainExecutor(this),
+                    () -> {
+                        // El proxy del sistema vuelve a ser el comportamiento
+                        // utilizado por WebView después de retirar el override.
+                    }
+            );
+
+        } catch (Exception ignored) {
+            // La actividad puede estar finalizando.
+        }
     }
 
     private void closeSpeedExternalPanel() {
+
+        // Retirar el override antes de abandonar las pruebas externas.
+        clearSpeedProxyOverride();
 
         if (speedWebView != null) {
             speedWebView.stopLoading();
@@ -2043,7 +2399,6 @@ public class ToolActivity extends AppCompatActivity {
             }
         }
 
-        // Guardar automáticamente el resultado en el historial.
         try {
 
             DnsblHistoryStore.save(
@@ -2059,7 +2414,6 @@ public class ToolActivity extends AppCompatActivity {
             );
         }
 
-        // Avisar cuando se detecta alguna dirección listada.
         if (result.listed > 0) {
             showBlacklistAlert(result, score);
         }
@@ -2582,9 +2936,6 @@ public class ToolActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Divide el texto en líneas que caben dentro de la página PDF.
-     */
     private List<String> wrapPdfText(
             String content,
             Paint paint,
@@ -2654,9 +3005,6 @@ public class ToolActivity extends AppCompatActivity {
     // PRESENTACIÓN VISUAL DNSBL
     // =========================================================
 
-    /**
-     * Indicadores horizontales de los tres estados.
-     */
     private void addBlacklistLegend() {
 
         LinearLayout legend = new LinearLayout(this);
@@ -2757,10 +3105,6 @@ public class ToolActivity extends AppCompatActivity {
         return bulb;
     }
 
-    /**
-     * Tarjetas pastel con borde negro.
-     * Muestran siempre el proveedor que emitió cada resultado.
-     */
     private void addBlacklistEntry(
             String status,
             String ip,
@@ -2858,7 +3202,6 @@ public class ToolActivity extends AppCompatActivity {
             textContainer.addView(ipView);
         }
 
-        // Mostrar siempre el proveedor, incluso si falta en la respuesta.
         String providerName =
                 provider == null || provider.trim().isEmpty()
                         ? "Proveedor no identificado"
@@ -2888,9 +3231,6 @@ public class ToolActivity extends AppCompatActivity {
         blacklistResults.addView(card);
     }
 
-    /**
-     * Mensaje DNSBL sin presentar el detalle como si fuera una IP.
-     */
     private void addBlacklistMessage(
             String message,
             String detail,
@@ -3033,6 +3373,9 @@ public class ToolActivity extends AppCompatActivity {
         uiDestroyed = true;
         cancelled = true;
 
+        // Retirar el proxy de WebView antes de destruir el componente.
+        clearSpeedProxyOverride();
+
         Thread worker = workerThread;
 
         if (worker != null) {
@@ -3069,9 +3412,6 @@ public class ToolActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /**
-     * Retira el WebView de su contenedor antes de destruirlo.
-     */
     private static class ViewParentCleanup {
 
         static void removeFromParent(View view) {
