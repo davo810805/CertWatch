@@ -119,6 +119,15 @@
                     android:text="Configuración"
                     android:textAppearance="?attr/textAppearanceTitleSmall" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnProxyCertificates"
+                    style="@style/Widget.CertWatch.Btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Configuración de proxy"
+                    app:icon="@drawable/ic_lock" />
+
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
