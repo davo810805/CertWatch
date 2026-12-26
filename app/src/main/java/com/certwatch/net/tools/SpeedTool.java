@@ -18,6 +18,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,7 +44,7 @@ public class SpeedTool extends NetTool {
             "https://speed.cloudflare.com/__down?bytes=";
 
     private static final String UP =
-            "https://speed.cloudflare.com/__up";
+            "https://speed.cloudflare.com/__up?bytes=";
 
     private static final int CONNECT_TIMEOUT_MS = 5000;
     private static final int READ_TIMEOUT_MS = 5000;
@@ -58,6 +59,8 @@ public class SpeedTool extends NetTool {
             8L * 1024L * 1024L;
 
     private static final int BUFFER_SIZE = 64 * 1024;
+
+    private static final int UPLOAD_BUFFER_SIZE = 16 * 1024;
 
     @Override
     public String id() {
@@ -121,6 +124,37 @@ public class SpeedTool extends NetTool {
     }
 
     /**
+     * Devuelve el tiempo restante de la prueba en milisegundos.
+     */
+    private int remainingTimeout(long deadline) {
+
+        long remaining = deadline - System.nanoTime();
+
+        if (remaining <= 0) {
+            return 1;
+        }
+
+        long millis = TimeUnit.NANOSECONDS.toMillis(remaining);
+
+        if (millis < 1) {
+            millis = 1;
+        }
+
+        return (int) Math.min(
+                READ_TIMEOUT_MS,
+                millis
+        );
+    }
+
+    /**
+     * Comprueba si todavía queda tiempo para ejecutar la prueba.
+     */
+    private boolean beforeDeadline(long deadline) {
+
+        return System.nanoTime() < deadline;
+    }
+
+    /**
      * Obtiene el proxy configurado para la URL.
      */
     private Proxy getConnectionProxy(
@@ -169,6 +203,99 @@ public class SpeedTool extends NetTool {
 
         return "Proxy utilizado: " + type
                 + (address.isEmpty() ? "" : " · " + address);
+    }
+
+    /**
+     * Lee el tiempo de procesamiento del servidor Cloudflare
+     * desde la cabecera Server-Timing.
+     *
+     * Devuelve nanosegundos o cero si no está disponible.
+     */
+    private long getServerTimingNanos(
+            HttpURLConnection connection
+    ) {
+
+        if (connection == null) {
+            return 0;
+        }
+
+        String header = connection.getHeaderField(
+                "Server-Timing"
+        );
+
+        if (header == null || header.trim().isEmpty()) {
+            return 0;
+        }
+
+        String[] entries = header.split(",");
+
+        for (String entry : entries) {
+
+            String value = entry.trim();
+
+            if (!value.toLowerCase(Locale.ROOT)
+                    .startsWith("cfreqdur")) {
+                continue;
+            }
+
+            try {
+
+                String number = null;
+
+                int equals = value.indexOf('=');
+
+                if (equals >= 0) {
+
+                    number = value.substring(
+                            equals + 1
+                    ).trim();
+
+                } else {
+
+                    int duration = value.indexOf(
+                            "dur=",
+                            0
+                    );
+
+                    if (duration >= 0) {
+
+                        number = value.substring(
+                                duration + 4
+                        ).trim();
+                    }
+                }
+
+                if (number == null || number.isEmpty()) {
+                    continue;
+                }
+
+                int separator = number.indexOf(';');
+
+                if (separator >= 0) {
+                    number = number.substring(0, separator);
+                }
+
+                double milliseconds = Double.parseDouble(
+                        number
+                );
+
+                if (milliseconds <= 0
+                        || Double.isNaN(milliseconds)
+                        || Double.isInfinite(milliseconds)) {
+                    return 0;
+                }
+
+                return (long) (
+                        milliseconds * 1_000_000.0
+                );
+
+            } catch (Exception ignored) {
+
+                return 0;
+            }
+        }
+
+        return 0;
     }
 
     @SuppressWarnings("deprecation")
@@ -427,7 +554,7 @@ public class SpeedTool extends NetTool {
 
                 socket.connect(
                         new InetSocketAddress(address, 443),
-                        3000
+                        2000
                 );
 
                 long elapsed =
@@ -440,6 +567,16 @@ public class SpeedTool extends NetTool {
                 out.println(
                         "  #" + (i + 1)
                                 + ": " + elapsed + " ms"
+                );
+
+            } catch (SocketTimeoutException e) {
+
+                if (cancelled(out)) {
+                    return;
+                }
+
+                out.println(
+                        "  #" + (i + 1) + ": tiempo agotado"
                 );
 
             } catch (Exception e) {
@@ -515,13 +652,17 @@ public class SpeedTool extends NetTool {
         byte[] buffer = new byte[BUFFER_SIZE];
 
         long totalBytes = 0;
+        long effectiveNanos = 0;
+        long endToEndNanos = 0;
+
         long lastReportTime = start;
         long lastReportBytes = 0;
 
         boolean failed = false;
+        boolean usedServerTiming = false;
 
         while (!cancelled(out)
-                && System.nanoTime() < deadline
+                && beforeDeadline(deadline)
                 && totalBytes < MAX_DOWNLOAD_BYTES) {
 
             long remainingTotal =
@@ -533,6 +674,12 @@ public class SpeedTool extends NetTool {
             );
 
             HttpURLConnection connection = null;
+
+            long requestStart = System.nanoTime();
+            long requestBytesRead = 0;
+            long serverNanos = 0;
+
+            boolean responseReceived = false;
 
             try {
 
@@ -552,16 +699,18 @@ public class SpeedTool extends NetTool {
                         url.openConnection(proxy);
 
                 connection.setConnectTimeout(
-                        CONNECT_TIMEOUT_MS
+                        remainingTimeout(deadline)
                 );
 
                 connection.setReadTimeout(
-                        READ_TIMEOUT_MS
+                        remainingTimeout(deadline)
                 );
 
                 connection.setRequestMethod("GET");
 
                 connection.setUseCaches(false);
+
+                connection.setInstanceFollowRedirects(true);
 
                 connection.setRequestProperty(
                         "Accept-Encoding",
@@ -573,9 +722,17 @@ public class SpeedTool extends NetTool {
                         "CertWatch/2.0"
                 );
 
-                if (cancelled(out)) {
+                if (cancelled(out) || !beforeDeadline(deadline)) {
                     break;
                 }
+
+                connection.setConnectTimeout(
+                        remainingTimeout(deadline)
+                );
+
+                connection.setReadTimeout(
+                        remainingTimeout(deadline)
+                );
 
                 int response = connection.getResponseCode();
 
@@ -587,27 +744,44 @@ public class SpeedTool extends NetTool {
                     );
                 }
 
+                responseReceived = true;
+
+                serverNanos = getServerTimingNanos(
+                        connection
+                );
+
                 try (InputStream input =
                              connection.getInputStream()) {
 
                     int count;
 
                     while (!cancelled(out)
-                            && System.nanoTime() < deadline
-                            && totalBytes < MAX_DOWNLOAD_BYTES
-                            && (count = input.read(
-                                    buffer,
-                                    0,
-                                    (int) Math.min(
-                                            buffer.length,
-                                            MAX_DOWNLOAD_BYTES
-                                                    - totalBytes
-                                    )
-                            )) != -1) {
+                            && beforeDeadline(deadline)
+                            && totalBytes < MAX_DOWNLOAD_BYTES) {
+
+                        connection.setReadTimeout(
+                                remainingTimeout(deadline)
+                        );
+
+                        int allowed = (int) Math.min(
+                                buffer.length,
+                                MAX_DOWNLOAD_BYTES - totalBytes
+                        );
+
+                        count = input.read(
+                                buffer,
+                                0,
+                                allowed
+                        );
+
+                        if (count == -1) {
+                            break;
+                        }
 
                         if (count > 0) {
 
                             totalBytes += count;
+                            requestBytesRead += count;
 
                             long now = System.nanoTime();
 
@@ -627,9 +801,28 @@ public class SpeedTool extends NetTool {
                     }
                 }
 
+            } catch (SocketTimeoutException e) {
+
+                if (!cancelled(out)
+                        && beforeDeadline(deadline)) {
+
+                    failed = true;
+
+                    out.println(
+                            "Tiempo de espera agotado durante "
+                                    + "la descarga."
+                    );
+                }
+
+                break;
+
             } catch (Exception e) {
 
                 if (cancelled(out)) {
+                    break;
+                }
+
+                if (!beforeDeadline(deadline)) {
                     break;
                 }
 
@@ -644,6 +837,27 @@ public class SpeedTool extends NetTool {
 
             } finally {
 
+                long requestElapsed =
+                        System.nanoTime() - requestStart;
+
+                if (responseReceived && requestBytesRead > 0) {
+
+                    endToEndNanos += requestElapsed;
+
+                    if (serverNanos > 0
+                            && requestElapsed > serverNanos) {
+
+                        effectiveNanos +=
+                                requestElapsed - serverNanos;
+
+                        usedServerTiming = true;
+
+                    } else {
+
+                        effectiveNanos += requestElapsed;
+                    }
+                }
+
                 if (connection != null) {
                     connection.disconnect();
                 }
@@ -655,9 +869,12 @@ public class SpeedTool extends NetTool {
         printFinalSpeed(
                 out,
                 totalBytes,
-                start,
-                finish,
-                "Descarga"
+                effectiveNanos,
+                "Descarga",
+                usedServerTiming
+                        ? "tiempo de transferencia ajustado "
+                        + "con Server-Timing"
+                        : "tiempo total de las solicitudes"
         );
 
         if (cancelled(out)) {
@@ -674,6 +891,24 @@ public class SpeedTool extends NetTool {
 
             out.println(
                     "No se pudieron descargar datos."
+            );
+
+        } else if (!beforeDeadline(deadline)) {
+
+            out.println(
+                    "Finalizó el tiempo de descarga configurado."
+            );
+        }
+
+        if (totalBytes > 0 && finish > start) {
+
+            out.println(
+                    "Tiempo total transcurrido: "
+                            + String.format(
+                                    Locale.ROOT,
+                                    "%.2f s",
+                                    (finish - start) / 1_000_000_000.0
+                            )
             );
         }
 
@@ -702,20 +937,25 @@ public class SpeedTool extends NetTool {
         HttpURLConnection connection = null;
 
         long totalBytes = 0;
+        long localWriteNanos = 0;
+        long serverNanos = 0;
 
         boolean failed = false;
+        boolean serverConfirmed = false;
 
-        byte[] chunk = new byte[BUFFER_SIZE];
+        byte[] chunk = new byte[UPLOAD_BUFFER_SIZE];
 
         new Random().nextBytes(chunk);
 
         try {
 
-            if (cancelled(out)) {
+            if (cancelled(out) || !beforeDeadline(deadline)) {
                 return;
             }
 
-            URL url = new URL(UP);
+            URL url = new URL(
+                    UP + MAX_UPLOAD_BYTES
+            );
 
             Proxy proxy = getConnectionProxy(
                     context,
@@ -731,11 +971,11 @@ public class SpeedTool extends NetTool {
                     url.openConnection(proxy);
 
             connection.setConnectTimeout(
-                    CONNECT_TIMEOUT_MS
+                    remainingTimeout(deadline)
             );
 
             connection.setReadTimeout(
-                    READ_TIMEOUT_MS
+                    remainingTimeout(deadline)
             );
 
             connection.setDoOutput(true);
@@ -744,8 +984,10 @@ public class SpeedTool extends NetTool {
 
             connection.setUseCaches(false);
 
+            connection.setInstanceFollowRedirects(false);
+
             connection.setChunkedStreamingMode(
-                    BUFFER_SIZE
+                    UPLOAD_BUFFER_SIZE
             );
 
             connection.setRequestProperty(
@@ -753,14 +995,19 @@ public class SpeedTool extends NetTool {
                     "CertWatch/2.0"
             );
 
-            long lastReportTime = start;
+            connection.setRequestProperty(
+                    "Content-Type",
+                    "application/octet-stream"
+            );
+
+            long lastReportTime = System.nanoTime();
             long lastReportBytes = 0;
 
             try (OutputStream output =
                          connection.getOutputStream()) {
 
                 while (!cancelled(out)
-                        && System.nanoTime() < deadline
+                        && beforeDeadline(deadline)
                         && totalBytes < MAX_UPLOAD_BYTES) {
 
                     int count = (int) Math.min(
@@ -768,7 +1015,16 @@ public class SpeedTool extends NetTool {
                             MAX_UPLOAD_BYTES - totalBytes
                     );
 
-                    output.write(chunk, 0, count);
+                    long writeStart = System.nanoTime();
+
+                    output.write(
+                            chunk,
+                            0,
+                            count
+                    );
+
+                    localWriteNanos +=
+                            System.nanoTime() - writeStart;
 
                     totalBytes += count;
 
@@ -788,14 +1044,36 @@ public class SpeedTool extends NetTool {
                     }
                 }
 
-                output.flush();
+                if (!cancelled(out)) {
+                    output.flush();
+                }
             }
 
             if (!cancelled(out)) {
 
+                connection.setReadTimeout(
+                        READ_TIMEOUT_MS
+                );
+
                 int response = connection.getResponseCode();
 
-                if (response < 200 || response >= 300) {
+                serverNanos = getServerTimingNanos(
+                        connection
+                );
+
+                if (response >= 200 && response < 300) {
+
+                    serverConfirmed = true;
+
+                    out.println(
+                            "Servidor confirmó la recepción "
+                                    + "de la solicitud: HTTP "
+                                    + response + "."
+                    );
+
+                } else {
+
+                    failed = true;
 
                     out.println(
                             "El servidor respondió HTTP "
@@ -803,6 +1081,18 @@ public class SpeedTool extends NetTool {
                                     + " al finalizar la subida."
                     );
                 }
+            }
+
+        } catch (SocketTimeoutException e) {
+
+            if (!cancelled(out)) {
+
+                failed = true;
+
+                out.println(
+                        "Tiempo de espera agotado durante "
+                                + "la subida."
+                );
             }
 
         } catch (Exception e) {
@@ -826,12 +1116,31 @@ public class SpeedTool extends NetTool {
 
         long finish = System.nanoTime();
 
+        long measurementNanos;
+
+        String measurementBasis;
+
+        if (serverConfirmed && serverNanos > 0) {
+
+            measurementNanos = serverNanos;
+
+            measurementBasis =
+                    "tiempo de recepción informado por Cloudflare";
+
+        } else {
+
+            measurementNanos = localWriteNanos;
+
+            measurementBasis =
+                    "tiempo de escritura local; estimación";
+        }
+
         printFinalSpeed(
                 out,
                 totalBytes,
-                start,
-                finish,
-                "Subida"
+                measurementNanos,
+                "Subida",
+                measurementBasis
         );
 
         if (cancelled(out)) {
@@ -849,12 +1158,38 @@ public class SpeedTool extends NetTool {
             out.println(
                     "No se pudieron enviar datos."
             );
+
+        } else if (!beforeDeadline(deadline)) {
+
+            out.println(
+                    "Finalizó el tiempo de subida configurado."
+            );
+        }
+
+        if (totalBytes > 0) {
+
+            out.println(
+                    serverConfirmed
+                            ? "Recepción HTTP confirmada por el servidor."
+                            : "No se obtuvo confirmación HTTP del servidor."
+            );
+        }
+
+        if (finish > start && totalBytes > 0) {
+
+            out.println(
+                    "Tiempo total transcurrido: "
+                            + String.format(
+                                    Locale.ROOT,
+                                    "%.2f s",
+                                    (finish - start) / 1_000_000_000.0
+                            )
+            );
         }
 
         out.println(
-                "(La subida se estima a partir de los bytes "
-                        + "escritos en el flujo local; no equivale "
-                        + "a una confirmación de recepción remota.)"
+                "(Los bytes escritos localmente no equivalen por sí "
+                        + "solos a una confirmación de recepción remota.)"
         );
 
         out.println("");
@@ -892,15 +1227,32 @@ public class SpeedTool extends NetTool {
     private void printFinalSpeed(
             Output out,
             long bytes,
-            long start,
-            long finish,
-            String label
+            long nanos,
+            String label,
+            String basis
     ) {
 
-        double seconds = Math.max(
-                0.001,
-                (finish - start) / 1_000_000_000.0
-        );
+        if (bytes <= 0) {
+
+            out.println(
+                    label + ": no hay datos suficientes "
+                            + "para calcular la velocidad."
+            );
+
+            return;
+        }
+
+        if (nanos <= 0) {
+
+            out.println(
+                    label + ": no se pudo calcular "
+                            + "el tiempo efectivo."
+            );
+
+            return;
+        }
+
+        double seconds = nanos / 1_000_000_000.0;
 
         double average = bytes * 8.0
                 / seconds
@@ -915,6 +1267,10 @@ public class SpeedTool extends NetTool {
                         average,
                         bytes / 1048576.0
                 )
+        );
+
+        out.println(
+                "Cálculo: " + basis + "."
         );
     }
 
