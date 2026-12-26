@@ -3,7 +3,12 @@ package com.certwatch.net.data;
 
 import org.json.JSONObject;
 
-/** Configuración y último resultado de un servicio de red supervisado. */
+/**
+ * Configuración, último resultado y estadísticas de un servicio supervisado.
+ *
+ * Compatible con los datos anteriores de CertWatch.
+ * Permite registrar disponibilidad, caídas y recuperaciones.
+ */
 public class ServiceEntry {
 
     public static final String TCP = "TCP";
@@ -20,11 +25,20 @@ public class ServiceEntry {
     public int port;
     public String protocol;
 
+    // Último resultado
     public int status = UNKNOWN;
     public long responseMs = -1L;
     public long lastCheck = 0L;
     public int checks = 0;
     public int failures = 0;
+
+    // Estadísticas de disponibilidad
+    public int availabilityStatus = UNKNOWN;
+    public long stateSince = 0L;
+    public long totalUptimeMs = 0L;
+    public long totalDowntimeMs = 0L;
+    public int outages = 0;
+    public int recoveries = 0;
 
     public ServiceEntry(String id, String name, String host,
                         int port, String protocol) {
@@ -38,7 +52,131 @@ public class ServiceEntry {
                 ? UDP : TCP;
     }
 
-    public JSONObject toJson() {
+    /**
+     * Registra una comprobación y actualiza las estadísticas.
+     *
+     * Los resultados INCONCLUSIVE no se contabilizan como
+     * caídas ni como recuperaciones.
+     */
+    public synchronized void recordCheck(
+            int newStatus,
+            long newResponseMs,
+            long checkedAt) {
+
+        if (newStatus < UNKNOWN || newStatus > INCONCLUSIVE) {
+            newStatus = UNKNOWN;
+        }
+
+        long now = checkedAt > 0L
+                ? checkedAt : System.currentTimeMillis();
+
+        status = newStatus;
+        responseMs = Math.max(-1L, newResponseMs);
+        lastCheck = now;
+        checks++;
+
+        if (newStatus == DOWN) {
+            failures++;
+        }
+
+        // Solo UP y DOWN intervienen en las estadísticas.
+        if (newStatus != UP && newStatus != DOWN) {
+            return;
+        }
+
+        // Primera comprobación concluyente.
+        if (availabilityStatus != UP
+                && availabilityStatus != DOWN) {
+
+            availabilityStatus = newStatus;
+            stateSince = now;
+
+            if (newStatus == DOWN) {
+                outages++;
+            }
+
+            return;
+        }
+
+        // El estado no ha cambiado.
+        if (availabilityStatus == newStatus) {
+            return;
+        }
+
+        // Se cierra el periodo del estado anterior.
+        long elapsed = stateSince > 0L
+                ? Math.max(0L, now - stateSince) : 0L;
+
+        if (availabilityStatus == UP) {
+            totalUptimeMs += elapsed;
+        } else if (availabilityStatus == DOWN) {
+            totalDowntimeMs += elapsed;
+        }
+
+        // Se registra la transición.
+        if (newStatus == DOWN) {
+            outages++;
+        } else if (newStatus == UP) {
+            recoveries++;
+        }
+
+        availabilityStatus = newStatus;
+        stateSince = now;
+    }
+
+    /**
+     * Tiempo total de disponibilidad, incluyendo el periodo actual.
+     */
+    public synchronized long getUptimeMs() {
+
+        long total = totalUptimeMs;
+
+        if (availabilityStatus == UP && stateSince > 0L) {
+            total += Math.max(
+                    0L,
+                    System.currentTimeMillis() - stateSince
+            );
+        }
+
+        return total;
+    }
+
+    /**
+     * Tiempo total de interrupción, incluyendo una caída actual.
+     */
+    public synchronized long getDowntimeMs() {
+
+        long total = totalDowntimeMs;
+
+        if (availabilityStatus == DOWN && stateSince > 0L) {
+            total += Math.max(
+                    0L,
+                    System.currentTimeMillis() - stateSince
+            );
+        }
+
+        return total;
+    }
+
+    /**
+     * Porcentaje de disponibilidad calculado sobre los periodos
+     * concluyentes registrados.
+     */
+    public synchronized double getAvailabilityPercent() {
+
+        long uptime = getUptimeMs();
+        long downtime = getDowntimeMs();
+        long total = uptime + downtime;
+
+        if (total <= 0L) {
+            return -1.0;
+        }
+
+        return (uptime * 100.0) / total;
+    }
+
+    public synchronized JSONObject toJson() {
+
         JSONObject o = new JSONObject();
 
         try {
@@ -47,11 +185,20 @@ public class ServiceEntry {
             o.put("host", host);
             o.put("port", port);
             o.put("protocol", protocol);
+
             o.put("status", status);
             o.put("responseMs", responseMs);
             o.put("lastCheck", lastCheck);
             o.put("checks", checks);
             o.put("failures", failures);
+
+            o.put("availabilityStatus", availabilityStatus);
+            o.put("stateSince", stateSince);
+            o.put("totalUptimeMs", totalUptimeMs);
+            o.put("totalDowntimeMs", totalDowntimeMs);
+            o.put("outages", outages);
+            o.put("recoveries", recoveries);
+
         } catch (Exception ignored) {
         }
 
@@ -85,6 +232,33 @@ public class ServiceEntry {
         e.checks = Math.max(0, o.optInt("checks", 0));
         e.failures = Math.max(0, o.optInt("failures", 0));
 
+        int savedAvailability = o.optInt(
+                "availabilityStatus",
+                UNKNOWN
+        );
+
+        if (savedAvailability == UP || savedAvailability == DOWN) {
+            e.availabilityStatus = savedAvailability;
+        }
+
+        e.stateSince = Math.max(
+                0L,
+                o.optLong("stateSince", 0L)
+        );
+
+        e.totalUptimeMs = Math.max(
+                0L,
+                o.optLong("totalUptimeMs", 0L)
+        );
+
+        e.totalDowntimeMs = Math.max(
+                0L,
+                o.optLong("totalDowntimeMs", 0L)
+        );
+
+        e.outages = Math.max(0, o.optInt("outages", 0));
+        e.recoveries = Math.max(0, o.optInt("recoveries", 0));
+
         return e;
     }
 
@@ -101,11 +275,19 @@ public class ServiceEntry {
                 && (TCP.equals(protocol) || UDP.equals(protocol));
     }
 
-    public void resetResult() {
+    public synchronized void resetResult() {
+
         status = UNKNOWN;
         responseMs = -1L;
         lastCheck = 0L;
         checks = 0;
         failures = 0;
+
+        availabilityStatus = UNKNOWN;
+        stateSince = 0L;
+        totalUptimeMs = 0L;
+        totalDowntimeMs = 0L;
+        outages = 0;
+        recoveries = 0;
     }
 }
