@@ -3,13 +3,20 @@ package com.certwatch.net.tools;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Nombres de servicios conocidos por número de puerto.
  *
- * Las listas TOP25 y TOP100 incluyen puertos habituales de diagnóstico.
- * Algunos servicios utilizan UDP, además de TCP, o principalmente UDP.
+ * IMPORTANTE:
+ * Los nombres son orientativos. Un puerto abierto no garantiza
+ * que el servicio identificado esté realmente ejecutándose.
+ *
+ * TOP25 y TOP100 son selecciones de puertos para escaneo TCP.
+ * Algunos de estos números también se utilizan mediante UDP,
+ * pero este escáner no realiza comprobaciones UDP.
  */
 final class Services {
 
@@ -129,8 +136,10 @@ final class Services {
             Integer port = (Integer) entry[0];
             String name = (String) entry[1];
 
-            if (port == null || name == null
-                    || port < 1 || port > 65535
+            if (port == null
+                    || name == null
+                    || port < 1
+                    || port > 65535
                     || name.trim().isEmpty()) {
 
                 throw new IllegalStateException(
@@ -138,10 +147,58 @@ final class Services {
                 );
             }
 
+            if (services.containsKey(port)) {
+
+                throw new IllegalStateException(
+                        "Puerto duplicado en la tabla de servicios: "
+                                + port
+                );
+            }
+
             services.put(port, name);
         }
 
         M = Collections.unmodifiableMap(services);
+
+        validatePreset("TOP25", TOP25, 25);
+        validatePreset("TOP100", TOP100, 100);
+    }
+
+    /**
+     * Comprueba la integridad de una lista predefinida.
+     */
+    private static void validatePreset(
+            String name,
+            int[] ports,
+            int expectedSize
+    ) {
+
+        if (ports == null || ports.length != expectedSize) {
+
+            throw new IllegalStateException(
+                    name + " debe contener "
+                            + expectedSize + " puertos."
+            );
+        }
+
+        Set<Integer> unique = new HashSet<>();
+
+        for (int port : ports) {
+
+            if (port < 1 || port > 65535) {
+
+                throw new IllegalStateException(
+                        "Puerto inválido en " + name + ": " + port
+                );
+            }
+
+            if (!unique.add(port)) {
+
+                throw new IllegalStateException(
+                        "Puerto duplicado en " + name + ": " + port
+                );
+            }
+        }
     }
 
     /**
@@ -158,6 +215,7 @@ final class Services {
      * Selección de los 25 puertos habituales.
      */
     static final int[] TOP25 = {
+
             21, 22, 23, 25, 53, 80, 110, 135, 139, 143,
             443, 445, 993, 995, 1433, 1723, 3306, 3389,
             5432, 5900, 8000, 8080, 8443, 8888, 9200
@@ -166,9 +224,12 @@ final class Services {
     /**
      * Selección ampliada de 100 puertos habituales.
      *
-     * Incluye algunos puertos asociados a servicios UDP.
+     * La comprobación realizada por PortScanTool es TCP.
+     * Los servicios que también utilizan UDP no se verifican
+     * mediante este escáner.
      */
     static final int[] TOP100 = {
+
             7, 20, 21, 22, 23, 25, 53, 67, 79, 80,
             81, 88, 110, 111, 119, 123, 135, 137, 139, 143,
             161, 179, 389, 443, 445, 465, 500, 514, 515, 548,
