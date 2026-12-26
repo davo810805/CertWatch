@@ -37,6 +37,8 @@ import java.util.concurrent.RejectedExecutionException;
  * - Registro de códigos de respuesta HTTP.
  * - Estadísticas de disponibilidad.
  * - Registro de caídas y recuperaciones.
+ * - Control de periodos de supervisión.
+ * - Recuperación estadística después de reiniciar.
  * - Eventos en el historial de CertWatch.
  * - Alertas cuando un servicio cae o se recupera.
  */
@@ -164,17 +166,37 @@ public class ServiceMonitorService extends Service {
 
         } else {
 
+            boolean alreadyRunning;
+
             synchronized (stateLock) {
-                generation++;
-                running = true;
+                alreadyRunning = running;
+
+                if (!alreadyRunning) {
+                    generation++;
+                    running = true;
+                }
             }
 
-            ServiceStore.setState(this, "RUNNING");
-
+            /*
+             * Se inicia primero como servicio en primer plano.
+             */
             startForeground(
                     NOTIFICATION_ID,
                     buildNotification()
             );
+
+            /*
+             * Solo recuperamos periodos cuando comienza
+             * una nueva ejecución del servicio.
+             *
+             * Una orden START repetida no debe cerrar
+             * un periodo que sigue activo.
+             */
+            if (!alreadyRunning) {
+                recoverMonitoringPeriods();
+            }
+
+            ServiceStore.setState(this, "RUNNING");
 
             handler.removeCallbacks(cycle);
             handler.post(cycle);
@@ -184,13 +206,104 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
+     * Recupera los registros que quedaron activos
+     * después de un cierre inesperado del proceso.
+     *
+     * El tiempo durante el cual la aplicación estuvo
+     * cerrada no se contabiliza como supervisado.
+     */
+    private void recoverMonitoringPeriods() {
+
+        synchronized (stateLock) {
+
+            List<ServiceEntry> entries =
+                    ServiceStore.load(getApplicationContext());
+
+            if (entries == null || entries.isEmpty()) {
+                return;
+            }
+
+            for (ServiceEntry entry : entries) {
+
+                if (entry == null) {
+                    continue;
+                }
+
+                entry.recoverMonitoringAfterRestart();
+            }
+
+            ServiceStore.save(
+                    getApplicationContext(),
+                    entries
+            );
+        }
+    }
+
+    /**
+     * Cierra todos los periodos de supervisión activos.
+     */
+    private void closeMonitoringPeriods() {
+
+        synchronized (stateLock) {
+
+            List<ServiceEntry> entries =
+                    ServiceStore.load(getApplicationContext());
+
+            if (entries == null || entries.isEmpty()) {
+                return;
+            }
+
+            long endedAt = System.currentTimeMillis();
+
+            for (ServiceEntry entry : entries) {
+
+                if (entry == null) {
+                    continue;
+                }
+
+                entry.closeMonitoringPeriod(endedAt);
+            }
+
+            ServiceStore.save(
+                    getApplicationContext(),
+                    entries
+            );
+        }
+    }
+
+    /**
      * Pausa o detiene el monitoreo automático.
      */
     private void stopMonitoring(String newState) {
 
         synchronized (stateLock) {
+
             running = false;
             generation++;
+
+            /*
+             * Se cierra el periodo antes de liberar el bloqueo.
+             * Así ningún resultado pendiente puede sobrescribirlo.
+             */
+            List<ServiceEntry> entries =
+                    ServiceStore.load(getApplicationContext());
+
+            if (entries != null && !entries.isEmpty()) {
+
+                long endedAt = System.currentTimeMillis();
+
+                for (ServiceEntry entry : entries) {
+
+                    if (entry != null) {
+                        entry.closeMonitoringPeriod(endedAt);
+                    }
+                }
+
+                ServiceStore.save(
+                        getApplicationContext(),
+                        entries
+                );
+            }
         }
 
         handler.removeCallbacks(cycle);
@@ -296,7 +409,8 @@ public class ServiceMonitorService extends Service {
                                 System.currentTimeMillis();
 
                         /*
-                         * Guarda también el código HTTP/HTTPS.
+                         * Guarda también el código HTTP/HTTPS
+                         * y actualiza las estadísticas.
                          */
                         entry.recordCheck(
                                 result.status,
@@ -639,6 +753,33 @@ public class ServiceMonitorService extends Service {
 
             running = false;
             generation++;
+
+            /*
+             * Si Android destruye el servicio mientras
+             * supervisaba, cerramos los periodos activos.
+             */
+            if (wasRunning) {
+
+                List<ServiceEntry> entries =
+                        ServiceStore.load(getApplicationContext());
+
+                if (entries != null && !entries.isEmpty()) {
+
+                    long endedAt = System.currentTimeMillis();
+
+                    for (ServiceEntry entry : entries) {
+
+                        if (entry != null) {
+                            entry.closeMonitoringPeriod(endedAt);
+                        }
+                    }
+
+                    ServiceStore.save(
+                            getApplicationContext(),
+                            entries
+                    );
+                }
+            }
         }
 
         handler.removeCallbacks(cycle);
