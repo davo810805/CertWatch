@@ -4,12 +4,14 @@ package com.certwatch.net.tools;
 import android.content.Context;
 
 import com.certwatch.net.R;
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.core.TlsSocket;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +27,7 @@ import javax.net.ssl.SSLSocket;
  *
  * Permite comprobar conexiones, recibir banners y enviar texto.
  * Incluye soporte TLS y negociación básica del protocolo Telnet.
+ * Compatible con conexiones directas y proxy SOCKS.
  */
 public class TelnetTool extends NetTool {
 
@@ -67,21 +70,8 @@ public class TelnetTool extends NetTool {
 
         List<Field> fields = new ArrayList<>();
 
-        fields.add(
-                Field.text(
-                        "host",
-                        "Host o IP",
-                        ""
-                )
-        );
-
-        fields.add(
-                Field.number(
-                        "port",
-                        "Puerto",
-                        "23"
-                )
-        );
+        fields.add(Field.text("host", "Host o IP", ""));
+        fields.add(Field.number("port", "Puerto", "23"));
 
         fields.add(
                 Field.spinner(
@@ -125,12 +115,9 @@ public class TelnetTool extends NetTool {
             );
         }
 
-        String host = NetUtil.hostOf(
-                get(in, "host")
-        );
+        String host = NetUtil.hostOf(get(in, "host"));
 
         if (host == null || host.trim().isEmpty()) {
-
             throw new IllegalArgumentException(
                     "Ingrese un host o IP."
             );
@@ -138,21 +125,8 @@ public class TelnetTool extends NetTool {
 
         host = host.trim();
 
-        int port = getInt(
-                in,
-                "port",
-                23,
-                1,
-                65535
-        );
-
-        int wait = getInt(
-                in,
-                "wait",
-                4,
-                1,
-                30
-        );
+        int port = getInt(in, "port", 23, 1, 65535);
+        int wait = getInt(in, "wait", 4, 1, 30);
 
         String tlsMode = get(in, "tls");
 
@@ -192,7 +166,6 @@ public class TelnetTool extends NetTool {
         );
 
         if (sendBytes.length > MAX_SEND_BYTES) {
-
             throw new IllegalArgumentException(
                     "El texto a enviar supera el límite de 16 KB."
             );
@@ -206,7 +179,46 @@ public class TelnetTool extends NetTool {
                         + " …"
         );
 
-        Socket raw = new Socket();
+        // Obtener el proxy configurado para Redes.
+        Proxy proxy = ProxySettings.getProxy(
+                ctx,
+                ProxySettings.PROFILE_NETWORK,
+                "tcp",
+                host
+        );
+
+        if (proxy == null) {
+            proxy = Proxy.NO_PROXY;
+        }
+
+        Socket raw;
+
+        boolean usingSocks = false;
+
+        if (proxy.type() == Proxy.Type.DIRECT) {
+
+            raw = new Socket();
+
+            out.println("Conexión directa: sin proxy.");
+
+        } else if (proxy.type() == Proxy.Type.SOCKS) {
+
+            raw = new Socket(proxy);
+
+            usingSocks = true;
+
+            out.println(
+                    "Proxy SOCKS activo: "
+                            + proxy.address()
+            );
+
+        } else {
+
+            throw new IllegalArgumentException(
+                    "El proxy HTTP no admite conexiones Telnet TCP "
+                            + "directas. Seleccione SOCKS o Sin proxy."
+            );
+        }
 
         Socket socket = raw;
 
@@ -218,8 +230,13 @@ public class TelnetTool extends NetTool {
                 return;
             }
 
+            // SOCKS permite resolver el host desde el proxy.
+            InetSocketAddress destination = usingSocks
+                    ? InetSocketAddress.createUnresolved(host, port)
+                    : new InetSocketAddress(host, port);
+
             raw.connect(
-                    new InetSocketAddress(host, port),
+                    destination,
                     CONNECT_TIMEOUT
             );
 
@@ -280,7 +297,6 @@ public class TelnetTool extends NetTool {
             }
 
             InputStream input = socket.getInputStream();
-
             OutputStream output = socket.getOutputStream();
 
             TelnetParser parser = new TelnetParser(
@@ -295,18 +311,11 @@ public class TelnetTool extends NetTool {
             long end = System.currentTimeMillis()
                     + initialWait * 1000L;
 
-            read(
-                    input,
-                    end,
-                    out,
-                    parser
-            );
+            read(input, end, out, parser);
 
             if (!send.isEmpty() && !isCancelled(out)) {
 
-                out.println(
-                        "\n→ Enviado: " + send
-                );
+                out.println("\n→ Enviado: " + send);
 
                 output.write(sendBytes);
                 output.flush();
@@ -335,7 +344,6 @@ public class TelnetTool extends NetTool {
 
             // Cerrar también el socket original si se creó TLS.
             if (socket != raw) {
-
                 try {
                     raw.close();
                 } catch (Exception ignored) {
@@ -345,15 +353,11 @@ public class TelnetTool extends NetTool {
 
         if (!isCancelled(out)) {
 
-            out.println(
-                    "\n[Conexión cerrada]"
-            );
+            out.println("\n[Conexión cerrada]");
 
         } else {
 
-            out.println(
-                    "\n[Conexión cancelada]"
-            );
+            out.println("\n[Conexión cancelada]");
         }
     }
 
@@ -425,10 +429,7 @@ public class TelnetTool extends NetTool {
 
             total += length;
 
-            parser.process(
-                    buffer,
-                    length
-            );
+            parser.process(buffer, length);
         }
 
         parser.flush();
@@ -443,9 +444,6 @@ public class TelnetTool extends NetTool {
 
     /**
      * Procesador de comandos Telnet IAC.
-     *
-     * Conserva su estado entre lecturas para soportar
-     * comandos recibidos en varios bloques TCP.
      */
     private static class TelnetParser {
 
@@ -456,11 +454,9 @@ public class TelnetTool extends NetTool {
         private static final int SUBNEGOTIATION_IAC = 4;
 
         private int state = DATA;
-
         private int command;
 
         private final OutputStream output;
-
         private final Output result;
 
         private final ByteArrayOutputStream text =
@@ -470,7 +466,6 @@ public class TelnetTool extends NetTool {
                 OutputStream output,
                 Output result
         ) {
-
             this.output = output;
             this.result = result;
         }
@@ -507,13 +502,11 @@ public class TelnetTool extends NetTool {
                         if (value == 255) {
 
                             text.write(255);
-
                             state = DATA;
 
                         } else if (value >= 251 && value <= 254) {
 
                             command = value;
-
                             state = NEGOTIATION;
 
                         } else if (value == 250) {
@@ -529,11 +522,7 @@ public class TelnetTool extends NetTool {
 
                     case NEGOTIATION:
 
-                        respond(
-                                command,
-                                value
-                        );
-
+                        respond(command, value);
                         state = DATA;
 
                         break;
