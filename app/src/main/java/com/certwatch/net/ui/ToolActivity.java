@@ -1566,7 +1566,7 @@ public class ToolActivity extends AppCompatActivity {
 
         MaterialButton history = new MaterialButton(this);
         history.setText("Historial");
-        history.setIconResource(R.drawable.ic_events);
+        history.setIconResource(R.drawable.ic_event);
 
         history.setOnClickListener(v -> showBlacklistHistory());
 
