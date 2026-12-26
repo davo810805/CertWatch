@@ -1,8 +1,9 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
     <style name="Theme.CertWatch" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Configuración original: NO MODIFICADA -->
+        <!-- Configuración original -->
         <item name="colorPrimary">@color/brand</item>
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorPrimaryContainer">#D3E4FF</item>
@@ -23,6 +24,15 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightNavigationBar">false</item>
+
+        <!-- Fondo azul claro del menú de los tres puntos -->
+        <item name="actionOverflowMenuStyle">@style/Widget.CertWatch.OverflowMenu</item>
+    </style>
+
+    <!-- Menú emergente de la barra superior -->
+    <style name="Widget.CertWatch.OverflowMenu"
+        parent="Widget.AppCompat.PopupMenu.Overflow">
+        <item name="android:popupBackground">#D3E4FF</item>
     </style>
 
     <!-- Estilo original conservado -->
