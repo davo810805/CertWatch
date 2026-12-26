@@ -92,6 +92,10 @@ public class ServiceMonitorService extends Service {
      */
     public static void send(Context context, String action) {
 
+        if (context == null || action == null) {
+            return;
+        }
+
         Intent intent = new Intent(
                 context,
                 ServiceMonitorService.class
@@ -198,6 +202,10 @@ public class ServiceMonitorService extends Service {
             List<ServiceEntry> entries =
                     ServiceStore.load(getApplicationContext());
 
+            if (entries == null) {
+                entries = java.util.Collections.emptyList();
+            }
+
             for (ServiceEntry entry : entries) {
 
                 synchronized (stateLock) {
@@ -207,8 +215,16 @@ public class ServiceMonitorService extends Service {
                     }
                 }
 
+                if (entry == null) {
+                    continue;
+                }
+
                 ServiceProbe.Result result =
                         ServiceProbe.check(entry, 5000);
+
+                if (result == null) {
+                    continue;
+                }
 
                 synchronized (stateLock) {
 
@@ -440,14 +456,35 @@ public class ServiceMonitorService extends Service {
     @Override
     public void onDestroy() {
 
+        boolean wasRunning;
+
         synchronized (stateLock) {
+
+            wasRunning = running;
+
             running = false;
             generation++;
         }
 
         handler.removeCallbacks(cycle);
 
+        checking = false;
+
         executor.shutdownNow();
+
+        /*
+         * Si Android destruye el servicio mientras estaba funcionando,
+         * guardamos PAUSED para evitar dejar un RUNNING incorrecto.
+         *
+         * Si el usuario ya había pausado o detenido el servicio,
+         * respetamos el estado que guardó stopMonitoring().
+         */
+        if (wasRunning) {
+
+            ServiceStore.setState(this, "PAUSED");
+
+            sendUpdateBroadcast();
+        }
 
         super.onDestroy();
     }
