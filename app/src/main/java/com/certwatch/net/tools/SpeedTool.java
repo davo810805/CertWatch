@@ -8,7 +8,6 @@ import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 
-import com.certwatch.net.BuildConfig;
 import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 
@@ -466,7 +465,7 @@ public class SpeedTool extends NetTool {
 
                 connection.setRequestProperty(
                         "User-Agent",
-                        "CertWatch/" + BuildConfig.VERSION_NAME
+                        "CertWatch/2.0"
                 );
 
                 int response = connection.getResponseCode();
@@ -624,7 +623,7 @@ public class SpeedTool extends NetTool {
 
             connection.setRequestProperty(
                     "User-Agent",
-                    "CertWatch/" + BuildConfig.VERSION_NAME
+                    "CertWatch/2.0"
             );
 
             long lastReportTime = start;
