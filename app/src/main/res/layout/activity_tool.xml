@@ -1,3 +1,4 @@
+
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -42,8 +43,87 @@
 
     </LinearLayout>
 
-    <!-- Contenido desplazable -->
+    <!-- Panel de pruebas externas de velocidad -->
+    <LinearLayout
+        android:id="@+id/speedExternalPanel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSpeedBack"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:text="Volver a prueba CertWatch"
+            app:icon="@drawable/ic_back"
+            app:iconGravity="textStart" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/speedProviderButtons"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpeedFast"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_margin="3dp"
+                    android:text="FAST.com" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpeedOokla"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_margin="3dp"
+                    android:text="Speedtest" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpeedCloudflare"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_margin="3dp"
+                    android:text="Cloudflare" />
+
+            </LinearLayout>
+
+        </HorizontalScrollView>
+
+        <ProgressBar
+            android:id="@+id/speedWebProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:indeterminate="true"
+            android:visibility="gone" />
+
+        <WebView
+            android:id="@+id/speedWebView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+    </LinearLayout>
+
+    <!-- Contenido normal de las herramientas -->
     <ScrollView
+        android:id="@+id/mainScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -56,7 +136,7 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- Pestaña Correo / Relay -->
+            <!-- Pestaña Correo / Relay y herramientas generales -->
             <LinearLayout
                 android:id="@+id/panelMail"
                 android:layout_width="match_parent"
@@ -96,7 +176,6 @@
                     android:indeterminate="true"
                     android:visibility="gone" />
 
-                <!-- Botones centrados -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -131,7 +210,6 @@
 
                 </LinearLayout>
 
-                <!-- Título Resultados debajo de los botones -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
