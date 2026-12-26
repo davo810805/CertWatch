@@ -1,13 +1,19 @@
 
 package com.certwatch.net.core;
 
+import android.content.Context;
+
 import com.certwatch.net.Fmt;
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.data.SiteEntry;
 
+import java.io.InputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.IDN;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
@@ -52,6 +58,7 @@ public final class SslChecker {
     private SslChecker() {}
 
     public static void check(
+            Context context,
             SiteEntry s,
             int timeoutMs,
             int warnDays,
@@ -123,14 +130,15 @@ public final class SslChecker {
                     new SecureRandom()
             );
 
-            // Conexión TCP.
-            raw = new Socket();
-
-            raw.connect(
-                    new InetSocketAddress(host, s.port),
-                    timeout
+            // Conexión directa o a través del proxy configurado para Certificados.
+            Proxy proxy = ProxySettings.getProxy(
+                    context,
+                    ProxySettings.PROFILE_CERTS,
+                    "https",
+                    host
             );
 
+            raw = openSocket(host, s.port, timeout, proxy);
             raw.setSoTimeout(timeout);
 
             if (Thread.currentThread().isInterrupted()) return;
@@ -357,6 +365,102 @@ public final class SslChecker {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /**
+     * Abre el socket hacia el servidor, respetando el proxy del perfil Certificados.
+     * Para proxy HTTP crea un túnel CONNECT; para SOCKS utiliza el soporte del socket.
+     */
+    private static Socket openSocket(
+            String host,
+            int port,
+            int timeoutMs,
+            Proxy proxy
+    ) throws IOException {
+
+        if (proxy == null || proxy == Proxy.NO_PROXY
+                || proxy.type() == Proxy.Type.DIRECT) {
+            Socket direct = new Socket();
+            direct.connect(new InetSocketAddress(host, port), timeoutMs);
+            return direct;
+        }
+
+        if (proxy.type() == Proxy.Type.SOCKS) {
+            Socket socks = new Socket(proxy);
+            socks.connect(new InetSocketAddress(host, port), timeoutMs);
+            return socks;
+        }
+
+        if (proxy.type() == Proxy.Type.HTTP) {
+            Socket tunnel = new Socket();
+            boolean connected = false;
+            try {
+                tunnel.connect((InetSocketAddress) proxy.address(), timeoutMs);
+                tunnel.setSoTimeout(timeoutMs);
+
+                String target = host.indexOf(':') >= 0
+                        && !host.startsWith("[")
+                        ? "[" + host + "]" : host;
+
+                OutputStream output = tunnel.getOutputStream();
+                String request = "CONNECT " + target + ":" + port
+                        + " HTTP/1.1\r\n"
+                        + "Host: " + target + ":" + port + "\r\n"
+                        + "Proxy-Connection: Keep-Alive\r\n\r\n";
+                output.write(request.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                output.flush();
+
+                InputStream input = tunnel.getInputStream();
+                String statusLine = readProxyLine(input);
+                if (statusLine == null || !statusLine.matches("HTTP/1\\.[01] 200(?: .*)?")) {
+                    throw new IOException("El proxy rechazó el túnel CONNECT: "
+                            + (statusLine == null ? "sin respuesta" : statusLine));
+                }
+
+                String header;
+                while ((header = readProxyLine(input)) != null && !header.isEmpty()) {
+                    // Consumir las cabeceras de respuesta del proxy.
+                }
+
+                tunnel.setSoTimeout(timeoutMs);
+                connected = true;
+                return tunnel;
+
+            } finally {
+                if (!connected) {
+                    try {
+                        tunnel.close();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        }
+
+        throw new IOException("Tipo de proxy no compatible");
+    }
+
+    /** Lee una línea ASCII sin almacenar bytes posteriores al encabezado CONNECT. */
+    private static String readProxyLine(InputStream input) throws IOException {
+        StringBuilder line = new StringBuilder();
+        int value;
+        boolean sawCarriageReturn = false;
+
+        while ((value = input.read()) != -1) {
+            if (sawCarriageReturn) {
+                if (value == '\n') return line.toString();
+                line.append('\r');
+                sawCarriageReturn = false;
+            }
+
+            if (value == '\r') {
+                sawCarriageReturn = true;
+            } else {
+                line.append((char) (value & 0x7F));
+            }
+        }
+
+        if (sawCarriageReturn) line.append('\r');
+        return line.length() == 0 ? null : line.toString();
     }
 
     /**
