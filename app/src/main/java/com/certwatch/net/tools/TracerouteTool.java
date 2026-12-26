@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -19,16 +20,16 @@ import java.util.regex.Pattern;
 /**
  * Traceroute sin root mediante ping con TTL creciente.
  *
- * Ejecuta una prueba por salto y muestra los routers
- * que responden a los mensajes ICMP.
+ * Compatible con IPv4 e IPv6.
+ * Intenta ping -6 y utiliza ping6 como alternativa.
+ * Detecta routers intermedios, destino alcanzado y rutas
+ * que no pueden continuar.
  */
 public class TracerouteTool extends NetTool {
 
     private static final int PING_TIMEOUT_MS = 5000;
-
-    private static final int MAX_SILENT_HOPS = 8;
-
     private static final int DNS_TIMEOUT_MS = 1200;
+    private static final int DESTINATION_TIMEOUT_MS = 8000;
 
     private static final Pattern FROM_PATTERN =
             Pattern.compile(
@@ -37,8 +38,13 @@ public class TracerouteTool extends NetTool {
 
     private static final Pattern TIME_PATTERN =
             Pattern.compile(
-                    "time[=<]([0-9.]+)\\s*ms",
+                    "time[=<]([0-9]+(?:\\.[0-9]+)?)\\s*ms",
                     Pattern.CASE_INSENSITIVE
+            );
+
+    private static final Pattern ECHO_PATTERN =
+            Pattern.compile(
+                    "(?im)^\\s*\\d+\\s+bytes\\s+(?:from|desde)\\s+"
             );
 
     @Override
@@ -64,8 +70,9 @@ public class TracerouteTool extends NetTool {
     @Override
     public String help() {
         return "Muestra los routers por los que pasa el tráfico hasta el destino. "
-                + "Utiliza ping con TTL creciente. Los tiempos aproximados se "
-                + "marcan con ~. Algunos routers pueden no responder (* * *).";
+                + "Utiliza ping con TTL creciente, sin root. "
+                + "Los saltos que no responden aparecen como * * *. "
+                + "Admite IPv4 e IPv6 cuando Android permite ejecutar ping.";
     }
 
     @Override
@@ -123,11 +130,12 @@ public class TracerouteTool extends NetTool {
         );
 
         if (host == null || host.trim().isEmpty()) {
-
             throw new IllegalArgumentException(
                     "Ingrese un host o IP."
             );
         }
+
+        host = host.trim();
 
         int max = getInt(
                 in,
@@ -150,11 +158,11 @@ public class TracerouteTool extends NetTool {
             return;
         }
 
-        InetAddress dest;
+        InetAddress destination;
 
         try {
 
-            dest = InetAddress.getByName(host);
+            destination = resolveDestination(host);
 
         } catch (Exception e) {
 
@@ -162,41 +170,57 @@ public class TracerouteTool extends NetTool {
                 return;
             }
 
-            out.println(
+            throw new IllegalArgumentException(
                     "No se pudo resolver el destino: "
-                            + e.getMessage()
+                            + usefulMessage(e)
             );
-
-            return;
         }
 
         if (isCancelled(out)) {
             return;
         }
 
-        String ip = dest.getHostAddress();
+        String ip = destination.getHostAddress();
 
-        boolean ipv6 = dest instanceof Inet6Address;
-
-        String executable = ipv6
-                ? "ping6"
-                : "ping";
+        boolean ipv6 = destination instanceof Inet6Address;
 
         out.println(
                 "Traceroute a " + host
-                        + " (" + ip + "), máximo "
-                        + max + " saltos\n"
+                        + " (" + ip + ")"
+                        + ", máximo " + max + " saltos\n"
         );
+
+        out.println(
+                ipv6
+                        ? "Familia: IPv6"
+                        : "Familia: IPv4"
+        );
+
+        out.println(
+                "Método: ICMP mediante ping con TTL/Hop Limit creciente."
+        );
+
+        out.println(
+                "Nota: ICMP no utiliza el proxy configurado."
+        );
+
+        out.println("");
 
         if (ipv6) {
 
             out.println(
-                    "Destino IPv6: se utilizará ping6 con "
-                            + "límite de saltos creciente."
+                    "IPv6: se probará ping -6 y, si no está disponible, ping6."
             );
         }
 
-        int silent = 0;
+        /*
+         * Se conserva el comando que funcione.
+         * Así no se prueba la disponibilidad en cada salto.
+         */
+        String[] selectedCommand = new String[1];
+
+        boolean reached = false;
+        boolean unreachable = false;
 
         for (int ttl = 1; ttl <= max; ttl++) {
 
@@ -209,27 +233,17 @@ public class TracerouteTool extends NetTool {
                 return;
             }
 
-            String[] command = {
-                    executable,
-                    "-n",
-                    "-c", "1",
-                    "-W", "2",
-                    "-t", String.valueOf(ttl),
-                    ip
-            };
-
             long start = System.nanoTime();
 
-            int[] exitCode = new int[]{-1};
-
-            String result;
+            HopResult execution;
 
             try {
 
-                result = ProcUtil.exec(
-                        command,
-                        PING_TIMEOUT_MS,
-                        exitCode
+                execution = executeHop(
+                        ip,
+                        ttl,
+                        ipv6,
+                        selectedCommand
                 );
 
             } catch (Exception e) {
@@ -239,9 +253,13 @@ public class TracerouteTool extends NetTool {
                 }
 
                 out.println(
-                        "No se pudo ejecutar "
-                                + executable + ": "
-                                + e.getMessage()
+                        "\nNo se pudo ejecutar ping: "
+                                + usefulMessage(e)
+                );
+
+                out.println(
+                        "El sistema Android puede restringir "
+                                + "la ejecución de esta herramienta."
                 );
 
                 return;
@@ -254,68 +272,45 @@ public class TracerouteTool extends NetTool {
             long elapsed =
                     (System.nanoTime() - start) / 1_000_000L;
 
-            if (result == null) {
-                result = "";
-            }
+            String result = execution.output == null
+                    ? ""
+                    : execution.output.trim();
 
             String lower = result.toLowerCase(Locale.ROOT);
 
-            // Detectar errores de ejecución del comando.
-            if (exitCode[0] == 127
-                    || lower.contains("unknown option")
-                    || lower.contains("invalid option")
-                    || lower.contains("not found")
-                    || lower.contains("permission denied")
-                    || lower.contains("operation not permitted")
-                    || lower.contains("no such file")
-                    || lower.contains("usage: ping")) {
-
-                out.println(
-                        "El sistema no permite ejecutar "
-                                + executable
-                                + " con los parámetros necesarios."
-                );
-
-                if (!result.trim().isEmpty()) {
-                    out.println(result.trim());
-                }
-
-                return;
-            }
-
-            // Un timeout del comando no equivale a error de instalación.
-            if (exitCode[0] == -1
-                    && result.trim().isEmpty()) {
-
-                silent++;
+            /*
+             * Comprobar si el sistema impide el uso de ICMP.
+             */
+            if (isPermissionError(lower)) {
 
                 out.println(
                         String.format(
                                 Locale.ROOT,
-                                "%2d  * * *",
+                                "%2d  ICMP no permitido por Android",
                                 ttl
                         )
                 );
 
-                if (silent >= MAX_SILENT_HOPS) {
+                out.println(
+                        "No es posible continuar con este método "
+                                + "en las condiciones actuales."
+                );
 
-                    out.println(
-                            "\n" + MAX_SILENT_HOPS
-                                    + " saltos consecutivos sin respuesta. "
-                                    + "Se detiene el recorrido."
-                    );
-
-                    return;
-                }
-
-                continue;
+                return;
             }
 
+            /*
+             * Detectar respuestas del destino.
+             */
+            boolean echoReply =
+                    ECHO_PATTERN.matcher(result).find();
+
+            /*
+             * Detectar la dirección del router que responde
+             * con un mensaje ICMP intermedio.
+             */
             Matcher fromMatcher =
                     FROM_PATTERN.matcher(result);
-
-            Matcher timeMatcher =
-                    TIME_PATTERN.matcher(result);
 
             String hop = null;
 
@@ -323,21 +318,32 @@ public class TracerouteTool extends NetTool {
                 hop = fromMatcher.group(1);
             }
 
-            /*
-             * Si ping recibe respuesta del destino,
-             * utilizamos directamente su dirección.
-             */
-            boolean reached =
-                    lower.contains("bytes from")
-                            || lower.contains("bytes desde");
-
-            if (reached) {
+            if (echoReply) {
                 hop = ip;
             }
 
+            /*
+             * Detectar errores de ruta o destino inalcanzable.
+             */
+            boolean destinationUnreachable =
+                    isDestinationUnreachable(lower);
+
             if (hop == null) {
 
-                silent++;
+                if (destinationUnreachable) {
+
+                    out.println(
+                            String.format(
+                                    Locale.ROOT,
+                                    "%2d  ! Destino inalcanzable",
+                                    ttl
+                            )
+                    );
+
+                    unreachable = true;
+
+                    break;
+                }
 
                 out.println(
                         String.format(
@@ -347,21 +353,16 @@ public class TracerouteTool extends NetTool {
                         )
                 );
 
-                if (silent >= MAX_SILENT_HOPS) {
-
-                    out.println(
-                            "\n" + MAX_SILENT_HOPS
-                                    + " saltos consecutivos sin respuesta. "
-                                    + "Se detiene el recorrido."
-                    );
-
-                    return;
-                }
-
                 continue;
             }
 
-            silent = 0;
+            /*
+             * Obtener el tiempo informado por ping.
+             * No se presenta el tiempo total del comando
+             * como si fuera la latencia del router.
+             */
+            Matcher timeMatcher =
+                    TIME_PATTERN.matcher(result);
 
             String timeText;
 
@@ -371,9 +372,12 @@ public class TracerouteTool extends NetTool {
 
             } else {
 
-                timeText = "~" + elapsed + " ms";
+                timeText = "tiempo no informado";
             }
 
+            /*
+             * Resolver el nombre inverso solo si se solicitó.
+             */
             String name = "";
 
             if (resolve && !isCancelled(out)) {
@@ -392,34 +396,363 @@ public class TracerouteTool extends NetTool {
                 return;
             }
 
+            String status = destinationUnreachable
+                    ? "  ! Inalcanzable"
+                    : "";
+
             out.println(
                     String.format(
                             Locale.ROOT,
-                            "%2d  %s%s  %s",
+                            "%2d  %s%s  %s%s",
                             ttl,
                             hop,
                             name,
-                            timeText
+                            timeText,
+                            status
                     )
             );
 
-            if (reached) {
+            if (echoReply) {
+
+                reached = true;
 
                 out.println(
                         "\nDestino alcanzado en "
                                 + ttl + " saltos."
                 );
 
-                return;
+                break;
+            }
+
+            if (destinationUnreachable) {
+
+                unreachable = true;
+
+                out.println(
+                        "\nEl router informó que el destino "
+                                + "o la ruta no son alcanzables."
+                );
+
+                break;
             }
         }
 
-        if (!isCancelled(out)) {
+        if (isCancelled(out)) {
+            out.println("\nTraceroute cancelado.");
+            return;
+        }
+
+        if (reached) {
 
             out.println(
-                    "\nNo se alcanzó el destino en "
+                    "\nRecorrido finalizado correctamente."
+            );
+
+        } else if (unreachable) {
+
+            out.println(
+                    "\nRecorrido detenido por una respuesta "
+                            + "de destino inalcanzable."
+            );
+
+        } else {
+
+            out.println(
+                    "\nNo se alcanzó el destino dentro de "
                             + max + " saltos."
             );
+        }
+
+        out.println(
+                "\nLos saltos marcados con * no respondieron "
+                        + "al mensaje ICMP. Esto no significa "
+                        + "necesariamente que el router esté caído."
+        );
+    }
+
+    /**
+     * Ejecuta ping con un TTL determinado.
+     *
+     * IPv4:
+     * ping -n -c 1 -W 2 -t TTL IP
+     *
+     * IPv6:
+     * ping -6 -n -c 1 -W 2 -t TTL IP
+     *
+     * Alternativa IPv6:
+     * ping6 -n -c 1 -W 2 -t TTL IP
+     */
+    private static HopResult executeHop(
+            String ip,
+            int ttl,
+            boolean ipv6,
+            String[] selectedCommand
+    ) throws Exception {
+
+        if (selectedCommand[0] != null) {
+
+            return executeSelected(
+                    selectedCommand[0],
+                    ip,
+                    ttl
+            );
+        }
+
+        String[][] candidates;
+
+        if (ipv6) {
+
+            candidates = new String[][]{
+                    {"ping", "-6"},
+                    {"ping6"}
+            };
+
+        } else {
+
+            candidates = new String[][]{
+                    {"ping"}
+            };
+        }
+
+        Exception lastException = null;
+
+        String lastOutput = "";
+
+        for (String[] candidate : candidates) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException(
+                        "Operación interrumpida."
+                );
+            }
+
+            String executable = candidate[0];
+
+            try {
+
+                HopResult result = executeCommand(
+                        candidate,
+                        ip,
+                        ttl
+                );
+
+                if (isCommandUnavailable(
+                        result.output,
+                        result.exitCode
+                )) {
+
+                    lastOutput = result.output;
+
+                    continue;
+                }
+
+                selectedCommand[0] =
+                        candidate.length > 1
+                                ? candidate[0] + " -6"
+                                : candidate[0];
+
+                return result;
+
+            } catch (Exception e) {
+
+                lastException = e;
+            }
+        }
+
+        if (lastException != null) {
+
+            throw lastException;
+        }
+
+        throw new IllegalStateException(
+                "No se encontró un comando ping compatible. "
+                        + lastOutput
+        );
+    }
+
+    /**
+     * Ejecuta el comando seleccionado.
+     */
+    private static HopResult executeSelected(
+            String selected,
+            String ip,
+            int ttl
+    ) throws Exception {
+
+        String[] prefix;
+
+        if ("ping -6".equals(selected)) {
+
+            prefix = new String[]{
+                    "ping",
+                    "-6"
+            };
+
+        } else {
+
+            prefix = new String[]{
+                    selected
+            };
+        }
+
+        return executeCommand(
+                prefix,
+                ip,
+                ttl
+        );
+    }
+
+    /**
+     * Construye y ejecuta el comando sin utilizar shell.
+     */
+    private static HopResult executeCommand(
+            String[] prefix,
+            String ip,
+            int ttl
+    ) throws Exception {
+
+        String[] command = new String[
+                prefix.length + 7
+        ];
+
+        System.arraycopy(
+                prefix,
+                0,
+                command,
+                0,
+                prefix.length
+        );
+
+        int index = prefix.length;
+
+        command[index++] = "-n";
+        command[index++] = "-c";
+        command[index++] = "1";
+        command[index++] = "-W";
+        command[index++] = "2";
+        command[index++] = "-t";
+        command[index++] = String.valueOf(ttl);
+
+        /*
+         * Se añade la IP como último argumento.
+         */
+        String[] finalCommand = new String[
+                command.length + 1
+        ];
+
+        System.arraycopy(
+                command,
+                0,
+                finalCommand,
+                0,
+                command.length
+        );
+
+        finalCommand[finalCommand.length - 1] = ip;
+
+        int[] exitCode = new int[]{-1};
+
+        String output = ProcUtil.exec(
+                finalCommand,
+                PING_TIMEOUT_MS,
+                exitCode
+        );
+
+        return new HopResult(
+                output,
+                exitCode[0]
+        );
+    }
+
+    /**
+     * Detecta comandos inexistentes o parámetros no admitidos.
+     */
+    private static boolean isCommandUnavailable(
+            String output,
+            int exitCode
+    ) {
+
+        if (exitCode == 127) {
+            return true;
+        }
+
+        String lower = output == null
+                ? ""
+                : output.toLowerCase(Locale.ROOT);
+
+        return lower.contains("unknown option")
+                || lower.contains("invalid option")
+                || lower.contains("unrecognized option")
+                || lower.contains("not found")
+                || lower.contains("no such file")
+                || lower.contains("usage: ping")
+                || lower.contains("usage: ping6")
+                || lower.contains("inaccessible or not found")
+                || lower.contains("cannot execute");
+    }
+
+    /**
+     * Detecta restricciones de permisos del sistema.
+     */
+    private static boolean isPermissionError(String output) {
+
+        return output.contains("operation not permitted")
+                || output.contains("permission denied")
+                || output.contains("raw socket")
+                || output.contains("not permitted");
+    }
+
+    /**
+     * Detecta respuestas ICMP de destino inalcanzable.
+     */
+    private static boolean isDestinationUnreachable(
+            String output
+    ) {
+
+        return output.contains("destination net unreachable")
+                || output.contains("destination host unreachable")
+                || output.contains("destination port unreachable")
+                || output.contains("destination unreachable")
+                || output.contains("network is unreachable")
+                || output.contains("no route to host")
+                || output.contains("administratively prohibited")
+                || output.contains("red de destino inaccesible")
+                || output.contains("host de destino inaccesible")
+                || output.contains("destino inaccesible");
+    }
+
+    /**
+     * Resuelve el destino con tiempo máximo de espera.
+     */
+    private static InetAddress resolveDestination(
+            String host
+    ) throws Exception {
+
+        FutureTask<InetAddress> task =
+                new FutureTask<>(
+                        () -> InetAddress.getByName(host)
+                );
+
+        Thread thread = new Thread(
+                task,
+                "Traceroute-Destination-DNS"
+        );
+
+        thread.setDaemon(true);
+        thread.start();
+
+        try {
+
+            return task.get(
+                    DESTINATION_TIMEOUT_MS,
+                    TimeUnit.MILLISECONDS
+            );
+
+        } catch (Exception e) {
+
+            task.cancel(true);
+
+            throw e;
         }
     }
 
@@ -437,8 +770,7 @@ public class TracerouteTool extends NetTool {
      * Resuelve el nombre inverso de un salto.
      *
      * La consulta se ejecuta en un hilo daemon independiente
-     * y tiene un tiempo máximo de espera para no bloquear
-     * todo el recorrido.
+     * con tiempo máximo de espera.
      */
     private static String resolveName(String address) {
 
@@ -474,6 +806,45 @@ public class TracerouteTool extends NetTool {
             task.cancel(true);
 
             return null;
+        }
+    }
+
+    /**
+     * Obtiene un mensaje de error legible.
+     */
+    private static String usefulMessage(Throwable error) {
+
+        Throwable current = error;
+
+        while (current instanceof ExecutionException
+                && current.getCause() != null) {
+
+            current = current.getCause();
+        }
+
+        String message = current.getMessage();
+
+        if (message == null || message.trim().isEmpty()) {
+            return current.getClass().getSimpleName();
+        }
+
+        return message;
+    }
+
+    /**
+     * Resultado de la ejecución de un salto.
+     */
+    private static class HopResult {
+
+        final String output;
+        final int exitCode;
+
+        HopResult(
+                String output,
+                int exitCode
+        ) {
+            this.output = output;
+            this.exitCode = exitCode;
         }
     }
 }
