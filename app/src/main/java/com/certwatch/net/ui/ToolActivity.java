@@ -1,11 +1,13 @@
-
 package com.certwatch.net.ui;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.pdf.PdfDocument;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -36,6 +38,8 @@ import androidx.core.content.ContextCompat;
 import com.certwatch.net.R;
 import com.certwatch.net.core.Bg;
 import com.certwatch.net.tools.DnsblChecker;
+import com.certwatch.net.tools.DnsblHistoryStore;
+import com.certwatch.net.tools.DnsblReputation;
 import com.certwatch.net.tools.Field;
 import com.certwatch.net.tools.NetTool;
 import com.certwatch.net.tools.Output;
@@ -45,6 +49,8 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+
+import org.json.JSONException;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -61,12 +67,14 @@ import java.util.concurrent.RejectedExecutionException;
  *
  * Incluye:
  * - Herramientas generales.
- * - Pruebas externas de velocidad dentro de la aplicación.
+ * - Pruebas externas de velocidad.
  * - Pestañas Correo / Relay y Listas negras.
- * - Comprobaciones DNSBL en segundo plano.
+ * - Comprobaciones DNSBL.
+ * - Puntuación de reputación.
+ * - Historial local DNSBL.
+ * - Exportación TXT y PDF.
+ * - Alertas de detecciones.
  * - Indicadores visuales de estado.
- * - Copiar, compartir, exportar y limpiar resultados.
- * - Ventana de resultados completos.
  *
  * Compatible con Java 8 y Android API 24+.
  */
@@ -114,9 +122,12 @@ public class ToolActivity extends AppCompatActivity {
     private TextInputEditText blacklistResolver;
 
     private boolean blacklistRunning;
+
     private String blacklistReport = "";
 
     private String pendingExportContent = "";
+
+    private String pendingPdfContent = "";
 
     private volatile boolean cancelled;
     private volatile boolean uiDestroyed;
@@ -145,6 +156,10 @@ public class ToolActivity extends AppCompatActivity {
 
     private boolean speedPanelVisible;
 
+    // =========================================================
+    // SELECTORES DE ARCHIVOS
+    // =========================================================
+
     private final ActivityResultLauncher<String[]> permLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(),
@@ -155,6 +170,12 @@ public class ToolActivity extends AppCompatActivity {
             registerForActivityResult(
                     new ActivityResultContracts.CreateDocument("text/plain"),
                     this::writeExportFile
+            );
+
+    private final ActivityResultLauncher<String> pdfExportLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument("application/pdf"),
+                    this::writePdfFile
             );
 
     @Override
@@ -1452,16 +1473,20 @@ public class ToolActivity extends AppCompatActivity {
         return editText;
     }
 
+    // =========================================================
+    // BOTONES DNSBL
+    // =========================================================
+
     private void addBlacklistActionButtons() {
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER);
-        actions.setPadding(
+        LinearLayout firstRow = new LinearLayout(this);
+        firstRow.setOrientation(LinearLayout.HORIZONTAL);
+        firstRow.setGravity(Gravity.CENTER);
+        firstRow.setPadding(
                 0,
                 Ui.dp(this, 8),
                 0,
-                Ui.dp(this, 4)
+                Ui.dp(this, 3)
         );
 
         MaterialButton copy = new MaterialButton(this);
@@ -1502,7 +1527,7 @@ public class ToolActivity extends AppCompatActivity {
         });
 
         MaterialButton export = new MaterialButton(this);
-        export.setText("Exportar");
+        export.setText("Exportar TXT");
 
         export.setOnClickListener(v -> {
 
@@ -1522,12 +1547,56 @@ public class ToolActivity extends AppCompatActivity {
 
         clear.setOnClickListener(v -> clearBlacklistResults());
 
-        actions.addView(copy, createActionButtonParams());
-        actions.addView(share, createActionButtonParams());
-        actions.addView(export, createActionButtonParams());
-        actions.addView(clear, createActionButtonParams());
+        firstRow.addView(copy, createActionButtonParams());
+        firstRow.addView(share, createActionButtonParams());
+        firstRow.addView(export, createActionButtonParams());
+        firstRow.addView(clear, createActionButtonParams());
 
-        blacklistForm.addView(actions);
+        blacklistForm.addView(firstRow);
+
+        LinearLayout secondRow = new LinearLayout(this);
+        secondRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondRow.setGravity(Gravity.CENTER);
+        secondRow.setPadding(
+                0,
+                Ui.dp(this, 3),
+                0,
+                Ui.dp(this, 8)
+        );
+
+        MaterialButton history = new MaterialButton(this);
+        history.setText("Historial");
+        history.setIconResource(R.drawable.ic_events);
+
+        history.setOnClickListener(v -> showBlacklistHistory());
+
+        MaterialButton exportPdf = new MaterialButton(this);
+        exportPdf.setText("Exportar PDF");
+
+        exportPdf.setOnClickListener(v -> {
+
+            if (blacklistRunning) {
+                Ui.toast(this, "Espera a que termine la comprobación.");
+                return;
+            }
+
+            exportPdfReport(
+                    "CertWatch_Listas_Negras",
+                    blacklistReport
+            );
+        });
+
+        secondRow.addView(
+                history,
+                createActionButtonParams()
+        );
+
+        secondRow.addView(
+                exportPdf,
+                createActionButtonParams()
+        );
+
+        blacklistForm.addView(secondRow);
     }
 
     private LinearLayout.LayoutParams createActionButtonParams() {
@@ -1548,6 +1617,10 @@ public class ToolActivity extends AppCompatActivity {
 
         return params;
     }
+
+    // =========================================================
+    // LIMPIAR RESULTADOS DNSBL
+    // =========================================================
 
     private void clearBlacklistResults() {
 
@@ -1573,6 +1646,10 @@ public class ToolActivity extends AppCompatActivity {
 
         Ui.toast(this, "Resultados de listas negras limpiados");
     }
+
+    // =========================================================
+    // EJECUTAR COMPROBACIÓN DNSBL
+    // =========================================================
 
     private void runBlacklist() {
 
@@ -1722,25 +1799,54 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     // =========================================================
-    // PRESENTACIÓN VISUAL DNSBL
+    // RESULTADO DNSBL Y REPUTACIÓN
     // =========================================================
 
     private void showBlacklistResult(DnsblChecker.Result result) {
 
-        blacklistReport = result.toText();
+        DnsblReputation.Score score =
+                DnsblReputation.calculate(result);
+
+        blacklistReport =
+                result.toText()
+                        + "\n\n"
+                        + "========================================\n"
+                        + "REPUTACIÓN DNSBL\n"
+                        + "========================================\n\n"
+                        + score.toText();
 
         StringBuilder summary = new StringBuilder();
 
         summary.append(result.getSummary());
         summary.append("\n\n");
+
         summary.append("Direcciones comprobadas: ")
                 .append(result.addresses.size());
+
         summary.append("\nEn lista negra: ")
                 .append(result.listed);
+
         summary.append("\nNo en lista negra: ")
                 .append(result.notListed);
+
         summary.append("\nNo concluyente: ")
                 .append(result.inconclusive);
+
+        summary.append("\n\nREPUTACIÓN DNSBL: ");
+
+        if (score.isAvailable()) {
+            summary.append(score.value)
+                    .append("/100");
+        } else {
+            summary.append("Sin datos suficientes");
+        }
+
+        summary.append("\n")
+                .append(score.label);
+
+        if (score.partial) {
+            summary.append("\nEvaluación parcial");
+        }
 
         tvBlacklistSummary.setText(summary.toString());
 
@@ -1754,39 +1860,649 @@ public class ToolActivity extends AppCompatActivity {
                     BG_YELLOW
             );
 
+        } else {
+
+            addBlacklistLegend();
+
+            for (DnsblChecker.Entry entry : result.entries) {
+
+                if (entry.status == DnsblChecker.Status.LISTED) {
+
+                    addBlacklistEntry(
+                            "EN LISTA NEGRA",
+                            entry.ip,
+                            BG_RED
+                    );
+
+                } else if (entry.status == DnsblChecker.Status.NOT_LISTED) {
+
+                    addBlacklistEntry(
+                            "NO EN LISTA NEGRA",
+                            entry.ip,
+                            BG_GREEN
+                    );
+
+                } else {
+
+                    addBlacklistEntry(
+                            "NO CONCLUYENTE",
+                            entry.ip,
+                            BG_YELLOW
+                    );
+                }
+            }
+        }
+
+        // Guardar automáticamente el resultado en el historial.
+        try {
+
+            DnsblHistoryStore.save(
+                    getApplicationContext(),
+                    result
+            );
+
+        } catch (JSONException e) {
+
+            Ui.toast(
+                    this,
+                    "No se pudo guardar esta comprobación en el historial."
+            );
+        }
+
+        // Avisar cuando se detecta alguna dirección listada.
+        if (result.listed > 0) {
+            showBlacklistAlert(result, score);
+        }
+    }
+
+    // =========================================================
+    // ALERTA DE DETECCIÓN
+    // =========================================================
+
+    private void showBlacklistAlert(
+            DnsblChecker.Result result,
+            DnsblReputation.Score score
+    ) {
+
+        if (isFinishing() || isDestroyed()) {
             return;
         }
 
-        addBlacklistLegend();
+        String message =
+                "Se detectaron direcciones incluidas en listas negras.\n\n"
+                        + "Direcciones detectadas: "
+                        + result.listed
+                        + "\n\n"
+                        + "Reputación DNSBL: "
+                        + (score.isAvailable()
+                        ? score.value + "/100"
+                        : "Sin datos suficientes")
+                        + "\n\n"
+                        + "Revisa el informe completo para identificar "
+                        + "las direcciones y los proveedores que notificaron "
+                        + "las detecciones.";
 
-        for (DnsblChecker.Entry entry : result.entries) {
+        new AlertDialog.Builder(this)
+                .setTitle("⚠ Atención: detección DNSBL")
+                .setMessage(message)
+                .setPositiveButton("Ver informe", (dialog, which) ->
+                        showBlacklistReportDialog(blacklistReport)
+                )
+                .setNegativeButton("Cerrar", null)
+                .show();
+    }
 
-            if (entry.status == DnsblChecker.Status.LISTED) {
+    // =========================================================
+    // INFORME COMPLETO DNSBL
+    // =========================================================
 
-                addBlacklistEntry(
-                        "EN LISTA NEGRA",
-                        entry.ip,
-                        BG_RED
-                );
+    private void showBlacklistReportDialog(String report) {
 
-            } else if (entry.status == DnsblChecker.Status.NOT_LISTED) {
+        if (report == null || report.trim().isEmpty()) {
+            Ui.toast(this, "No hay informe disponible");
+            return;
+        }
 
-                addBlacklistEntry(
-                        "NO EN LISTA NEGRA",
-                        entry.ip,
-                        BG_GREEN
-                );
+        ScrollView dialogScroll = new ScrollView(this);
+        dialogScroll.setFillViewport(true);
 
-            } else {
+        TextView text = new TextView(this);
 
-                addBlacklistEntry(
-                        "NO CONCLUYENTE",
-                        entry.ip,
-                        BG_YELLOW
-                );
-            }
+        text.setText(report);
+        text.setTextSize(13);
+        text.setTextIsSelectable(true);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextColor(
+                MaterialColors.getColor(
+                        this,
+                        com.google.android.material.R.attr.colorOnSurface,
+                        Color.BLACK
+                )
+        );
+
+        text.setPadding(
+                Ui.dp(this, 14),
+                Ui.dp(this, 14),
+                Ui.dp(this, 14),
+                Ui.dp(this, 14)
+        );
+
+        dialogScroll.addView(text);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Informe DNSBL completo")
+                .setView(dialogScroll)
+                .setPositiveButton("Cerrar", null)
+                .setNeutralButton("Copiar", (d, which) ->
+                        Ui.copy(
+                                this,
+                                "Informe DNSBL",
+                                report
+                        )
+                )
+                .setNegativeButton("Exportar TXT", (d, which) ->
+                        exportReport(
+                                "CertWatch_Listas_Negras",
+                                report
+                        )
+                )
+                .create();
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+
+            int screenHeight = getResources()
+                    .getDisplayMetrics()
+                    .heightPixels;
+
+            dialog.getWindow().setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (screenHeight * 0.78f)
+            );
         }
     }
+
+    // =========================================================
+    // HISTORIAL DNSBL
+    // =========================================================
+
+    private void showBlacklistHistory() {
+
+        List<DnsblHistoryStore.HistoryEntry> entries =
+                DnsblHistoryStore.load(getApplicationContext());
+
+        if (entries == null || entries.isEmpty()) {
+
+            new AlertDialog.Builder(this)
+                    .setTitle("Historial DNSBL")
+                    .setMessage(
+                            "Todavía no hay comprobaciones guardadas.\n\n"
+                                    + "Las consultas realizadas se guardarán "
+                                    + "automáticamente en este dispositivo."
+                    )
+                    .setPositiveButton("Cerrar", null)
+                    .show();
+
+            return;
+        }
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(
+                Ui.dp(this, 8),
+                Ui.dp(this, 8),
+                Ui.dp(this, 8),
+                Ui.dp(this, 8)
+        );
+
+        scrollView.addView(container);
+
+        TextView information = new TextView(this);
+
+        information.setText(
+                "Comprobaciones guardadas: " + entries.size()
+                        + "\nSelecciona un registro para consultar su informe."
+        );
+
+        information.setTextSize(13);
+        information.setPadding(
+                Ui.dp(this, 8),
+                Ui.dp(this, 8),
+                Ui.dp(this, 8),
+                Ui.dp(this, 12)
+        );
+
+        container.addView(information);
+
+        for (DnsblHistoryStore.HistoryEntry entry : entries) {
+
+            MaterialButton item = new MaterialButton(this);
+
+            item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+
+            String target = entry.target == null
+                    ? "Destino desconocido"
+                    : entry.target;
+
+            item.setText(
+                    target
+                            + "\n"
+                            + entry.getDateText()
+                            + "\nReputación: "
+                            + entry.getScoreText()
+            );
+
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+
+            params.setMargins(
+                    Ui.dp(this, 2),
+                    Ui.dp(this, 4),
+                    Ui.dp(this, 2),
+                    Ui.dp(this, 4)
+            );
+
+            item.setLayoutParams(params);
+
+            item.setOnClickListener(v ->
+                    showBlacklistHistoryReport(entry)
+            );
+
+            container.addView(item);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Historial DNSBL")
+                .setView(scrollView)
+                .setPositiveButton("Cerrar", null)
+                .setNeutralButton("Borrar historial", null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+
+            dialog.getButton(
+                    AlertDialog.BUTTON_NEUTRAL
+            ).setOnClickListener(v -> {
+
+                new AlertDialog.Builder(this)
+                        .setTitle("Borrar historial")
+                        .setMessage(
+                                "¿Deseas borrar todas las comprobaciones "
+                                        + "guardadas?\n\n"
+                                        + "Esta acción no se puede deshacer."
+                        )
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Borrar", (confirm, which) -> {
+
+                            DnsblHistoryStore.clear(
+                                    getApplicationContext()
+                            );
+
+                            dialog.dismiss();
+
+                            Ui.toast(
+                                    this,
+                                    "Historial DNSBL eliminado"
+                            );
+                        })
+                        .show();
+            });
+        });
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+
+            int screenHeight = getResources()
+                    .getDisplayMetrics()
+                    .heightPixels;
+
+            dialog.getWindow().setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (screenHeight * 0.82f)
+            );
+        }
+    }
+
+    // =========================================================
+    // INFORME DE UN REGISTRO DEL HISTORIAL
+    // =========================================================
+
+    private void showBlacklistHistoryReport(
+            DnsblHistoryStore.HistoryEntry entry
+    ) {
+
+        if (entry == null) {
+            return;
+        }
+
+        String report = entry.report == null
+                ? "No hay contenido disponible para este registro."
+                : entry.report;
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+
+        TextView text = new TextView(this);
+
+        text.setText(report);
+        text.setTextSize(13);
+        text.setTextIsSelectable(true);
+        text.setTypeface(Typeface.MONOSPACE);
+
+        text.setPadding(
+                Ui.dp(this, 14),
+                Ui.dp(this, 14),
+                Ui.dp(this, 14),
+                Ui.dp(this, 14)
+        );
+
+        text.setTextColor(
+                MaterialColors.getColor(
+                        this,
+                        com.google.android.material.R.attr.colorOnSurface,
+                        Color.BLACK
+                )
+        );
+
+        scrollView.addView(text);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Informe histórico DNSBL")
+                .setView(scrollView)
+                .setPositiveButton("Cerrar", null)
+                .setNeutralButton("Copiar", (d, which) ->
+                        Ui.copy(
+                                this,
+                                "Informe histórico DNSBL",
+                                report
+                        )
+                )
+                .setNegativeButton("Exportar TXT", (d, which) ->
+                        exportReport(
+                                "CertWatch_DNSBL_Historico",
+                                report
+                        )
+                )
+                .create();
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+
+            int screenHeight = getResources()
+                    .getDisplayMetrics()
+                    .heightPixels;
+
+            dialog.getWindow().setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (screenHeight * 0.78f)
+            );
+        }
+    }
+
+    // =========================================================
+    // EXPORTAR INFORME PDF
+    // =========================================================
+
+    private void exportPdfReport(String title, String content) {
+
+        if (content == null || content.trim().isEmpty()) {
+            Ui.toast(this, "No hay contenido para exportar");
+            return;
+        }
+
+        pendingPdfContent = content;
+
+        String fileName = title == null
+                ? "CertWatch_Listas_Negras"
+                : title.trim();
+
+        fileName = fileName.replaceAll(
+                "[^a-zA-Z0-9_-]",
+                "_"
+        );
+
+        if (fileName.isEmpty()) {
+            fileName = "CertWatch";
+        }
+
+        try {
+
+            pdfExportLauncher.launch(
+                    fileName + "_Informe.pdf"
+            );
+
+        } catch (Exception e) {
+
+            pendingPdfContent = "";
+
+            Ui.toast(
+                    this,
+                    "No se pudo abrir el selector para guardar el PDF."
+            );
+        }
+    }
+
+    private void writePdfFile(Uri uri) {
+
+        if (uri == null) {
+            pendingPdfContent = "";
+            return;
+        }
+
+        if (pendingPdfContent == null ||
+                pendingPdfContent.trim().isEmpty()) {
+
+            Ui.toast(this, "No hay contenido para exportar");
+            return;
+        }
+
+        PdfDocument document = new PdfDocument();
+
+        try {
+
+            final int pageWidth = 595;
+            final int pageHeight = 842;
+
+            final int margin = 40;
+            final int contentWidth = pageWidth - (margin * 2);
+
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            paint.setColor(Color.BLACK);
+            paint.setTextSize(10);
+            paint.setTypeface(Typeface.MONOSPACE);
+
+            Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            titlePaint.setColor(Color.BLACK);
+            titlePaint.setTextSize(16);
+            titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
+
+            List<String> lines = wrapPdfText(
+                    pendingPdfContent,
+                    paint,
+                    contentWidth
+            );
+
+            int pageNumber = 1;
+
+            PdfDocument.Page page = null;
+            Canvas canvas = null;
+
+            int y = 0;
+
+            for (String line : lines) {
+
+                if (page == null ||
+                        y > pageHeight - margin) {
+
+                    if (page != null) {
+                        document.finishPage(page);
+                    }
+
+                    PdfDocument.PageInfo pageInfo =
+                            new PdfDocument.PageInfo.Builder(
+                                    pageWidth,
+                                    pageHeight,
+                                    pageNumber
+                            ).create();
+
+                    page = document.startPage(pageInfo);
+
+                    canvas = page.getCanvas();
+
+                    canvas.drawText(
+                            "CertWatch - Informe DNSBL",
+                            margin,
+                            margin,
+                            titlePaint
+                    );
+
+                    Paint pagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                    pagePaint.setColor(Color.GRAY);
+                    pagePaint.setTextSize(9);
+
+                    canvas.drawText(
+                            "Página " + pageNumber,
+                            pageWidth - margin - 60,
+                            pageHeight - 18,
+                            pagePaint
+                    );
+
+                    y = margin + 35;
+                    pageNumber++;
+                }
+
+                canvas.drawText(
+                        line,
+                        margin,
+                        y,
+                        paint
+                );
+
+                y += 15;
+            }
+
+            if (page != null) {
+                document.finishPage(page);
+            }
+
+            try (OutputStream outputStream =
+                         getContentResolver().openOutputStream(uri, "w")) {
+
+                if (outputStream == null) {
+                    throw new IllegalStateException(
+                            "No se pudo abrir el archivo PDF"
+                    );
+                }
+
+                document.writeTo(outputStream);
+                outputStream.flush();
+            }
+
+            Ui.toast(
+                    this,
+                    "Informe PDF guardado correctamente"
+            );
+
+        } catch (Exception e) {
+
+            Ui.toast(
+                    this,
+                    "Error al generar el PDF: "
+                            + (e.getMessage() == null
+                            ? "error de escritura"
+                            : e.getMessage())
+            );
+
+        } finally {
+
+            document.close();
+            pendingPdfContent = "";
+        }
+    }
+
+    /**
+     * Divide el texto en líneas que caben dentro de la página PDF.
+     */
+    private List<String> wrapPdfText(
+            String content,
+            Paint paint,
+            int maxWidth
+    ) {
+
+        List<String> result = new ArrayList<>();
+
+        if (content == null) {
+            return result;
+        }
+
+        String[] originalLines = content.split("\\n", -1);
+
+        for (String original : originalLines) {
+
+            if (original.isEmpty()) {
+                result.add("");
+                continue;
+            }
+
+            String remaining = original;
+
+            while (!remaining.isEmpty()) {
+
+                int length = remaining.length();
+
+                int fit = paint.breakText(
+                        remaining,
+                        true,
+                        maxWidth,
+                        null
+                );
+
+                if (fit <= 0) {
+                    fit = 1;
+                }
+
+                if (fit >= length) {
+                    result.add(remaining);
+                    break;
+                }
+
+                int breakAt = remaining.lastIndexOf(
+                        ' ',
+                        fit
+                );
+
+                if (breakAt <= 0) {
+                    breakAt = fit;
+                }
+
+                result.add(
+                        remaining.substring(0, breakAt)
+                );
+
+                remaining = remaining.substring(
+                        breakAt
+                ).trim();
+            }
+        }
+
+        return result;
+    }
+
+    // =========================================================
+    // PRESENTACIÓN VISUAL DNSBL
+    // =========================================================
 
     /**
      * Indicadores horizontales de los tres estados.
@@ -2131,6 +2847,10 @@ public class ToolActivity extends AppCompatActivity {
             );
         }
     }
+
+    // =========================================================
+    // DESTRUCCIÓN DE LA ACTIVIDAD
+    // =========================================================
 
     @Override
     protected void onDestroy() {
