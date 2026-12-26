@@ -1,9 +1,14 @@
 package com.certwatch.net.tools;
 
+import android.content.Context;
+
+import com.certwatch.net.ProxySettings;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
@@ -11,8 +16,17 @@ import java.nio.charset.StandardCharsets;
 final class Http {
     private Http() {}
 
-    static String get(String url, int timeoutMs) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+    /** Realiza la petición utilizando el proxy configurado en Redes. */
+    static String get(Context context, String url, int timeoutMs) throws IOException {
+        URL target = new URL(url);
+        Proxy proxy = ProxySettings.getProxy(
+                context,
+                ProxySettings.PROFILE_NETWORK,
+                target.getProtocol(),
+                target.getHost()
+        );
+
+        HttpURLConnection c = (HttpURLConnection) target.openConnection(proxy);
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
