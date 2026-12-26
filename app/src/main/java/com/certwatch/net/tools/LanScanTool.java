@@ -2,6 +2,9 @@
 package com.certwatch.net.tools;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 
 import com.certwatch.net.R;
 
@@ -31,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * También intenta obtener direcciones MAC cuando Android
  * permite consultar la tabla ARP.
  *
- * Escanear únicamente redes propias o con autorización.
+ * Escanear únicamente equipos propios o con autorización.
  */
 public class LanScanTool extends NetTool {
 
@@ -66,7 +69,7 @@ public class LanScanTool extends NetTool {
         return "Detecta los equipos activos de su red local. "
                 + "Déjelo vacío para usar la red WiFi actual o indique un rango "
                 + "(ej: 192.168.0.0/24). Máximo 1022 equipos. "
-                + "En Android 10+ la dirección MAC suele no estar disponible.";
+                + "En Android 10+ la dirección MAC puede no estar disponible.";
     }
 
     @Override
@@ -94,13 +97,66 @@ public class LanScanTool extends NetTool {
     }
 
     /**
-     * Detecta la interfaz IPv4 local más apropiada.
+     * Obtiene el nombre de la interfaz de la red activa.
      */
-    private static long[] detect() throws Exception {
+    private static String activeInterface(Context context) {
+
+        if (context == null) {
+            return "";
+        }
+
+        try {
+
+            ConnectivityManager cm =
+                    (ConnectivityManager) context.getSystemService(
+                            Context.CONNECTIVITY_SERVICE
+                    );
+
+            if (cm == null) {
+                return "";
+            }
+
+            Network network = cm.getActiveNetwork();
+
+            if (network == null) {
+                return "";
+            }
+
+            LinkProperties properties =
+                    cm.getLinkProperties(network);
+
+            if (properties == null) {
+                return "";
+            }
+
+            String name = properties.getInterfaceName();
+
+            return name == null ? "" : name.toLowerCase(Locale.ROOT);
+
+        } catch (RuntimeException e) {
+
+            return "";
+        }
+    }
+
+    /**
+     * Detecta la interfaz IPv4 local más apropiada.
+     *
+     * Prioridad:
+     * 1. WiFi.
+     * 2. Ethernet.
+     * 3. Interfaz de la red activa.
+     * 4. Otras interfaces locales.
+     *
+     * Evita priorizar interfaces VPN o túneles.
+     */
+    private static long[] detect(Context context) throws Exception {
 
         long bestIp = 0;
         int bestPrefix = 24;
         int bestScore = -1;
+
+        String activeName = activeInterface(context);
 
         List<NetworkInterface> interfaces =
                 Collections.list(
@@ -118,6 +174,38 @@ public class LanScanTool extends NetTool {
                     .getName()
                     .toLowerCase(Locale.ROOT);
 
+            // Evitar interfaces virtuales que no representan
+            // directamente la red LAN.
+            if (name.startsWith("tun")
+                    || name.startsWith("tap")
+                    || name.startsWith("ppp")
+                    || name.startsWith("dummy")
+                    || name.startsWith("lo")) {
+                continue;
+            }
+
+            int score;
+
+            if (name.startsWith("wlan")
+                    || name.startsWith("wifi")) {
+
+                score = 4;
+
+            } else if (name.startsWith("eth")
+                    || name.startsWith("en")) {
+
+                score = 3;
+
+            } else if (!activeName.isEmpty()
+                    && name.equals(activeName)) {
+
+                score = 2;
+
+            } else {
+
+                score = 1;
+            }
+
             for (InterfaceAddress interfaceAddress
                     : networkInterface.getInterfaceAddresses()) {
 
@@ -132,16 +220,6 @@ public class LanScanTool extends NetTool {
 
                 if (prefix < 0 || prefix > 32) {
                     continue;
-                }
-
-                int score;
-
-                if (name.startsWith("wlan")) {
-                    score = 3;
-                } else if (name.startsWith("eth")) {
-                    score = 2;
-                } else {
-                    score = 1;
                 }
 
                 if (score > bestScore) {
@@ -160,8 +238,9 @@ public class LanScanTool extends NetTool {
         if (bestScore < 0) {
 
             throw new IllegalStateException(
-                    "No se encontró una red local. "
-                            + "Conéctese a una red WiFi o indique un rango."
+                    "No se encontró una interfaz IPv4 local. "
+                            + "Conéctese a una red WiFi o Ethernet "
+                            + "o indique un rango manualmente."
             );
         }
 
@@ -194,7 +273,7 @@ public class LanScanTool extends NetTool {
 
         if (range == null || range.trim().isEmpty()) {
 
-            long[] detected = detect();
+            long[] detected = detect(ctx);
 
             ip = detected[0];
             own = detected[0];
@@ -559,8 +638,10 @@ public class LanScanTool extends NetTool {
         if (arp.isEmpty() && !cancelled) {
 
             out.println(
-                    "\nNota: Android no permite leer la tabla ARP "
-                            + "en esta versión, por eso no se muestran MAC."
+                    "\nNota: no fue posible obtener las direcciones MAC "
+                            + "de la tabla ARP. Esto puede depender de "
+                            + "la versión de Android, el fabricante "
+                            + "o los permisos disponibles."
             );
         }
 
