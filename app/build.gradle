@@ -15,6 +15,15 @@ android {
         versionName "2.0"
     }
 
+    // Evita el conflicto de archivos duplicados entre JSch y JSpecify.
+    packaging {
+        resources {
+            excludes += [
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            ]
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
