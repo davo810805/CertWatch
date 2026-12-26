@@ -2,6 +2,7 @@
 package com.certwatch.net.tools;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.TreeSet;
 
 /**
@@ -12,8 +13,6 @@ final class PortSpec {
 
     private static final int MIN_PORT = 1;
     private static final int MAX_PORT = 65535;
-
-    // Límite para evitar solicitudes accidentales excesivas.
     private static final int MAX_PORTS = 65535;
 
     private PortSpec() {
@@ -22,12 +21,13 @@ final class PortSpec {
     static int[] parse(String spec) {
 
         if (spec == null || spec.trim().isEmpty()) {
+
             throw new IllegalArgumentException(
                     "Indique los puertos (ej: 22,80,443 o 1-1024)."
             );
         }
 
-        String s = spec.trim().toLowerCase(java.util.Locale.ROOT);
+        String s = spec.trim().toLowerCase(Locale.ROOT);
 
         TreeSet<Integer> set = new TreeSet<>();
 
@@ -92,6 +92,7 @@ final class PortSpec {
                 check(end);
 
                 if (start > end) {
+
                     throw new IllegalArgumentException(
                             "El inicio del rango no puede ser mayor que el final: "
                                     + token
@@ -99,7 +100,10 @@ final class PortSpec {
                 }
 
                 for (int p = start; p <= end; p++) {
+
                     set.add(p);
+
+                    checkLimit(set);
                 }
 
             } else {
@@ -118,17 +122,15 @@ final class PortSpec {
                 }
 
                 check(port);
-                set.add(port);
-            }
 
-            if (set.size() > MAX_PORTS) {
-                throw new IllegalArgumentException(
-                        "Se ha superado el máximo de puertos permitido."
-                );
+                set.add(port);
+
+                checkLimit(set);
             }
         }
 
         if (set.isEmpty()) {
+
             throw new IllegalArgumentException(
                     "No se encontraron puertos válidos."
             );
@@ -154,14 +156,32 @@ final class PortSpec {
     ) {
 
         if (preset == null) {
+
             throw new IllegalStateException(
                     "La lista predefinida de puertos no está disponible."
             );
         }
 
         for (int port : preset) {
+
             check(port);
+
             set.add(port);
+
+            checkLimit(set);
+        }
+    }
+
+    /**
+     * Comprueba que no se supere el máximo permitido.
+     */
+    private static void checkLimit(TreeSet<Integer> set) {
+
+        if (set.size() > MAX_PORTS) {
+
+            throw new IllegalArgumentException(
+                    "Se ha superado el máximo de puertos permitido."
+            );
         }
     }
 
@@ -171,6 +191,7 @@ final class PortSpec {
     private static void check(int port) {
 
         if (port < MIN_PORT || port > MAX_PORT) {
+
             throw new IllegalArgumentException(
                     "Puerto fuera de rango (1-65535): " + port
             );
