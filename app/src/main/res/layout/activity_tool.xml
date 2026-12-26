@@ -128,7 +128,6 @@
                     app:icon="@drawable/ic_play"
                     app:iconGravity="textStart" />
 
-                <!-- Cuadrante independiente de otras pruebas de velocidad -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/speedOptionsCard"
                     android:layout_width="match_parent"
@@ -218,7 +217,8 @@
                     android:indeterminate="true"
                     android:visibility="gone" />
 
-                <!-- Botones de resultados: dos por fila -->
+                <!-- Botones generales de resultados: dos por fila -->
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -236,13 +236,15 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="5dp"
+                            android:minHeight="48dp"
                             android:text="Copiar"
                             android:textColor="?attr/colorOnPrimary"
                             app:backgroundTint="?attr/colorPrimary"
                             app:icon="@drawable/ic_copy"
                             app:iconGravity="textStart"
-                            app:iconTint="?attr/colorOnPrimary" />
+                            app:iconTint="?attr/colorOnPrimary"
+                            app:rippleColor="?attr/colorSecondary" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnShare"
@@ -250,17 +252,20 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginStart="4dp"
+                            android:layout_marginStart="5dp"
+                            android:minHeight="48dp"
                             android:text="Compartir"
                             android:textColor="?attr/colorOnPrimary"
                             app:backgroundTint="?attr/colorPrimary"
-                            app:iconTint="?attr/colorOnPrimary" />
+                            app:iconTint="?attr/colorOnPrimary"
+                            app:rippleColor="?attr/colorSecondary" />
 
                     </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton
@@ -269,11 +274,13 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="5dp"
+                            android:minHeight="48dp"
                             android:text="Exportar"
                             android:textColor="?attr/colorOnPrimary"
                             app:backgroundTint="?attr/colorPrimary"
-                            app:iconTint="?attr/colorOnPrimary" />
+                            app:iconTint="?attr/colorOnPrimary"
+                            app:rippleColor="?attr/colorSecondary" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnClear"
@@ -281,11 +288,13 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginStart="4dp"
+                            android:layout_marginStart="5dp"
+                            android:minHeight="48dp"
                             android:text="Limpiar"
                             android:textColor="?attr/colorOnPrimary"
                             app:backgroundTint="?attr/colorPrimary"
-                            app:iconTint="?attr/colorOnPrimary" />
+                            app:iconTint="?attr/colorOnPrimary"
+                            app:rippleColor="?attr/colorSecondary" />
 
                     </LinearLayout>
 
