@@ -7,13 +7,22 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -52,6 +61,7 @@ import java.util.concurrent.RejectedExecutionException;
  *
  * Incluye:
  * - Herramientas generales.
+ * - Pruebas externas de velocidad dentro de la aplicación.
  * - Pestañas Correo / Relay y Listas negras.
  * - Comprobaciones DNSBL en segundo plano.
  * - Indicadores visuales de estado.
@@ -69,6 +79,15 @@ public class ToolActivity extends AppCompatActivity {
     private static final int BG_RED = 0xFFFFE0E0;
     private static final int BG_GREEN = 0xFFE0F2E4;
     private static final int BG_YELLOW = 0xFFFFF2CC;
+
+    private static final String URL_FAST =
+            "https://fast.com/";
+
+    private static final String URL_OOKLA =
+            "https://www.speedtest.net/";
+
+    private static final String URL_CLOUDFLARE =
+            "https://speed.cloudflare.com/";
 
     private NetTool tool;
 
@@ -112,6 +131,20 @@ public class ToolActivity extends AppCompatActivity {
 
     private final Runnable flushRunnable = this::flush;
 
+    // =========================================================
+    // PRUEBAS EXTERNAS DE VELOCIDAD
+    // =========================================================
+
+    private View mainScroll;
+    private View speedExternalPanel;
+    private WebView speedWebView;
+    private ProgressBar speedWebProgress;
+    private MaterialToolbar toolbar;
+
+    private String originalToolbarTitle = "CertWatch";
+
+    private boolean speedPanelVisible;
+
     private final ActivityResultLauncher<String[]> permLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(),
@@ -139,10 +172,11 @@ public class ToolActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_tool);
 
-        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar = findViewById(R.id.toolbar);
 
         if (toolbar != null) {
             toolbar.setTitle(tool.title());
+            originalToolbarTitle = tool.title();
             toolbar.setNavigationIcon(R.drawable.ic_back);
             toolbar.setNavigationOnClickListener(v -> finish());
         }
@@ -153,11 +187,20 @@ public class ToolActivity extends AppCompatActivity {
         if (isEmailRelayTool()) {
             initializeBlacklist();
         }
+
+        if (isSpeedTool()) {
+            initializeSpeedExternalPanel();
+        }
     }
 
     private boolean isEmailRelayTool() {
         return tool != null
                 && "emailrelay".equalsIgnoreCase(tool.id());
+    }
+
+    private boolean isSpeedTool() {
+        return tool != null
+                && "speed".equalsIgnoreCase(tool.id());
     }
 
     // =========================================================
@@ -275,6 +318,10 @@ public class ToolActivity extends AppCompatActivity {
                     }
                 }
             }
+
+            if (isSpeedTool()) {
+                addSpeedExternalButton(form);
+            }
         }
 
         if (btnRun != null) {
@@ -318,6 +365,30 @@ public class ToolActivity extends AppCompatActivity {
         if (clear != null) {
             clear.setOnClickListener(v -> clearGenericResults());
         }
+    }
+
+    private void addSpeedExternalButton(LinearLayout form) {
+
+        MaterialButton button = new MaterialButton(this);
+
+        button.setText("Otras pruebas de velocidad");
+
+        button.setIconResource(R.drawable.ic_play);
+        button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        params.topMargin = Ui.dp(this, 10);
+
+        button.setLayoutParams(params);
+
+        button.setOnClickListener(v -> showSpeedExternalPanel());
+
+        form.addView(button);
     }
 
     private View buildField(Field field) {
@@ -760,6 +831,255 @@ public class ToolActivity extends AppCompatActivity {
                 }
             });
         }
+    }
+
+    // =========================================================
+    // PRUEBAS EXTERNAS DE VELOCIDAD
+    // =========================================================
+
+    private void initializeSpeedExternalPanel() {
+
+        mainScroll = findViewById(R.id.mainScroll);
+        speedExternalPanel = findViewById(R.id.speedExternalPanel);
+        speedWebView = findViewById(R.id.speedWebView);
+        speedWebProgress = findViewById(R.id.speedWebProgress);
+
+        if (mainScroll == null
+                || speedExternalPanel == null
+                || speedWebView == null
+                || speedWebProgress == null) {
+
+            Ui.toast(
+                    this,
+                    "No se encontró el panel de pruebas externas."
+            );
+
+            return;
+        }
+
+        View back = findViewById(R.id.btnSpeedBack);
+        View fast = findViewById(R.id.btnSpeedFast);
+        View ookla = findViewById(R.id.btnSpeedOokla);
+        View cloudflare = findViewById(R.id.btnSpeedCloudflare);
+
+        if (back != null) {
+            back.setOnClickListener(v -> closeSpeedExternalPanel());
+        }
+
+        if (fast != null) {
+            fast.setOnClickListener(v ->
+                    loadSpeedProvider("FAST.com", URL_FAST)
+            );
+        }
+
+        if (ookla != null) {
+            ookla.setOnClickListener(v ->
+                    loadSpeedProvider("Speedtest de Ookla", URL_OOKLA)
+            );
+        }
+
+        if (cloudflare != null) {
+            cloudflare.setOnClickListener(v ->
+                    loadSpeedProvider("Cloudflare", URL_CLOUDFLARE)
+            );
+        }
+
+        configureSpeedWebView();
+
+        speedExternalPanel.setVisibility(View.GONE);
+        speedPanelVisible = false;
+    }
+
+    private void configureSpeedWebView() {
+
+        if (speedWebView == null) {
+            return;
+        }
+
+        WebSettings settings = speedWebView.getSettings();
+
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setLoadsImagesAutomatically(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        );
+
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(speedWebView, true);
+
+        speedWebView.setWebChromeClient(new WebChromeClient() {
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+
+                if (speedWebProgress == null) {
+                    return;
+                }
+
+                speedWebProgress.setProgress(newProgress);
+
+                speedWebProgress.setVisibility(
+                        newProgress >= 100
+                                ? View.GONE
+                                : View.VISIBLE
+                );
+            }
+        });
+
+        speedWebView.setWebViewClient(new WebViewClient() {
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view,
+                    WebResourceRequest request
+            ) {
+
+                if (request == null || request.getUrl() == null) {
+                    return true;
+                }
+
+                return !isAllowedWebUrl(
+                        request.getUrl().toString()
+                );
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view,
+                    String url
+            ) {
+                return !isAllowedWebUrl(url);
+            }
+
+            @Override
+            public void onReceivedSslError(
+                    WebView view,
+                    SslErrorHandler handler,
+                    SslError error
+            ) {
+                // Nunca ignorar errores de certificados.
+                handler.cancel();
+
+                Ui.toast(
+                        ToolActivity.this,
+                        "La página presentó un error de certificado."
+                );
+            }
+        });
+    }
+
+    private boolean isAllowedWebUrl(String url) {
+
+        if (url == null) {
+            return false;
+        }
+
+        Uri uri = Uri.parse(url);
+
+        String scheme = uri.getScheme();
+
+        return "https".equalsIgnoreCase(scheme)
+                || "http".equalsIgnoreCase(scheme);
+    }
+
+    private void showSpeedExternalPanel() {
+
+        if (!isSpeedTool()
+                || speedExternalPanel == null
+                || mainScroll == null) {
+            return;
+        }
+
+        mainScroll.setVisibility(View.GONE);
+        speedExternalPanel.setVisibility(View.VISIBLE);
+
+        speedPanelVisible = true;
+
+        if (toolbar != null) {
+            toolbar.setTitle("Pruebas externas de velocidad");
+        }
+
+        if (speedWebView != null) {
+            speedWebView.loadUrl("about:blank");
+        }
+
+        if (speedWebProgress != null) {
+            speedWebProgress.setVisibility(View.GONE);
+        }
+    }
+
+    private void loadSpeedProvider(String name, String url) {
+
+        if (!speedPanelVisible || speedWebView == null) {
+            return;
+        }
+
+        if (!isAllowedWebUrl(url)) {
+            Ui.toast(this, "Dirección web no permitida.");
+            return;
+        }
+
+        if (toolbar != null) {
+            toolbar.setTitle(name);
+        }
+
+        if (speedWebProgress != null) {
+            speedWebProgress.setProgress(0);
+            speedWebProgress.setVisibility(View.VISIBLE);
+        }
+
+        speedWebView.loadUrl(url);
+    }
+
+    private void closeSpeedExternalPanel() {
+
+        if (speedExternalPanel != null) {
+            speedExternalPanel.setVisibility(View.GONE);
+        }
+
+        if (mainScroll != null) {
+            mainScroll.setVisibility(View.VISIBLE);
+        }
+
+        speedPanelVisible = false;
+
+        if (toolbar != null) {
+            toolbar.setTitle(originalToolbarTitle);
+        }
+
+        if (speedWebProgress != null) {
+            speedWebProgress.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+
+        if (speedPanelVisible) {
+
+            if (speedWebView != null &&
+                    speedWebView.canGoBack()) {
+
+                speedWebView.goBack();
+
+            } else {
+
+                closeSpeedExternalPanel();
+            }
+
+            return;
+        }
+
+        super.onBackPressed();
     }
 
     // =========================================================
@@ -1654,6 +1974,25 @@ public class ToolActivity extends AppCompatActivity {
         synchronized (pending) {
             pending.setLength(0);
             flushScheduled = false;
+        }
+
+        if (speedWebView != null) {
+
+            speedWebView.stopLoading();
+            speedWebView.loadUrl("about:blank");
+            speedWebView.setWebChromeClient(null);
+            speedWebView.setWebViewClient(null);
+
+            ViewGroup parent = (ViewGroup) speedWebView.getParent();
+
+            if (parent != null) {
+                parent.removeView(speedWebView);
+            }
+
+            speedWebView.removeAllViews();
+            speedWebView.destroy();
+
+            speedWebView = null;
         }
 
         super.onDestroy();
