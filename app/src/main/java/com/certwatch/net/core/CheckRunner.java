@@ -183,6 +183,27 @@ public final class CheckRunner {
                             return;
                         }
 
+                        /*
+                         * Si cambia la huella SHA-256 de un certificado
+                         * que ya conocíamos, consideramos que hay una
+                         * renovación o sustitución.
+                         *
+                         * Reiniciamos los hitos para el nuevo certificado.
+                         */
+                        if (ssl
+                                && s.hasCert
+                                && prevFingerprint != null
+                                && !prevFingerprint.trim().isEmpty()
+                                && s.certFingerprint != null
+                                && !s.certFingerprint.trim().isEmpty()
+                                && !same(
+                                        s.certFingerprint,
+                                        prevFingerprint
+                                )) {
+
+                            s.lastMilestoneNotified = 0;
+                        }
+
                         // Guardar los resultados.
                         SiteStore.applyResult(app, s);
 
@@ -378,6 +399,9 @@ public final class CheckRunner {
 
     /**
      * Envía una notificación de estado o de vencimiento.
+     *
+     * Los hitos de 15, 3 y 1 día tienen un control independiente
+     * del límite de 24 horas de las notificaciones generales.
      */
     private static boolean maybeNotify(
             Context c,
@@ -391,18 +415,14 @@ public final class CheckRunner {
 
         long now = System.currentTimeMillis();
 
-        // Evitar notificaciones repetidas dentro de 24 horas.
-        if (now - s.lastNotify < RENOTIFY_MS) {
-            return false;
-        }
-
         /*
-         * Los hitos tienen prioridad sobre la alerta genérica
-         * de certificado próximo a vencer.
+         * Primero comprobamos los hitos.
+         * No dependen del temporizador general de 24 horas.
          */
         if (s.hasCert
                 && s.notAfter > 0
-                && isMilestone(s.daysLeft)) {
+                && isMilestone(s.daysLeft)
+                && s.lastMilestoneNotified != s.daysLeft) {
 
             Notifier.alertMilestone(
                     c,
@@ -410,9 +430,20 @@ public final class CheckRunner {
                     s.daysLeft
             );
 
+            // Guardar qué hito ya fue notificado.
+            s.lastMilestoneNotified = s.daysLeft;
+
+            // Evitar una segunda alerta general inmediatamente después.
             s.lastNotify = now;
 
             return true;
+        }
+
+        /*
+         * Las notificaciones generales mantienen su límite de 24 horas.
+         */
+        if (now - s.lastNotify < RENOTIFY_MS) {
+            return false;
         }
 
         // Alertas habituales del certificado.
