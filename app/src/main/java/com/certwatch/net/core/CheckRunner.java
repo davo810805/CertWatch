@@ -2,6 +2,8 @@
 package com.certwatch.net.core;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.certwatch.net.Fmt;
 import com.certwatch.net.Prefs;
@@ -23,6 +25,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class CheckRunner {
 
     private static final long RENOTIFY_MS = 24L * 60 * 60 * 1000;
+
+    private static final Handler MAIN_HANDLER =
+            new Handler(Looper.getMainLooper());
 
     private CheckRunner() {
     }
@@ -184,10 +189,6 @@ public final class CheckRunner {
                         if (ssl && notify
                                 && !Thread.currentThread().isInterrupted()) {
 
-                            /*
-                             * Si se envía una notificación, se actualiza
-                             * lastNotify y se vuelve a guardar el sitio.
-                             */
                             boolean notificationSent =
                                     maybeNotify(app, s, prevStatus);
 
@@ -198,7 +199,6 @@ public final class CheckRunner {
 
                     } catch (Exception e) {
 
-                        // Si la tarea fue interrumpida, conserva el estado.
                         if (Thread.currentThread().isInterrupted()) {
                             Thread.currentThread().interrupt();
                         }
@@ -281,19 +281,24 @@ public final class CheckRunner {
         }
     }
 
+    /**
+     * Envía siempre las actualizaciones de progreso al hilo principal.
+     */
     private static void reportProgress(
-            Progress p,
-            int done,
-            int total
+            final Progress p,
+            final int done,
+            final int total
     ) {
 
         if (p == null) return;
 
-        try {
-            p.onProgress(done, total);
-        } catch (RuntimeException ignored) {
-            // Un error visual no debe detener las verificaciones.
-        }
+        MAIN_HANDLER.post(() -> {
+            try {
+                p.onProgress(done, total);
+            } catch (RuntimeException ignored) {
+                // Un error visual no debe detener las verificaciones.
+            }
+        });
     }
 
     private static boolean isAlert(String status) {
