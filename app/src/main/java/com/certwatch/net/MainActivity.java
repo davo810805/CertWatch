@@ -37,7 +37,8 @@ import com.google.android.material.appbar.MaterialToolbar;
 /** Navegación principal y menú de información de CertWatch. */
 public class MainActivity extends AppCompatActivity {
 
-    private static final String KEY_SELECTED_ITEM = "selected_navigation_item";
+    private static final String KEY_SELECTED_ITEM =
+            "selected_navigation_item";
 
     private static final int MENU_HELP = 1001;
     private static final int MENU_AUTHOR = 1002;
@@ -96,7 +97,8 @@ public class MainActivity extends AppCompatActivity {
         buildNavigation();
 
         selected = savedInstanceState != null
-                ? savedInstanceState.getInt(KEY_SELECTED_ITEM, R.id.nav_monitor)
+                ? savedInstanceState.getInt(
+                        KEY_SELECTED_ITEM, R.id.nav_monitor)
                 : R.id.nav_monitor;
 
         selectTab(selected);
@@ -105,57 +107,57 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Configura el menú de tres puntos de la barra superior.
+     * Utiliza los iconos propios de CertWatch.
      */
     private void configureToolbarMenu() {
 
         toolbar.getMenu().clear();
 
         // Mostrar iconos en el menú de desbordamiento.
-        if (toolbar.getMenu() instanceof androidx.appcompat.view.menu.MenuBuilder) {
-            ((androidx.appcompat.view.menu.MenuBuilder) toolbar.getMenu())
+        if (toolbar.getMenu() instanceof
+                androidx.appcompat.view.menu.MenuBuilder) {
+
+            ((androidx.appcompat.view.menu.MenuBuilder)
+                    toolbar.getMenu())
                     .setOptionalIconsVisible(true);
         }
 
-        toolbar.getMenu().add(
-                0,
-                MENU_HELP,
-                0,
-                "Ayuda"
-        ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        // Ayuda.
+        toolbar.getMenu()
+                .add(0, MENU_HELP, 0, "Ayuda")
+                .setIcon(R.drawable.ic_help)
+                .setShowAsAction(
+                        MenuItem.SHOW_AS_ACTION_NEVER);
 
-        toolbar.getMenu().add(
-                0,
-                MENU_AUTHOR,
-                1,
-                "Autor"
-        ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        // Autor.
+        toolbar.getMenu()
+                .add(0, MENU_AUTHOR, 1, "Autor")
+                .setIcon(R.drawable.ic_author)
+                .setShowAsAction(
+                        MenuItem.SHOW_AS_ACTION_NEVER);
 
-        toolbar.getMenu().add(
-                0,
-                MENU_ABOUT,
-                2,
-                "Acerca de / Versión"
-        ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        // Acerca de y versión.
+        toolbar.getMenu()
+                .add(0, MENU_ABOUT, 2, "Acerca de / Versión")
+                .setIcon(R.drawable.ic_about)
+                .setShowAsAction(
+                        MenuItem.SHOW_AS_ACTION_NEVER);
 
-        toolbar.getMenu().findItem(MENU_HELP)
-                .setIcon(android.R.drawable.ic_menu_help);
-
-        toolbar.getMenu().findItem(MENU_AUTHOR)
-                .setIcon(android.R.drawable.ic_menu_myplaces);
-
-        toolbar.getMenu().findItem(MENU_ABOUT)
-                .setIcon(android.R.drawable.ic_menu_info_details);
-
-        toolbar.getMenu().add(0, MENU_EXIT, 3, "Salir")
-                .setIcon(android.R.drawable.ic_menu_close_clear_cancel)
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        // Salir.
+        toolbar.getMenu()
+                .add(0, MENU_EXIT, 3, "Salir")
+                .setIcon(R.drawable.ic_exit)
+                .setShowAsAction(
+                        MenuItem.SHOW_AS_ACTION_NEVER);
 
         toolbar.setOnMenuItemClickListener(item -> {
 
             int id = item.getItemId();
 
             if (id == MENU_HELP) {
-                startActivity(new Intent(MainActivity.this, HelpActivity.class));
+                startActivity(new Intent(
+                        MainActivity.this,
+                        HelpActivity.class));
                 return true;
             }
 
@@ -172,9 +174,11 @@ public class MainActivity extends AppCompatActivity {
             if (id == MENU_EXIT) {
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Salir de CertWatch")
-                        .setMessage("¿Deseas cerrar la aplicación?")
+                        .setMessage(
+                                "¿Deseas cerrar la aplicación?")
                         .setNegativeButton("Cancelar", null)
-                        .setPositiveButton("Salir", (dialog, which) -> finishAffinity())
+                        .setPositiveButton("Salir",
+                                (dialog, which) -> finishAffinity())
                         .show();
                 return true;
             }
@@ -206,7 +210,8 @@ public class MainActivity extends AppCompatActivity {
             icon.setImageResource(ICONS[i]);
 
             LinearLayout.LayoutParams ip =
-                    new LinearLayout.LayoutParams(dp(23), dp(23));
+                    new LinearLayout.LayoutParams(
+                            dp(23), dp(23));
 
             item.addView(icon, ip);
 
@@ -263,7 +268,8 @@ public class MainActivity extends AppCompatActivity {
         }
 
         toolbar.setTitle(
-                getString(R.string.app_name) + " · " + TITLES[index]
+                getString(R.string.app_name)
+                        + " · " + TITLES[index]
         );
 
         for (int i = 0; i < nav.getChildCount(); i++) {
@@ -279,7 +285,8 @@ public class MainActivity extends AppCompatActivity {
             );
 
             Drawable d = DrawableCompat.wrap(
-                    ((ImageView) parts[0]).getDrawable().mutate()
+                    ((ImageView) parts[0])
+                            .getDrawable().mutate()
             );
 
             DrawableCompat.setTint(d, color);
