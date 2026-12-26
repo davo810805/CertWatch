@@ -210,7 +210,7 @@ public class PingTool extends NetTool {
      * o el sistema no permite ejecutarlo.
      *
      * Devuelve true cuando se ejecutó una prueba ICMP,
-     * incluso si no hubo respuestas.
+     * incluso si no hubo respuestas o se agotó el tiempo.
      */
     private boolean runIcmp(
             InetAddress address,
@@ -326,10 +326,12 @@ public class PingTool extends NetTool {
                 if (elapsedMs >= timeoutMs) {
 
                     out.println(
-                            "Tiempo máximo de ejecución ICMP alcanzado."
+                            "Tiempo máximo de ejecución ICMP alcanzado. "
+                                    + "No se iniciará la prueba TCP porque "
+                                    + "el comando ICMP sí llegó a ejecutarse."
                     );
 
-                    return false;
+                    return true;
                 }
 
                 Thread.sleep(100);
@@ -412,7 +414,6 @@ public class PingTool extends NetTool {
 
             if (process != null) {
 
-                // Solicitar la terminación del proceso externo.
                 process.destroy();
 
                 try {
@@ -430,7 +431,6 @@ public class PingTool extends NetTool {
                 } catch (IOException ignored) {
                 }
 
-                // Segundo intento de terminación si continúa activo.
                 try {
                     process.exitValue();
 
