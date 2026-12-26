@@ -1,3 +1,4 @@
+
 package com.certwatch.net.data;
 
 import android.content.ContentResolver;
@@ -17,21 +18,21 @@ import java.nio.charset.StandardCharsets;
 public final class ServiceBackup {
 
     private static final String FORMAT = "CertWatchServices";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
+    private static final int MIN_VERSION = 1;
     private static final int MAX_BYTES = 5 * 1024 * 1024;
 
     private ServiceBackup() {
-        // Clase de utilidad: no necesita instancias.
     }
 
     /**
-     * Exporta la lista de servicios al archivo elegido
-     * mediante el selector de documentos de Android.
+     * Exporta servicios e intervalo de supervisión.
      */
     public static void exportServices(
             Context context,
             Uri destination,
-            JSONArray services
+            JSONArray services,
+            int intervalSeconds
     ) throws IOException, JSONException {
 
         if (destination == null || services == null) {
@@ -40,16 +41,21 @@ public final class ServiceBackup {
             );
         }
 
+        int interval = Math.max(15, Math.min(3600, intervalSeconds));
+
         JSONObject backup = new JSONObject();
         backup.put("format", FORMAT);
         backup.put("version", VERSION);
+        backup.put("interval_seconds", interval);
         backup.put("services", services);
 
         byte[] data = backup.toString(2)
                 .getBytes(StandardCharsets.UTF_8);
 
         if (data.length > MAX_BYTES) {
-            throw new IOException("El respaldo supera el tamaño permitido.");
+            throw new IOException(
+                    "El respaldo supera el tamaño permitido."
+            );
         }
 
         ContentResolver resolver = context.getContentResolver();
@@ -58,7 +64,9 @@ public final class ServiceBackup {
                      resolver.openOutputStream(destination, "wt")) {
 
             if (output == null) {
-                throw new IOException("No se pudo abrir el archivo de destino.");
+                throw new IOException(
+                        "No se pudo abrir el archivo de destino."
+                );
             }
 
             output.write(data);
@@ -67,16 +75,18 @@ public final class ServiceBackup {
     }
 
     /**
-     * Lee el respaldo y devuelve la lista sin modificar
-     * automáticamente la configuración existente.
+     * Importa y valida un respaldo.
+     * Acepta versiones 1 y 2.
      */
-    public static JSONArray importServices(
+    public static JSONObject importBackup(
             Context context,
             Uri source
     ) throws IOException, JSONException {
 
         if (source == null) {
-            throw new IllegalArgumentException("No se seleccionó un archivo.");
+            throw new IllegalArgumentException(
+                    "No se seleccionó un archivo."
+            );
         }
 
         ContentResolver resolver = context.getContentResolver();
@@ -85,18 +95,22 @@ public final class ServiceBackup {
         try (InputStream input = resolver.openInputStream(source)) {
 
             if (input == null) {
-                throw new IOException("No se pudo abrir el respaldo.");
+                throw new IOException(
+                        "No se pudo abrir el respaldo."
+                );
             }
 
             byte[] chunk = new byte[8192];
             int count;
 
             while ((count = input.read(chunk)) != -1) {
+
                 if (buffer.size() + count > MAX_BYTES) {
                     throw new IOException(
                             "El respaldo supera el tamaño permitido."
                     );
                 }
+
                 buffer.write(chunk, 0, count);
             }
         }
@@ -109,23 +123,56 @@ public final class ServiceBackup {
         JSONObject backup = new JSONObject(json);
 
         if (!FORMAT.equals(backup.optString("format"))) {
-            throw new IOException("El archivo no es un respaldo de servicios.");
+            throw new IOException(
+                    "El archivo no es un respaldo de servicios."
+            );
         }
 
-        if (backup.optInt("version", -1) != VERSION) {
-            throw new IOException("Versión de respaldo no compatible.");
+        int version = backup.optInt("version", -1);
+
+        if (version < MIN_VERSION || version > VERSION) {
+            throw new IOException(
+                    "Versión de respaldo no compatible."
+            );
         }
 
         JSONArray services = backup.getJSONArray("services");
 
         for (int i = 0; i < services.length(); i++) {
+
             if (services.optJSONObject(i) == null) {
                 throw new IOException(
-                        "Registro de servicio inválido en la posición " + (i + 1)
+                        "Registro de servicio inválido en la posición "
+                                + (i + 1)
                 );
             }
         }
 
-        return services;
+        // Los respaldos antiguos no contienen intervalo.
+        if (version == 1) {
+            backup.put("interval_seconds", 60);
+        }
+
+        int interval = backup.optInt("interval_seconds", 60);
+
+        if (interval < 15 || interval > 3600) {
+            throw new IOException(
+                    "El intervalo del respaldo no es válido."
+            );
+        }
+
+        return backup;
+    }
+
+    /**
+     * Compatibilidad con el método anterior.
+     */
+    public static JSONArray importServices(
+            Context context,
+            Uri source
+    ) throws IOException, JSONException {
+
+        return importBackup(context, source)
+                .getJSONArray("services");
     }
 }
