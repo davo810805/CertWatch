@@ -1,4 +1,3 @@
-
 package com.certwatch.net.data;
 
 import android.content.Context;
@@ -9,9 +8,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
- * Almacenamiento independiente de los servicios TCP/UDP.
+ * Almacenamiento independiente de los servicios TCP/UDP supervisados.
  * No modifica la persistencia del monitoreo SSL.
  */
 public final class ServiceStore {
@@ -59,6 +59,15 @@ public final class ServiceStore {
                 .apply();
     }
 
+    private static boolean sameEndpoint(
+            ServiceEntry a,
+            ServiceEntry b
+    ) {
+        return a.host.equalsIgnoreCase(b.host)
+                && a.port == b.port
+                && a.protocol.equals(b.protocol);
+    }
+
     public static boolean add(Context c, ServiceEntry entry) {
 
         if (entry == null || !entry.isValid()) {
@@ -69,9 +78,8 @@ public final class ServiceStore {
             List<ServiceEntry> entries = loadLocked(c);
 
             for (ServiceEntry current : entries) {
-                if (current.host.equalsIgnoreCase(entry.host)
-                        && current.port == entry.port
-                        && current.protocol.equals(entry.protocol)) {
+                if (current.id.equals(entry.id)
+                        || sameEndpoint(current, entry)) {
                     return false;
                 }
             }
@@ -94,9 +102,7 @@ public final class ServiceStore {
 
             for (ServiceEntry current : entries) {
                 if (!current.id.equals(edited.id)
-                        && current.host.equalsIgnoreCase(edited.host)
-                        && current.port == edited.port
-                        && current.protocol.equals(edited.protocol)) {
+                        && sameEndpoint(current, edited)) {
                     return false;
                 }
             }
@@ -106,16 +112,13 @@ public final class ServiceStore {
                 if (current.id.equals(edited.id)) {
 
                     boolean endpointChanged =
-                            !current.host.equalsIgnoreCase(edited.host)
-                                    || current.port != edited.port
-                                    || !current.protocol.equals(edited.protocol);
+                            !sameEndpoint(current, edited);
 
                     current.name = edited.name;
                     current.host = edited.host;
                     current.port = edited.port;
                     current.protocol = edited.protocol;
 
-                    // Solo reinicia estadísticas si cambia el destino.
                     if (endpointChanged) {
                         current.resetResult();
                     }
@@ -168,10 +171,7 @@ public final class ServiceStore {
 
                 if (current.id.equals(result.id)) {
 
-                    // Evita aplicar resultados de una configuración anterior.
-                    if (!current.host.equalsIgnoreCase(result.host)
-                            || current.port != result.port
-                            || !current.protocol.equals(result.protocol)) {
+                    if (!sameEndpoint(current, result)) {
                         return false;
                     }
 
@@ -187,6 +187,114 @@ public final class ServiceStore {
             }
 
             return false;
+        }
+    }
+
+    /**
+     * Prepara únicamente la configuración de los servicios.
+     * No exporta estadísticas ni resultados de monitoreo.
+     */
+    public static JSONArray exportConfig(Context c) {
+
+        synchronized (LOCK) {
+            JSONArray array = new JSONArray();
+
+            for (ServiceEntry entry : loadLocked(c)) {
+                JSONObject object = new JSONObject();
+
+                try {
+                    object.put("name", entry.name);
+                    object.put("host", entry.host);
+                    object.put("port", entry.port);
+                    object.put("protocol", entry.protocol);
+
+                    array.put(object);
+
+                } catch (org.json.JSONException e) {
+                    throw new IllegalStateException(
+                            "No se pudo preparar el respaldo.", e
+                    );
+                }
+            }
+
+            return array;
+        }
+    }
+
+    /**
+     * Importa servicios nuevos sin sobrescribir los existentes.
+     *
+     * Devuelve la cantidad de servicios incorporados.
+     * Los duplicados y registros inválidos se omiten.
+     */
+    public static int importConfig(Context c, JSONArray array) {
+
+        if (array == null) {
+            return 0;
+        }
+
+        synchronized (LOCK) {
+            List<ServiceEntry> entries = loadLocked(c);
+            int added = 0;
+
+            for (int i = 0; i < array.length(); i++) {
+
+                JSONObject object = array.optJSONObject(i);
+
+                if (object == null) {
+                    continue;
+                }
+
+                String name = object.optString("name", "").trim();
+                String host = object.optString("host", "").trim();
+                int port = object.optInt("port", 0);
+
+                String protocol = object
+                        .optString("protocol", "")
+                        .trim();
+
+                // Validar antes de crear el servicio.
+                if (!ServiceEntry.TCP.equalsIgnoreCase(protocol)
+                        && !ServiceEntry.UDP.equalsIgnoreCase(protocol)) {
+                    continue;
+                }
+
+                // Generar un identificador nuevo para este dispositivo.
+                ServiceEntry entry = new ServiceEntry(
+                        UUID.randomUUID().toString(),
+                        name,
+                        host,
+                        port,
+                        protocol
+                );
+
+                if (!entry.isValid()) {
+                    continue;
+                }
+
+                boolean duplicate = false;
+
+                for (ServiceEntry current : entries) {
+                    if (sameEndpoint(current, entry)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+
+                if (duplicate) {
+                    continue;
+                }
+
+                entry.resetResult();
+                entries.add(entry);
+                added++;
+            }
+
+            if (added > 0) {
+                saveLocked(c, entries);
+            }
+
+            return added;
         }
     }
 
