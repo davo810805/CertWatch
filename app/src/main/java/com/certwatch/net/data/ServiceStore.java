@@ -41,6 +41,7 @@ public final class ServiceStore {
     }
 
     private static void saveLocked(Context c, List<ServiceEntry> entries) {
+
         JSONArray array = new JSONArray();
 
         if (entries != null) {
@@ -72,9 +73,11 @@ public final class ServiceStore {
         }
 
         synchronized (LOCK) {
+
             List<ServiceEntry> entries = loadLocked(c);
 
             for (ServiceEntry current : entries) {
+
                 if (current.id.equals(entry.id)
                         || sameEndpoint(current, entry)) {
                     return false;
@@ -95,9 +98,11 @@ public final class ServiceStore {
         }
 
         synchronized (LOCK) {
+
             List<ServiceEntry> entries = loadLocked(c);
 
             for (ServiceEntry current : entries) {
+
                 if (!current.id.equals(edited.id)
                         && sameEndpoint(current, edited)) {
                     return false;
@@ -136,13 +141,16 @@ public final class ServiceStore {
         }
 
         synchronized (LOCK) {
+
             List<ServiceEntry> entries = loadLocked(c);
 
             for (int i = 0; i < entries.size(); i++) {
 
                 if (entries.get(i).id.equals(id)) {
+
                     entries.remove(i);
                     saveLocked(c, entries);
+
                     return true;
                 }
             }
@@ -151,6 +159,10 @@ public final class ServiceStore {
         }
     }
 
+    /**
+     * Guarda el último resultado y todas las estadísticas
+     * de disponibilidad del servicio.
+     */
     public static boolean updateResult(Context c, ServiceEntry result) {
 
         if (result == null || result.id == null) {
@@ -158,6 +170,7 @@ public final class ServiceStore {
         }
 
         synchronized (LOCK) {
+
             List<ServiceEntry> entries = loadLocked(c);
 
             for (ServiceEntry current : entries) {
@@ -168,13 +181,34 @@ public final class ServiceStore {
                         return false;
                     }
 
+                    // Último resultado.
                     current.status = result.status;
                     current.responseMs = result.responseMs;
                     current.lastCheck = result.lastCheck;
                     current.checks = result.checks;
                     current.failures = result.failures;
 
+                    // Estadísticas de disponibilidad.
+                    current.availabilityStatus =
+                            result.availabilityStatus;
+
+                    current.stateSince =
+                            result.stateSince;
+
+                    current.totalUptimeMs =
+                            result.totalUptimeMs;
+
+                    current.totalDowntimeMs =
+                            result.totalDowntimeMs;
+
+                    current.outages =
+                            result.outages;
+
+                    current.recoveries =
+                            result.recoveries;
+
                     saveLocked(c, entries);
+
                     return true;
                 }
             }
@@ -184,15 +218,17 @@ public final class ServiceStore {
     }
 
     /**
-     * Exporta la configuración de los servicios.
-     * No incluye estadísticas ni resultados.
+     * Exporta únicamente la configuración de los servicios.
+     * No incluye resultados ni estadísticas.
      */
     public static JSONArray exportConfig(Context c) {
 
         synchronized (LOCK) {
+
             JSONArray array = new JSONArray();
 
             for (ServiceEntry entry : loadLocked(c)) {
+
                 JSONObject object = new JSONObject();
 
                 try {
@@ -204,6 +240,7 @@ public final class ServiceStore {
                     array.put(object);
 
                 } catch (org.json.JSONException e) {
+
                     throw new IllegalStateException(
                             "No se pudo preparar el respaldo.", e
                     );
@@ -220,6 +257,7 @@ public final class ServiceStore {
     public static JSONObject exportFullConfig(Context c) {
 
         synchronized (LOCK) {
+
             JSONObject config = new JSONObject();
 
             try {
@@ -227,6 +265,7 @@ public final class ServiceStore {
                 config.put("services", exportConfig(c));
 
             } catch (org.json.JSONException e) {
+
                 throw new IllegalStateException(
                         "No se pudo preparar el respaldo.", e
                 );
@@ -246,6 +285,7 @@ public final class ServiceStore {
         }
 
         synchronized (LOCK) {
+
             List<ServiceEntry> entries = loadLocked(c);
             int added = 0;
 
@@ -285,6 +325,7 @@ public final class ServiceStore {
                 boolean duplicate = false;
 
                 for (ServiceEntry current : entries) {
+
                     if (sameEndpoint(current, entry)) {
                         duplicate = true;
                         break;
@@ -316,6 +357,7 @@ public final class ServiceStore {
     }
 
     public static int intervalSeconds(Context c) {
+
         return Math.max(
                 15,
                 Math.min(3600, prefs(c).getInt(KEY_INTERVAL, 60))
@@ -362,6 +404,7 @@ public final class ServiceStore {
         List<ServiceEntry> out = new ArrayList<>();
 
         try {
+
             JSONArray array = new JSONArray(
                     prefs(c).getString(KEY, "[]")
             );
