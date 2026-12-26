@@ -4,6 +4,7 @@ package com.certwatch.net.tools;
 import android.content.Context;
 
 import com.certwatch.net.R;
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.core.TlsSocket;
 
 import java.io.BufferedReader;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -165,6 +167,7 @@ public class EmailRelayTool extends NetTool {
         }
 
         checkSmtp(
+                ctx,
                 host,
                 port,
                 ehlo,
@@ -394,6 +397,7 @@ public class EmailRelayTool extends NetTool {
     // ==========================================
 
     private void checkSmtp(
+            Context ctx,
             String host,
             int port,
             String ehlo,
@@ -417,12 +421,52 @@ public class EmailRelayTool extends NetTool {
 
         try {
 
-            raw = new Socket();
-
-            raw.connect(
-                    new InetSocketAddress(host, port),
-                    timeout
+            // Obtener la configuración general de proxy de Redes.
+            Proxy proxy = ProxySettings.getProxy(
+                    ctx,
+                    ProxySettings.PROFILE_NETWORK,
+                    "tcp",
+                    host
             );
+
+            if (proxy == null) {
+                proxy = Proxy.NO_PROXY;
+            }
+
+            // No se permite ignorar silenciosamente un proxy HTTP.
+            if (proxy.type() == Proxy.Type.HTTP) {
+                throw new IOException(
+                        "El proxy HTTP no admite SMTP TCP directo. "
+                                + "Selecciona SOCKS o Sin proxy."
+                );
+            }
+
+            // Conexión mediante SOCKS.
+            if (proxy.type() == Proxy.Type.SOCKS) {
+
+                raw = new Socket(proxy);
+
+                out.println(
+                        "Conexión SMTP: mediante proxy SOCKS.");
+
+                raw.connect(
+                        InetSocketAddress.createUnresolved(host, port),
+                        timeout
+                );
+
+            } else {
+
+                // Conexión directa.
+                raw = new Socket();
+
+                out.println(
+                        "Conexión SMTP: directa, sin proxy.");
+
+                raw.connect(
+                        new InetSocketAddress(host, port),
+                        timeout
+                );
+            }
 
             raw.setSoTimeout(timeout);
 
