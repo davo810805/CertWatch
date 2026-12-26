@@ -52,7 +52,7 @@ public final class Notifier {
         );
 
         alert.setDescription(
-                "Avisos cuando un certificado está por vencer, venció o es inválido"
+                "Avisos de certificados, vencimientos y seguridad TLS"
         );
 
         NotificationChannel monitor = new NotificationChannel(
@@ -168,7 +168,7 @@ public final class Notifier {
     }
 
     // ---------------------------------------------
-    // ALERTAS SSL
+    // ALERTAS SSL HABITUALES
     // ---------------------------------------------
 
     public static void alert(
@@ -180,11 +180,7 @@ public final class Notifier {
             return;
         }
 
-        String siteTitle = site.title();
-
-        if (siteTitle == null || siteTitle.trim().isEmpty()) {
-            siteTitle = "Sitio sin nombre";
-        }
+        String siteTitle = getSiteTitle(site);
 
         String title;
         String text;
@@ -248,16 +244,133 @@ public final class Notifier {
                 break;
         }
 
+        postAlert(
+                context,
+                site,
+                title,
+                text,
+                0
+        );
+    }
+
+    // ---------------------------------------------
+    // ALERTAS DE SEGURIDAD TLS
+    // ---------------------------------------------
+
+    public static void alertTls(
+            Context context,
+            SiteEntry site
+    ) {
+
+        if (context == null
+                || site == null
+                || !site.hasCert
+                || !site.tlsWeak) {
+            return;
+        }
+
+        String siteTitle = getSiteTitle(site);
+
+        StringBuilder message = new StringBuilder();
+
+        message.append(siteTitle)
+                .append(": se detectó una configuración TLS débil.");
+
+        if (site.protocol != null
+                && !site.protocol.trim().isEmpty()) {
+
+            message.append("\nProtocolo: ")
+                    .append(site.protocol);
+        }
+
+        if (site.cipherSuite != null
+                && !site.cipherSuite.trim().isEmpty()) {
+
+            message.append("\nCifrado: ")
+                    .append(site.cipherSuite);
+        }
+
+        if (site.tlsWarning != null
+                && !site.tlsWarning.trim().isEmpty()) {
+
+            message.append("\nAdvertencia: ")
+                    .append(site.tlsWarning);
+        }
+
+        postAlert(
+                context,
+                site,
+                "Advertencia de seguridad TLS",
+                message.toString(),
+                1
+        );
+    }
+
+    // ---------------------------------------------
+    // ALERTAS DE HITOS DE VENCIMIENTO
+    // ---------------------------------------------
+
+    public static void alertMilestone(
+            Context context,
+            SiteEntry site,
+            int days
+    ) {
+
+        if (context == null || site == null) {
+            return;
+        }
+
+        if (days != 15 && days != 3 && days != 1) {
+            return;
+        }
+
+        if (!site.hasCert || site.notAfter <= 0) {
+            return;
+        }
+
+        String siteTitle = getSiteTitle(site);
+
+        String title;
+
+        if (days == 1) {
+            title = "El certificado vence mañana";
+        } else {
+            title = "Aviso de vencimiento";
+        }
+
+        String text = siteTitle
+                + " vence en "
+                + days
+                + " día(s). Fecha: "
+                + Fmt.day(site.notAfter);
+
+        postAlert(
+                context,
+                site,
+                title,
+                text,
+                2 + days
+        );
+    }
+
+    // ---------------------------------------------
+    // PUBLICACIÓN DE NOTIFICACIONES
+    // ---------------------------------------------
+
+    private static void postAlert(
+            Context context,
+            SiteEntry site,
+            String title,
+            String text,
+            int notificationType
+    ) {
+
         try {
 
             createChannels(context);
 
             NotificationManagerCompat manager =
                     NotificationManagerCompat.from(context);
-
-            /*
-             * Comprobar que las notificaciones estén habilitadas.
-             */
 
             if (!manager.areNotificationsEnabled()) {
                 return;
@@ -282,25 +395,10 @@ public final class Notifier {
                             .setContentIntent(openApp(context))
                             .build();
 
-            /*
-             * Generar un identificador seguro.
-             */
-
-            int notificationId;
-
-            if (site.id == null || site.id.trim().isEmpty()) {
-
-                notificationId = ID_FOREGROUND + 1;
-
-            } else {
-
-                notificationId =
-                        site.id.hashCode() & 0x7fffffff;
-
-                if (notificationId <= ID_FOREGROUND) {
-                    notificationId = ID_FOREGROUND + 1;
-                }
-            }
+            int notificationId = getNotificationId(
+                    site,
+                    notificationType
+            );
 
             manager.notify(
                     notificationId,
@@ -315,8 +413,43 @@ public final class Notifier {
     }
 
     // ---------------------------------------------
+    // IDENTIFICADORES DE NOTIFICACIÓN
+    // ---------------------------------------------
+
+    private static int getNotificationId(
+            SiteEntry site,
+            int notificationType
+    ) {
+
+        String siteId = site.id == null
+                ? "unknown"
+                : site.id;
+
+        String key = siteId + "_notification_" + notificationType;
+
+        int id = key.hashCode() & 0x7fffffff;
+
+        if (id <= ID_FOREGROUND) {
+            id += ID_FOREGROUND + 1;
+        }
+
+        return id;
+    }
+
+    // ---------------------------------------------
     // UTILIDADES
     // ---------------------------------------------
+
+    private static String getSiteTitle(SiteEntry site) {
+
+        String title = site.title();
+
+        if (title == null || title.trim().isEmpty()) {
+            return "Sitio sin nombre";
+        }
+
+        return title;
+    }
 
     private static String safeError(String error) {
 
