@@ -1,16 +1,13 @@
-
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
     <style name="Theme.CertWatch" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Configuración original -->
         <item name="colorPrimary">@color/brand</item>
         <item name="colorOnPrimary">#FFFFFF</item>
         <item name="colorPrimaryContainer">#D3E4FF</item>
         <item name="colorOnPrimaryContainer">#001C39</item>
         <item name="colorSecondary">#535F70</item>
 
-        <!-- Propiedades complementarias -->
         <item name="colorOnSecondary">@color/white</item>
         <item name="colorError">@color/brand_error</item>
 
@@ -25,17 +22,14 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightNavigationBar">false</item>
 
-        <!-- Fondo azul claro del menú de los tres puntos -->
         <item name="actionOverflowMenuStyle">@style/Widget.CertWatch.OverflowMenu</item>
     </style>
 
-    <!-- Menú emergente de la barra superior -->
     <style name="Widget.CertWatch.OverflowMenu"
         parent="Widget.AppCompat.PopupMenu.Overflow">
         <item name="android:popupBackground">#D3E4FF</item>
     </style>
 
-    <!-- Estilo original conservado -->
     <style name="Widget.CertWatch.Btn" parent="Widget.Material3.Button.OutlinedButton">
         <item name="android:textSize">12sp</item>
         <item name="android:minWidth">0dp</item>
@@ -45,7 +39,6 @@
         <item name="iconPadding">4dp</item>
     </style>
 
-    <!-- Estilo original conservado -->
     <style name="Widget.CertWatch.BtnFilled" parent="Widget.Material3.Button.TonalButton">
         <item name="android:textSize">12sp</item>
         <item name="android:minWidth">0dp</item>
