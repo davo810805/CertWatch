@@ -153,6 +153,7 @@ public class ToolActivity extends AppCompatActivity {
 
     private View mainScroll;
     private View speedExternalPanel;
+    private View speedOptionsCard;
     private View speedProviderButtons;
     private WebView speedWebView;
     private ProgressBar speedWebProgress;
@@ -858,6 +859,7 @@ public class ToolActivity extends AppCompatActivity {
 
         mainScroll = findViewById(R.id.mainScroll);
         speedExternalPanel = findViewById(R.id.speedExternalPanel);
+        speedOptionsCard = findViewById(R.id.speedOptionsCard);
         speedProviderButtons = findViewById(R.id.speedProviderButtons);
         speedWebView = findViewById(R.id.speedWebView);
         speedWebProgress = findViewById(R.id.speedWebProgress);
@@ -865,6 +867,7 @@ public class ToolActivity extends AppCompatActivity {
 
         if (mainScroll == null
                 || speedExternalPanel == null
+                || speedOptionsCard == null
                 || speedProviderButtons == null
                 || speedWebView == null
                 || speedWebProgress == null
@@ -878,7 +881,10 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
-        // Los botones aparecen debajo de Ejecutar.
+        // Mostrar el cuadrante completo debajo del botón Ejecutar.
+        speedOptionsCard.setVisibility(View.VISIBLE);
+
+        // Mostrar las dos filas de botones de proveedores.
         speedProviderButtons.setVisibility(View.VISIBLE);
 
         // Colores principales del tema de CertWatch.
@@ -902,6 +908,7 @@ public class ToolActivity extends AppCompatActivity {
         applySpeedButtonStyle(fast, primaryColor, onPrimaryColor);
         applySpeedButtonStyle(ookla, primaryColor, onPrimaryColor);
         applySpeedButtonStyle(cloudflare, primaryColor, onPrimaryColor);
+        applySpeedButtonStyle(back, primaryColor, onPrimaryColor);
 
         if (back != null) {
             back.setOnClickListener(v -> closeSpeedExternalPanel());
