@@ -63,6 +63,11 @@ public class SiteEntry {
     public String certFingerprint = "";
     public String certSerial = "";
 
+    // Datos para analizar la seguridad TLS
+    public String cipherSuite = "";
+    public boolean tlsWeak;
+    public String tlsWarning = "";
+
     // Resultado de disponibilidad HTTP
     public String reach = "";
     public int httpCode, httpMs;
@@ -102,6 +107,10 @@ public class SiteEntry {
         certFingerprint = o.certFingerprint;
         certSerial = o.certSerial;
 
+        cipherSuite = o.cipherSuite;
+        tlsWeak = o.tlsWeak;
+        tlsWarning = o.tlsWarning;
+
         reach = o.reach;
         httpCode = o.httpCode;
         httpMs = o.httpMs;
@@ -138,6 +147,10 @@ public class SiteEntry {
         j.put("certFingerprint", certFingerprint);
         j.put("certSerial", certSerial);
 
+        j.put("cipherSuite", cipherSuite);
+        j.put("tlsWeak", tlsWeak);
+        j.put("tlsWarning", tlsWarning);
+
         j.put("reach", reach);
         j.put("httpCode", httpCode);
         j.put("httpMs", httpMs);
@@ -171,6 +184,10 @@ public class SiteEntry {
 
         s.certFingerprint = j.optString("certFingerprint", "");
         s.certSerial = j.optString("certSerial", "");
+
+        s.cipherSuite = j.optString("cipherSuite", "");
+        s.tlsWeak = j.optBoolean("tlsWeak", false);
+        s.tlsWarning = j.optString("tlsWarning", "");
 
         s.reach = j.optString("reach", "");
         s.httpCode = j.optInt("httpCode", 0);
