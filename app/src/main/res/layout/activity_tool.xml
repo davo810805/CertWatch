@@ -14,7 +14,6 @@
         app:titleTextColor="?attr/colorOnPrimary"
         app:navigationIconTint="?attr/colorOnPrimary" />
 
-    <!-- Pestañas exclusivas de Correo / Relay -->
     <LinearLayout
         android:id="@+id/mailTabs"
         android:layout_width="match_parent"
@@ -43,7 +42,6 @@
 
     </LinearLayout>
 
-    <!-- Panel de pruebas externas de velocidad -->
     <LinearLayout
         android:id="@+id/speedExternalPanel"
         android:layout_width="match_parent"
@@ -102,7 +100,6 @@
                     android:text="Cloudflare" />
 
             </LinearLayout>
-
         </HorizontalScrollView>
 
         <ProgressBar
@@ -121,7 +118,6 @@
 
     </LinearLayout>
 
-    <!-- Contenido normal de las herramientas -->
     <ScrollView
         android:id="@+id/mainScroll"
         android:layout_width="match_parent"
@@ -136,7 +132,6 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- Pestaña Correo / Relay y herramientas generales -->
             <LinearLayout
                 android:id="@+id/panelMail"
                 android:layout_width="match_parent"
@@ -186,26 +181,38 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnCopy"
                         style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_weight="1"
                         android:text="Copiar"
                         app:icon="@drawable/ic_copy"
                         app:iconGravity="textStart" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnShare"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:text="Compartir" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnExport"
                         style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
                         android:text="Exportar" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnClear"
                         style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
                         android:text="Limpiar" />
 
                 </LinearLayout>
@@ -258,7 +265,6 @@
 
             </LinearLayout>
 
-            <!-- Pestaña Listas negras -->
             <LinearLayout
                 android:id="@+id/panelBlacklist"
                 android:layout_width="match_parent"
