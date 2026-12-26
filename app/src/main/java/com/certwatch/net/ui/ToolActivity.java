@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -1982,6 +1981,8 @@ public class ToolActivity extends AppCompatActivity {
 
     private void addBlacklistActionButtons() {
 
+        // FILA 1: COPIAR | COMPARTIR
+
         LinearLayout firstRow = new LinearLayout(this);
         firstRow.setOrientation(LinearLayout.HORIZONTAL);
         firstRow.setGravity(Gravity.CENTER);
@@ -2029,6 +2030,23 @@ public class ToolActivity extends AppCompatActivity {
             );
         });
 
+        firstRow.addView(copy, createActionButtonParams());
+        firstRow.addView(share, createActionButtonParams());
+
+        blacklistForm.addView(firstRow);
+
+        // FILA 2: EXPORTAR TXT | LIMPIAR
+
+        LinearLayout secondRow = new LinearLayout(this);
+        secondRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondRow.setGravity(Gravity.CENTER);
+        secondRow.setPadding(
+                0,
+                Ui.dp(this, 3),
+                0,
+                Ui.dp(this, 3)
+        );
+
         MaterialButton export = new MaterialButton(this);
         export.setText("Exportar TXT");
 
@@ -2050,17 +2068,17 @@ public class ToolActivity extends AppCompatActivity {
 
         clear.setOnClickListener(v -> clearBlacklistResults());
 
-        firstRow.addView(copy, createActionButtonParams());
-        firstRow.addView(share, createActionButtonParams());
-        firstRow.addView(export, createActionButtonParams());
-        firstRow.addView(clear, createActionButtonParams());
+        secondRow.addView(export, createActionButtonParams());
+        secondRow.addView(clear, createActionButtonParams());
 
-        blacklistForm.addView(firstRow);
+        blacklistForm.addView(secondRow);
 
-        LinearLayout secondRow = new LinearLayout(this);
-        secondRow.setOrientation(LinearLayout.HORIZONTAL);
-        secondRow.setGravity(Gravity.CENTER);
-        secondRow.setPadding(
+        // FILA 3: HISTORIAL | EXPORTAR PDF
+
+        LinearLayout thirdRow = new LinearLayout(this);
+        thirdRow.setOrientation(LinearLayout.HORIZONTAL);
+        thirdRow.setGravity(Gravity.CENTER);
+        thirdRow.setPadding(
                 0,
                 Ui.dp(this, 3),
                 0,
@@ -2089,17 +2107,17 @@ public class ToolActivity extends AppCompatActivity {
             );
         });
 
-        secondRow.addView(
+        thirdRow.addView(
                 history,
                 createActionButtonParams()
         );
 
-        secondRow.addView(
+        thirdRow.addView(
                 exportPdf,
                 createActionButtonParams()
         );
 
-        blacklistForm.addView(secondRow);
+        blacklistForm.addView(thirdRow);
     }
 
     private LinearLayout.LayoutParams createActionButtonParams() {
@@ -3202,6 +3220,7 @@ public class ToolActivity extends AppCompatActivity {
             textContainer.addView(ipView);
         }
 
+        // Se conserva el emisor/proveedor en cada resultado.
         String providerName =
                 provider == null || provider.trim().isEmpty()
                         ? "Proveedor no identificado"
