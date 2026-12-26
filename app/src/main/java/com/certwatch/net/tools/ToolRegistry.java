@@ -26,8 +26,7 @@ public final class ToolRegistry {
         tools.add(new TracerouteTool());
         tools.add(new TelnetTool());
 
-        // Nueva herramienta: Consola SSH
-        tools.add(new SshTool());
+        // SSH permanece desactivado.
 
         tools.add(new NmapTool());
         tools.add(new ConvertTool());
