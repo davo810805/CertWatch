@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import com.certwatch.net.R;
 
 import java.net.InetAddress;
 import java.text.SimpleDateFormat;
@@ -57,7 +58,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return new PingTool().iconRes();
+        return R.drawable.ic_network_diagnostics;
     }
 
     @Override
