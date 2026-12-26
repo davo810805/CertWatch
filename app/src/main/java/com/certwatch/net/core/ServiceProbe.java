@@ -3,6 +3,7 @@ package com.certwatch.net.core;
 
 import com.certwatch.net.data.ServiceEntry;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -20,12 +21,18 @@ import java.net.UnknownHostException;
  * - DOWN si la conexión falla.
  *
  * UDP:
- * - UP si se recibe una respuesta.
- * - INCONCLUSIVE si no se recibe respuesta o se produce un error.
+ * - DNS: consulta DNS real.
+ * - NTP: solicitud NTP real.
+ * - SNMP: requiere configuración de comunidad.
+ * - Otros: sondeo genérico.
  *
  * La ausencia de respuesta UDP nunca confirma que el servicio esté caído.
  */
 public final class ServiceProbe {
+
+    private static final int DNS_PORT = 53;
+    private static final int NTP_PORT = 123;
+    private static final int SNMP_PORT = 161;
 
     private ServiceProbe() {
     }
@@ -39,6 +46,14 @@ public final class ServiceProbe {
                     ServiceEntry.UNKNOWN,
                     0,
                     "Configuración del servicio inválida"
+            );
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+            return new Result(
+                    ServiceEntry.UNKNOWN,
+                    elapsed(start),
+                    "Comprobación cancelada"
             );
         }
 
@@ -68,7 +83,12 @@ public final class ServiceProbe {
     private static Result checkTcp(
             ServiceEntry entry,
             int timeout,
-            long start) {
+            long start
+    ) {
+
+        if (Thread.currentThread().isInterrupted()) {
+            return cancelled(start);
+        }
 
         try (Socket socket = new Socket()) {
 
@@ -80,6 +100,10 @@ public final class ServiceProbe {
                     timeout
             );
 
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
             return new Result(
                     ServiceEntry.UP,
                     elapsed(start),
@@ -87,6 +111,10 @@ public final class ServiceProbe {
             );
 
         } catch (Exception ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
 
             return new Result(
                     ServiceEntry.DOWN,
@@ -97,49 +125,438 @@ public final class ServiceProbe {
     }
 
     /**
-     * Comprueba un servicio UDP.
-     *
-     * Se envía un datagrama vacío como sondeo genérico.
-     * Algunos servicios UDP requieren mensajes específicos,
-     * por lo que la ausencia de respuesta es inconclusa.
+     * Selecciona la comprobación UDP según el puerto.
      */
     private static Result checkUdp(
             ServiceEntry entry,
             int timeout,
-            long start) {
+            long start
+    ) {
 
-        try (DatagramSocket socket = new DatagramSocket()) {
+        if (Thread.currentThread().isInterrupted()) {
+            return cancelled(start);
+        }
 
-            socket.setSoTimeout(timeout);
+        if (entry.port == DNS_PORT) {
+            return checkDns(entry, timeout, start);
+        }
 
-            InetAddress address =
-                    InetAddress.getByName(entry.host);
+        if (entry.port == NTP_PORT) {
+            return checkNtp(entry, timeout, start);
+        }
 
-            byte[] payload = new byte[0];
-
-            DatagramPacket request = new DatagramPacket(
-                    payload,
-                    payload.length,
-                    address,
-                    entry.port
+        if (entry.port == SNMP_PORT) {
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "SNMP requiere una comunidad y configuración específicas"
             );
+        }
 
-            socket.send(request);
+        return checkGenericUdp(entry, timeout, start);
+    }
 
-            byte[] buffer = new byte[512];
+    /**
+     * Comprueba DNS mediante una consulta A válida.
+     *
+     * Una respuesta DNS válida cuenta como servicio disponible,
+     * incluso si el resultado DNS es NXDOMAIN.
+     */
+    private static Result checkDns(
+            ServiceEntry entry,
+            int timeout,
+            long start
+    ) {
 
-            DatagramPacket response = new DatagramPacket(
-                    buffer,
-                    buffer.length
-            );
+        try {
 
-            socket.receive(response);
+            InetAddress address = InetAddress.getByName(entry.host);
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            byte[] query = buildDnsQuery();
+
+            try (DatagramSocket socket = new DatagramSocket()) {
+
+                socket.setSoTimeout(timeout);
+                socket.connect(address, entry.port);
+
+                DatagramPacket request = new DatagramPacket(
+                        query,
+                        query.length
+                );
+
+                socket.send(request);
+
+                byte[] buffer = new byte[1500];
+
+                DatagramPacket response = new DatagramPacket(
+                        buffer,
+                        buffer.length
+                );
+
+                socket.receive(response);
+
+                if (Thread.currentThread().isInterrupted()) {
+                    return cancelled(start);
+                }
+
+                if (!validDnsResponse(
+                        response.getData(),
+                        response.getLength(),
+                        query
+                )) {
+
+                    return new Result(
+                            ServiceEntry.INCONCLUSIVE,
+                            elapsed(start),
+                            "Respuesta DNS no válida"
+                    );
+                }
+
+                return new Result(
+                        ServiceEntry.UP,
+                        elapsed(start),
+                        "Servidor DNS respondió correctamente"
+                );
+            }
+
+        } catch (SocketTimeoutException ex) {
 
             return new Result(
-                    ServiceEntry.UP,
+                    ServiceEntry.INCONCLUSIVE,
                     elapsed(start),
-                    "Respuesta UDP recibida"
+                    "DNS sin respuesta dentro del tiempo establecido"
             );
+
+        } catch (UnknownHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host DNS: " + safeMessage(ex)
+            );
+
+        } catch (IOException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error en la consulta DNS: " + safeMessage(ex)
+            );
+        }
+    }
+
+    /**
+     * Construye una consulta DNS A para example.com.
+     */
+    private static byte[] buildDnsQuery() throws IOException {
+
+        int id = (int) System.nanoTime();
+
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+        // Identificador.
+        output.write((id >>> 8) & 0xFF);
+        output.write(id & 0xFF);
+
+        // Flags: consulta estándar con recursión solicitada.
+        output.write(0x01);
+        output.write(0x00);
+
+        // Una pregunta.
+        output.write(0x00);
+        output.write(0x01);
+
+        // Sin respuestas, autoridad ni adicionales.
+        output.write(0x00);
+        output.write(0x00);
+        output.write(0x00);
+        output.write(0x00);
+        output.write(0x00);
+        output.write(0x00);
+
+        // Nombre: example.com.
+        output.write(7);
+        output.write('e');
+        output.write('x');
+        output.write('a');
+        output.write('m');
+        output.write('p');
+        output.write('l');
+        output.write('e');
+
+        output.write(3);
+        output.write('c');
+        output.write('o');
+        output.write('m');
+
+        output.write(0);
+
+        // Tipo A.
+        output.write(0x00);
+        output.write(0x01);
+
+        // Clase IN.
+        output.write(0x00);
+        output.write(0x01);
+
+        return output.toByteArray();
+    }
+
+    /**
+     * Valida identificador, tipo de mensaje y pregunta DNS.
+     */
+    private static boolean validDnsResponse(
+            byte[] response,
+            int length,
+            byte[] query
+    ) {
+
+        if (response == null || length < 12 || query == null) {
+            return false;
+        }
+
+        if (length < query.length) {
+            return false;
+        }
+
+        // Comprueba el identificador.
+        if (response[0] != query[0]
+                || response[1] != query[1]) {
+            return false;
+        }
+
+        int flags = ((response[2] & 0xFF) << 8)
+                | (response[3] & 0xFF);
+
+        // Debe ser una respuesta DNS.
+        if ((flags & 0x8000) == 0) {
+            return false;
+        }
+
+        // Debe ser una consulta estándar.
+        if ((flags & 0x7800) != 0) {
+            return false;
+        }
+
+        // Debe contener una pregunta.
+        int questions = ((response[4] & 0xFF) << 8)
+                | (response[5] & 0xFF);
+
+        if (questions != 1) {
+            return false;
+        }
+
+        // Comprueba que la pregunta corresponda a la enviada.
+        for (int i = 12; i < query.length; i++) {
+            if (response[i] != query[i]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Comprueba NTP mediante una solicitud de cliente.
+     */
+    private static Result checkNtp(
+            ServiceEntry entry,
+            int timeout,
+            long start
+    ) {
+
+        try {
+
+            InetAddress address = InetAddress.getByName(entry.host);
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            // Solicitud NTP de cliente, versión 4.
+            byte[] requestData = new byte[48];
+            requestData[0] = 0x23;
+
+            try (DatagramSocket socket = new DatagramSocket()) {
+
+                socket.setSoTimeout(timeout);
+                socket.connect(address, entry.port);
+
+                DatagramPacket request = new DatagramPacket(
+                        requestData,
+                        requestData.length
+                );
+
+                socket.send(request);
+
+                byte[] buffer = new byte[512];
+
+                DatagramPacket response = new DatagramPacket(
+                        buffer,
+                        buffer.length
+                );
+
+                socket.receive(response);
+
+                if (Thread.currentThread().isInterrupted()) {
+                    return cancelled(start);
+                }
+
+                if (!validNtpResponse(
+                        response.getData(),
+                        response.getLength()
+                )) {
+
+                    return new Result(
+                            ServiceEntry.INCONCLUSIVE,
+                            elapsed(start),
+                            "Respuesta NTP no válida"
+                    );
+                }
+
+                int stratum = response.getData()[1] & 0xFF;
+
+                if (stratum == 0) {
+
+                    return new Result(
+                            ServiceEntry.UP,
+                            elapsed(start),
+                            "Servidor NTP respondió con código de control"
+                    );
+                }
+
+                return new Result(
+                        ServiceEntry.UP,
+                        elapsed(start),
+                        "Servidor NTP respondió correctamente · estrato "
+                                + stratum
+                );
+            }
+
+        } catch (SocketTimeoutException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "NTP sin respuesta dentro del tiempo establecido"
+            );
+
+        } catch (UnknownHostException ex) {
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host NTP: " + safeMessage(ex)
+            );
+
+        } catch (IOException ex) {
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "Error en la consulta NTP: " + safeMessage(ex)
+            );
+        }
+    }
+
+    /**
+     * Comprueba los campos básicos de una respuesta NTP.
+     */
+    private static boolean validNtpResponse(
+            byte[] response,
+            int length
+    ) {
+
+        if (response == null || length < 48) {
+            return false;
+        }
+
+        int firstByte = response[0] & 0xFF;
+
+        int version = (firstByte >> 3) & 0x07;
+        int mode = firstByte & 0x07;
+
+        // Modo servidor o difusión.
+        if (mode != 4 && mode != 5) {
+            return false;
+        }
+
+        // Versiones NTP 3 o 4.
+        if (version != 3 && version != 4) {
+            return false;
+        }
+
+        // Stratum 0 a 15 o respuesta de control stratum 0.
+        int stratum = response[1] & 0xFF;
+
+        return stratum <= 16;
+    }
+
+    /**
+     * Sondeo UDP genérico para puertos sin protocolo específico.
+     *
+     * Una respuesta demuestra que existe comunicación UDP.
+     * La ausencia de respuesta es inconclusa.
+     */
+    private static Result checkGenericUdp(
+            ServiceEntry entry,
+            int timeout,
+            long start
+    ) {
+
+        try {
+
+            InetAddress address = InetAddress.getByName(entry.host);
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            try (DatagramSocket socket = new DatagramSocket()) {
+
+                socket.setSoTimeout(timeout);
+                socket.connect(address, entry.port);
+
+                byte[] payload = new byte[0];
+
+                DatagramPacket request = new DatagramPacket(
+                        payload,
+                        payload.length
+                );
+
+                socket.send(request);
+
+                byte[] buffer = new byte[512];
+
+                DatagramPacket response = new DatagramPacket(
+                        buffer,
+                        buffer.length
+                );
+
+                socket.receive(response);
+
+                if (Thread.currentThread().isInterrupted()) {
+                    return cancelled(start);
+                }
+
+                return new Result(
+                        ServiceEntry.UP,
+                        elapsed(start),
+                        "Respuesta UDP recibida"
+                );
+            }
 
         } catch (SocketTimeoutException ex) {
 
@@ -159,20 +576,25 @@ public final class ServiceProbe {
 
         } catch (IOException ex) {
 
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
             return new Result(
                     ServiceEntry.INCONCLUSIVE,
                     elapsed(start),
                     "Error UDP: " + safeMessage(ex)
             );
-
-        } catch (Exception ex) {
-
-            return new Result(
-                    ServiceEntry.INCONCLUSIVE,
-                    elapsed(start),
-                    safeMessage(ex)
-            );
         }
+    }
+
+    private static Result cancelled(long start) {
+
+        return new Result(
+                ServiceEntry.UNKNOWN,
+                elapsed(start),
+                "Comprobación cancelada"
+        );
     }
 
     private static long elapsed(long start) {
