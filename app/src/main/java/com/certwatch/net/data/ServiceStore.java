@@ -1,3 +1,4 @@
+
 package com.certwatch.net.data;
 
 import android.content.Context;
@@ -10,10 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Almacenamiento independiente de los servicios TCP/UDP supervisados.
- * No modifica la persistencia del monitoreo SSL.
- */
 public final class ServiceStore {
 
     private static final String FILE = "certwatch_services";
@@ -154,10 +151,6 @@ public final class ServiceStore {
         }
     }
 
-    /**
-     * Aplica un resultado únicamente si el servicio
-     * conserva la misma configuración.
-     */
     public static boolean updateResult(Context c, ServiceEntry result) {
 
         if (result == null || result.id == null) {
@@ -191,8 +184,8 @@ public final class ServiceStore {
     }
 
     /**
-     * Prepara únicamente la configuración de los servicios.
-     * No exporta estadísticas ni resultados de monitoreo.
+     * Exporta la configuración de los servicios.
+     * No incluye estadísticas ni resultados.
      */
     public static JSONArray exportConfig(Context c) {
 
@@ -222,10 +215,29 @@ public final class ServiceStore {
     }
 
     /**
+     * Devuelve la configuración completa para exportar.
+     */
+    public static JSONObject exportFullConfig(Context c) {
+
+        synchronized (LOCK) {
+            JSONObject config = new JSONObject();
+
+            try {
+                config.put("interval_seconds", intervalSeconds(c));
+                config.put("services", exportConfig(c));
+
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException(
+                        "No se pudo preparar el respaldo.", e
+                );
+            }
+
+            return config;
+        }
+    }
+
+    /**
      * Importa servicios nuevos sin sobrescribir los existentes.
-     *
-     * Devuelve la cantidad de servicios incorporados.
-     * Los duplicados y registros inválidos se omiten.
      */
     public static int importConfig(Context c, JSONArray array) {
 
@@ -253,13 +265,11 @@ public final class ServiceStore {
                         .optString("protocol", "")
                         .trim();
 
-                // Validar antes de crear el servicio.
                 if (!ServiceEntry.TCP.equalsIgnoreCase(protocol)
                         && !ServiceEntry.UDP.equalsIgnoreCase(protocol)) {
                     continue;
                 }
 
-                // Generar un identificador nuevo para este dispositivo.
                 ServiceEntry entry = new ServiceEntry(
                         UUID.randomUUID().toString(),
                         name,
@@ -296,6 +306,13 @@ public final class ServiceStore {
 
             return added;
         }
+    }
+
+    /**
+     * Restaura el intervalo guardado en el respaldo.
+     */
+    public static void importInterval(Context c, int seconds) {
+        setIntervalSeconds(c, seconds);
     }
 
     public static int intervalSeconds(Context c) {
