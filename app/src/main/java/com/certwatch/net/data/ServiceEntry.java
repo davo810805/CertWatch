@@ -35,6 +35,10 @@ public class ServiceEntry {
     public int checks = 0;
     public int failures = 0;
 
+    // Código de respuesta HTTP/HTTPS.
+    // Cero significa que no existe código HTTP.
+    public int httpCode = 0;
+
     // Estadísticas de disponibilidad
     public int availabilityStatus = UNKNOWN;
     public long stateSince = 0L;
@@ -43,8 +47,13 @@ public class ServiceEntry {
     public int outages = 0;
     public int recoveries = 0;
 
-    public ServiceEntry(String id, String name, String host,
-                        int port, String protocol) {
+    public ServiceEntry(
+            String id,
+            String name,
+            String host,
+            int port,
+            String protocol
+    ) {
 
         this.id = safe(id);
         this.name = safe(name);
@@ -58,7 +67,7 @@ public class ServiceEntry {
      * Normaliza el protocolo.
      * Los protocolos desconocidos conservan el comportamiento TCP anterior.
      */
-    private static String normalizeProtocol(String protocol) {
+    public static String normalizeProtocol(String protocol) {
 
         if (protocol == null) {
             return TCP;
@@ -99,7 +108,24 @@ public class ServiceEntry {
     }
 
     /**
-     * Registra una comprobación y actualiza las estadísticas.
+     * Registra una comprobación sin código HTTP.
+     * Mantiene compatibilidad con las llamadas existentes.
+     */
+    public synchronized void recordCheck(
+            int newStatus,
+            long newResponseMs,
+            long checkedAt
+    ) {
+        recordCheck(
+                newStatus,
+                newResponseMs,
+                checkedAt,
+                0
+        );
+    }
+
+    /**
+     * Registra una comprobación incluyendo el código HTTP.
      *
      * Los resultados INCONCLUSIVE y UNKNOWN no generan
      * transiciones ni modifican los tiempos de disponibilidad.
@@ -107,7 +133,9 @@ public class ServiceEntry {
     public synchronized void recordCheck(
             int newStatus,
             long newResponseMs,
-            long checkedAt) {
+            long checkedAt,
+            int newHttpCode
+    ) {
 
         if (newStatus < UNKNOWN || newStatus > INCONCLUSIVE) {
             newStatus = UNKNOWN;
@@ -120,6 +148,10 @@ public class ServiceEntry {
         responseMs = Math.max(-1L, newResponseMs);
         lastCheck = now;
         checks++;
+
+        // Solo conserva códigos HTTP válidos.
+        httpCode = newHttpCode >= 100 && newHttpCode <= 599
+                ? newHttpCode : 0;
 
         if (newStatus == DOWN) {
             failures++;
@@ -266,6 +298,8 @@ public class ServiceEntry {
             o.put("checks", checks);
             o.put("failures", failures);
 
+            o.put("httpCode", httpCode);
+
             o.put("availabilityStatus", availabilityStatus);
             o.put("stateSince", stateSince);
             o.put("totalUptimeMs", totalUptimeMs);
@@ -301,10 +335,24 @@ public class ServiceEntry {
             e.status = savedStatus;
         }
 
-        e.responseMs = Math.max(-1L, o.optLong("responseMs", -1L));
-        e.lastCheck = Math.max(0L, o.optLong("lastCheck", 0L));
+        e.responseMs = Math.max(
+                -1L,
+                o.optLong("responseMs", -1L)
+        );
+
+        e.lastCheck = Math.max(
+                0L,
+                o.optLong("lastCheck", 0L)
+        );
+
         e.checks = Math.max(0, o.optInt("checks", 0));
         e.failures = Math.max(0, o.optInt("failures", 0));
+
+        e.httpCode = o.optInt("httpCode", 0);
+
+        if (e.httpCode < 100 || e.httpCode > 599) {
+            e.httpCode = 0;
+        }
 
         int savedAvailability = o.optInt(
                 "availabilityStatus",
@@ -359,6 +407,8 @@ public class ServiceEntry {
         lastCheck = 0L;
         checks = 0;
         failures = 0;
+
+        httpCode = 0;
 
         availabilityStatus = UNKNOWN;
         stateSince = 0L;
