@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.certwatch.net.Fmt;
 import com.certwatch.net.Prefs;
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 import com.certwatch.net.core.Bg;
 import com.certwatch.net.core.CheckRunner;
@@ -138,6 +139,9 @@ public class MonitorFragment extends Fragment {
 
         configureInterval(c);
         configureSettings(c);
+        v.findViewById(R.id.btnProxyCertificates).setOnClickListener(
+                button -> ProxyConfigDialog.show(requireContext(), ProxySettings.PROFILE_CERTS)
+        );
         configureSiteList(c);
         configureButtons(v);
 
