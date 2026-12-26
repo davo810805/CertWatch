@@ -310,22 +310,22 @@ public final class Notifier {
     // ALERTAS DE HITOS DE VENCIMIENTO
     // ---------------------------------------------
 
-    public static void alertMilestone(
+    public static boolean alertMilestone(
             Context context,
             SiteEntry site,
             int days
     ) {
 
         if (context == null || site == null) {
-            return;
+            return false;
         }
 
         if (days != 15 && days != 3 && days != 1) {
-            return;
+            return false;
         }
 
         if (!site.hasCert || site.notAfter <= 0) {
-            return;
+            return false;
         }
 
         String siteTitle = getSiteTitle(site);
@@ -344,7 +344,7 @@ public final class Notifier {
                 + " día(s). Fecha: "
                 + Fmt.day(site.notAfter);
 
-        postAlert(
+        return postAlert(
                 context,
                 site,
                 title,
@@ -357,13 +357,17 @@ public final class Notifier {
     // PUBLICACIÓN DE NOTIFICACIONES
     // ---------------------------------------------
 
-    private static void postAlert(
+    private static boolean postAlert(
             Context context,
             SiteEntry site,
             String title,
             String text,
             int notificationType
     ) {
+
+        if (context == null || site == null) {
+            return false;
+        }
 
         try {
 
@@ -373,7 +377,7 @@ public final class Notifier {
                     NotificationManagerCompat.from(context);
 
             if (!manager.areNotificationsEnabled()) {
-                return;
+                return false;
             }
 
             Notification notification =
@@ -405,10 +409,15 @@ public final class Notifier {
                     notification
             );
 
+            return true;
+
         } catch (SecurityException ignored) {
             // El usuario puede haber revocado el permiso.
+            return false;
+
         } catch (RuntimeException ignored) {
             // No derribar el monitoreo por un error de notificación.
+            return false;
         }
     }
 
