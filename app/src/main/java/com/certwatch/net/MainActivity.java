@@ -338,7 +338,7 @@ public class MainActivity extends AppCompatActivity {
      */
     private void showAbout() {
 
-        String version = "2.0";
+        String version = "3.0";
 
         try {
 
