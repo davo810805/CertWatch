@@ -417,26 +417,30 @@ public final class CheckRunner {
 
         /*
          * Primero comprobamos los hitos.
-         * No dependen del temporizador general de 24 horas.
+         * Solo se guarda el hito si Android publica la notificación.
          */
         if (s.hasCert
                 && s.notAfter > 0
                 && isMilestone(s.daysLeft)
                 && s.lastMilestoneNotified != s.daysLeft) {
 
-            Notifier.alertMilestone(
+            boolean published = Notifier.alertMilestone(
                     c,
                     s,
                     s.daysLeft
             );
 
-            // Guardar qué hito ya fue notificado.
-            s.lastMilestoneNotified = s.daysLeft;
+            if (published) {
 
-            // Evitar una segunda alerta general inmediatamente después.
-            s.lastNotify = now;
+                s.lastMilestoneNotified = s.daysLeft;
 
-            return true;
+                // Evitar una segunda alerta general inmediatamente después.
+                s.lastNotify = now;
+
+                return true;
+            }
+
+            return false;
         }
 
         /*
