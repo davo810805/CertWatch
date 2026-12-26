@@ -42,6 +42,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int MENU_HELP = 1001;
     private static final int MENU_AUTHOR = 1002;
     private static final int MENU_ABOUT = 1003;
+    private static final int MENU_EXIT = 1004;
 
     private static final int[] IDS = {
             R.id.nav_monitor,
@@ -109,6 +110,12 @@ public class MainActivity extends AppCompatActivity {
 
         toolbar.getMenu().clear();
 
+        // Mostrar iconos en el menú de desbordamiento.
+        if (toolbar.getMenu() instanceof androidx.appcompat.view.menu.MenuBuilder) {
+            ((androidx.appcompat.view.menu.MenuBuilder) toolbar.getMenu())
+                    .setOptionalIconsVisible(true);
+        }
+
         toolbar.getMenu().add(
                 0,
                 MENU_HELP,
@@ -130,6 +137,19 @@ public class MainActivity extends AppCompatActivity {
                 "Acerca de / Versión"
         ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
 
+        toolbar.getMenu().findItem(MENU_HELP)
+                .setIcon(android.R.drawable.ic_menu_help);
+
+        toolbar.getMenu().findItem(MENU_AUTHOR)
+                .setIcon(android.R.drawable.ic_menu_myplaces);
+
+        toolbar.getMenu().findItem(MENU_ABOUT)
+                .setIcon(android.R.drawable.ic_menu_info_details);
+
+        toolbar.getMenu().add(0, MENU_EXIT, 3, "Salir")
+                .setIcon(android.R.drawable.ic_menu_close_clear_cancel)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+
         toolbar.setOnMenuItemClickListener(item -> {
 
             int id = item.getItemId();
@@ -146,6 +166,16 @@ public class MainActivity extends AppCompatActivity {
 
             if (id == MENU_ABOUT) {
                 showAbout();
+                return true;
+            }
+
+            if (id == MENU_EXIT) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Salir de CertWatch")
+                        .setMessage("¿Deseas cerrar la aplicación?")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Salir", (dialog, which) -> finishAffinity())
+                        .show();
                 return true;
             }
 
