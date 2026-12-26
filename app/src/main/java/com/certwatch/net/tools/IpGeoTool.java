@@ -180,7 +180,7 @@ public class IpGeoTool extends NetTool {
             String url = "https://ipwho.is/" + encodedIp;
 
             JSONObject json = new JSONObject(
-                    Http.get(url, TIMEOUT_MS)
+                    Http.get(ctx, url, TIMEOUT_MS)
             );
 
             checkCancelled();
@@ -229,7 +229,7 @@ public class IpGeoTool extends NetTool {
                     + "json/";
 
             JSONObject json = new JSONObject(
-                    Http.get(url, TIMEOUT_MS)
+                    Http.get(ctx, url, TIMEOUT_MS)
             );
 
             checkCancelled();
