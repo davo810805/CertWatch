@@ -157,7 +157,7 @@ public final class CheckRunner {
                         }
 
                         if (ssl) {
-                            SslChecker.check(s, timeoutMs, warn, crit);
+                            SslChecker.check(app, s, timeoutMs, warn, crit);
                         }
 
                         if (Thread.currentThread().isInterrupted()) {
