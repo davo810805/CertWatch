@@ -1,4 +1,4 @@
-
+```java
 package com.certwatch.net.data;
 
 import org.json.JSONObject;
@@ -55,8 +55,8 @@ public class ServiceEntry {
     /**
      * Registra una comprobación y actualiza las estadísticas.
      *
-     * Los resultados INCONCLUSIVE no se contabilizan como
-     * caídas ni como recuperaciones.
+     * Los resultados INCONCLUSIVE y UNKNOWN no generan
+     * transiciones ni modifican los tiempos de disponibilidad.
      */
     public synchronized void recordCheck(
             int newStatus,
@@ -103,20 +103,24 @@ public class ServiceEntry {
             return;
         }
 
-        // Se cierra el periodo del estado anterior.
-        long elapsed = stateSince > 0L
-                ? Math.max(0L, now - stateSince) : 0L;
+        // Evita acumular duraciones negativas.
+        long elapsed = 0L;
 
+        if (stateSince > 0L && now >= stateSince) {
+            elapsed = now - stateSince;
+        }
+
+        // Se cierra el periodo del estado anterior.
         if (availabilityStatus == UP) {
-            totalUptimeMs += elapsed;
+            totalUptimeMs = safeAdd(totalUptimeMs, elapsed);
         } else if (availabilityStatus == DOWN) {
-            totalDowntimeMs += elapsed;
+            totalDowntimeMs = safeAdd(totalDowntimeMs, elapsed);
         }
 
         // Se registra la transición.
         if (newStatus == DOWN) {
             outages++;
-        } else if (newStatus == UP) {
+        } else {
             recoveries++;
         }
 
@@ -132,10 +136,12 @@ public class ServiceEntry {
         long total = totalUptimeMs;
 
         if (availabilityStatus == UP && stateSince > 0L) {
-            total += Math.max(
-                    0L,
-                    System.currentTimeMillis() - stateSince
-            );
+
+            long now = System.currentTimeMillis();
+
+            if (now >= stateSince) {
+                total = safeAdd(total, now - stateSince);
+            }
         }
 
         return total;
@@ -149,30 +155,52 @@ public class ServiceEntry {
         long total = totalDowntimeMs;
 
         if (availabilityStatus == DOWN && stateSince > 0L) {
-            total += Math.max(
-                    0L,
-                    System.currentTimeMillis() - stateSince
-            );
+
+            long now = System.currentTimeMillis();
+
+            if (now >= stateSince) {
+                total = safeAdd(total, now - stateSince);
+            }
         }
 
         return total;
     }
 
     /**
-     * Porcentaje de disponibilidad calculado sobre los periodos
-     * concluyentes registrados.
+     * Porcentaje de disponibilidad.
+     * Devuelve -1 si todavía no existen periodos concluyentes.
      */
     public synchronized double getAvailabilityPercent() {
 
-        long uptime = getUptimeMs();
-        long downtime = getDowntimeMs();
-        long total = uptime + downtime;
+        double uptime = getUptimeMs();
+        double downtime = getDowntimeMs();
+        double total = uptime + downtime;
 
-        if (total <= 0L) {
+        if (total <= 0.0 || Double.isInfinite(total)) {
             return -1.0;
         }
 
         return (uptime * 100.0) / total;
+    }
+
+    /**
+     * Suma protegida contra desbordamiento.
+     */
+    private static long safeAdd(long a, long b) {
+
+        if (a < 0L) {
+            a = 0L;
+        }
+
+        if (b < 0L) {
+            b = 0L;
+        }
+
+        if (Long.MAX_VALUE - a < b) {
+            return Long.MAX_VALUE;
+        }
+
+        return a + b;
     }
 
     public synchronized JSONObject toJson() {
@@ -291,3 +319,4 @@ public class ServiceEntry {
         recoveries = 0;
     }
 }
+```
