@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -52,6 +53,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 + "Permite comprobar conectividad, comparar tiempos de respuesta "
                 + "de servidores DNS, revisar puertos TCP y comparar resultados "
                 + "con diagnósticos anteriores.\n\n"
+                + "Incluye una evaluación orientativa de 0 a 100 y un semáforo "
+                + "según las pruebas realizadas.\n\n"
                 + "Los resultados se guardan localmente en el teléfono. "
                 + "Se conservan los últimos 30 diagnósticos.\n\n"
                 + "Las pruebas se realizan directamente, sin utilizar el proxy "
@@ -150,6 +153,10 @@ public final class NetworkDiagnosticsTool extends NetTool {
         checkCancelled(out);
 
         StringBuilder report = new StringBuilder();
+        JSONObject metrics = new JSONObject();
+
+        metrics.put("connectivityScore", -1);
+        metrics.put("dnsScore", -1);
 
         line(out, report, "========================================");
         line(out, report, "       DIAGNÓSTICO AVANZADO DE RED");
@@ -161,15 +168,17 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "Tiempo máximo: " + timeout + " ms");
         line(out, report, "");
 
-        /*
-         * Comparar conexión ejecuta las tres pruebas.
-         * Después compara el informe obtenido con el anterior.
-         */
         boolean compareMode = MODE_COMPARE.equals(mode);
         boolean fullMode = MODE_FULL.equals(mode) || compareMode;
 
         if (fullMode || MODE_CONNECTIVITY.equals(mode)) {
-            runConnectivity(host, timeout, out, report);
+            runConnectivity(
+                    host,
+                    timeout,
+                    out,
+                    report,
+                    metrics
+            );
         }
 
         if (fullMode || MODE_DNS.equals(mode)) {
@@ -179,18 +188,26 @@ public final class NetworkDiagnosticsTool extends NetTool {
                     customDns,
                     timeout,
                     out,
-                    report
+                    report,
+                    metrics
             );
         }
 
         if (fullMode || MODE_PORTS.equals(mode)) {
-            runPorts(host, portsText, timeout, out, report);
+            runPorts(
+                    host,
+                    portsText,
+                    timeout,
+                    out,
+                    report,
+                    metrics
+            );
         }
 
         checkCancelled(out);
 
-        // Guardamos el informe de las pruebas actuales antes de añadir
-        // el apartado comparativo.
+        addEvaluation(metrics, out, report);
+
         String currentSummary = report.toString();
 
         if (compareMode) {
@@ -199,6 +216,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
                     connection,
                     host,
                     currentSummary,
+                    metrics,
                     out,
                     report
             );
@@ -209,7 +227,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 connection,
                 host,
                 mode,
-                currentSummary
+                currentSummary,
+                metrics
         );
 
         line(out, report, "");
@@ -223,10 +242,16 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String host,
             int timeout,
             Output out,
-            StringBuilder report
+            StringBuilder report,
+            JSONObject metrics
     ) throws Exception {
 
         line(out, report, "--- CONECTIVIDAD ---");
+
+        JSONObject connectivity = new JSONObject();
+        JSONObject tcpResults = new JSONObject();
+
+        metrics.put("connectivity", connectivity);
 
         InetAddress[] addresses;
 
@@ -235,10 +260,18 @@ public final class NetworkDiagnosticsTool extends NetTool {
             addresses = InetAddress.getAllByName(host);
             long dnsTime = System.currentTimeMillis() - start;
 
+            connectivity.put("resolved", true);
+            connectivity.put("resolveMs", dnsTime);
+
             line(out, report, "Resolución DNS: correcta");
             line(out, report, "Tiempo de resolución: " + dnsTime + " ms");
 
         } catch (Exception e) {
+            connectivity.put("resolved", false);
+            connectivity.put("resolveMs", -1);
+            connectivity.put("tcp", tcpResults);
+            metrics.put("connectivityScore", 0);
+
             line(out, report, "Resolución DNS: ERROR");
             line(out, report, "Detalle: " + safeMessage(e));
             line(out, report, "");
@@ -246,12 +279,19 @@ public final class NetworkDiagnosticsTool extends NetTool {
         }
 
         if (addresses.length == 0) {
+            connectivity.put("resolved", false);
+            connectivity.put("tcp", tcpResults);
+            metrics.put("connectivityScore", 0);
+
             line(out, report, "No se encontraron direcciones IP.");
             return;
         }
 
         InetAddress address = addresses[0];
         String ip = address.getHostAddress();
+
+        connectivity.put("ip", ip);
+        connectivity.put("tcp", tcpResults);
 
         line(out, report, "Dirección seleccionada: " + ip);
         line(out, report, "Direcciones encontradas: " + addresses.length);
@@ -263,6 +303,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
         try {
             boolean ping = ProcUtil.pingOnce(ip, pingSeconds);
 
+            connectivity.put("ping", ping ? "RESPONDE" : "SIN RESPUESTA");
+
             line(
                     out,
                     report,
@@ -271,14 +313,19 @@ public final class NetworkDiagnosticsTool extends NetTool {
             );
 
         } catch (Exception e) {
+            connectivity.put("ping", "NO DISPONIBLE");
+
             line(out, report, "Respuesta ICMP: no disponible");
             line(out, report, "Detalle: " + safeMessage(e));
         }
 
         checkCancelled(out);
 
-        testTcp(address, 443, timeout, out, report);
-        testTcp(address, 80, timeout, out, report);
+        testTcp(address, 443, timeout, out, report, tcpResults);
+        testTcp(address, 80, timeout, out, report, tcpResults);
+
+        int score = calculateConnectivityScore(tcpResults);
+        metrics.put("connectivityScore", score);
 
         line(out, report, "");
     }
@@ -288,7 +335,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
             int port,
             int timeout,
             Output out,
-            StringBuilder report
+            StringBuilder report,
+            JSONObject tcpResults
     ) throws Exception {
 
         checkCancelled(out);
@@ -307,19 +355,75 @@ public final class NetworkDiagnosticsTool extends NetTool {
         if (result == Probe.OPEN) {
             status = "ABIERTO";
         } else if (result == Probe.CLOSED) {
-            status = "CERRADO (el equipo responde)";
+            status = "CERRADO";
         } else if (result == Probe.FILTERED) {
-            status = "FILTRADO / SIN RESPUESTA";
+            status = "FILTRADO";
         } else {
             status = "ERROR";
+        }
+
+        JSONObject item = new JSONObject();
+        item.put("status", status);
+        item.put("ms", elapsed[0]);
+
+        tcpResults.put(String.valueOf(port), item);
+
+        String displayStatus;
+
+        if (result == Probe.CLOSED) {
+            displayStatus = "CERRADO (el equipo responde)";
+        } else if (result == Probe.FILTERED) {
+            displayStatus = "FILTRADO / SIN RESPUESTA";
+        } else {
+            displayStatus = status;
         }
 
         line(
                 out,
                 report,
-                "TCP " + port + ": " + status
+                "TCP " + port + ": " + displayStatus
                         + " | " + elapsed[0] + " ms"
         );
+    }
+
+    private int calculateConnectivityScore(JSONObject tcpResults) {
+
+        int score = 40;
+        int tested = 0;
+
+        int[] ports = {443, 80};
+
+        for (int port : ports) {
+            JSONObject item = tcpResults.optJSONObject(
+                    String.valueOf(port)
+            );
+
+            if (item == null) {
+                continue;
+            }
+
+            tested++;
+
+            String status = item.optString("status", "");
+
+            if ("ABIERTO".equals(status)) {
+                score += 30;
+            } else if ("CERRADO".equals(status)) {
+                // El equipo responde, aunque el servicio esté cerrado.
+                score += 20;
+            } else if ("FILTRADO".equals(status)) {
+                // No se confirma conectividad TCP con ese puerto.
+                score += 0;
+            } else {
+                tested--;
+            }
+        }
+
+        if (tested == 0) {
+            return 40;
+        }
+
+        return Math.min(100, score);
     }
 
     private void runDnsComparison(
@@ -328,7 +432,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String customDns,
             int timeout,
             Output out,
-            StringBuilder report
+            StringBuilder report,
+            JSONObject metrics
     ) throws Exception {
 
         line(out, report, "--- COMPARACIÓN DNS ---");
@@ -353,6 +458,9 @@ public final class NetworkDiagnosticsTool extends NetTool {
             servers.add(new String[]{"Personalizado", customDns});
         }
 
+        JSONArray dnsResults = new JSONArray();
+        metrics.put("dns", dnsResults);
+
         if (servers.isEmpty()) {
             line(out, report, "No hay servidores DNS seleccionados.");
             return;
@@ -362,13 +470,24 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "Tipo de consulta: A (IPv4)");
         line(out, report, "");
 
+        int totalScore = 0;
+        int scoredServers = 0;
+
         for (String[] server : servers) {
             checkCancelled(out);
 
             String name = server[0];
             String ip = server[1];
 
+            JSONObject item = new JSONObject();
+            item.put("name", name);
+            item.put("ip", ip);
+
+            dnsResults.put(item);
+
             if (!NetUtil.isIp(ip)) {
+                item.put("status", "INVALID");
+
                 line(
                         out,
                         report,
@@ -390,20 +509,41 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 long elapsed = System.currentTimeMillis() - start;
 
                 if (response == null) {
+                    item.put("status", "TIMEOUT");
+                    item.put("ms", -1);
+
+                    totalScore += 0;
+                    scoredServers++;
+
                     line(
                             out,
                             report,
                             name + " (" + ip + "): sin respuesta"
                     );
+
                 } else {
+                    item.put("ms", response.ms);
+                    item.put("rcode", response.rcode);
+
                     String result;
+                    int serverScore;
 
                     if (response.rcode == 0) {
                         result = "RESPUESTA CORRECTA";
+                        item.put("status", "OK");
+
+                        serverScore = dnsLatencyScore(response.ms);
+
                     } else {
-                        result = "RESPUESTA DNS RCODE "
-                                + response.rcode;
+                        result = "RESPUESTA DNS RCODE " + response.rcode;
+                        item.put("status", "RCODE");
+
+                        // Hubo respuesta DNS, aunque la consulta no terminó bien.
+                        serverScore = 40;
                     }
+
+                    totalScore += serverScore;
+                    scoredServers++;
 
                     line(
                             out,
@@ -418,6 +558,12 @@ public final class NetworkDiagnosticsTool extends NetTool {
             } catch (Exception e) {
                 long elapsed = System.currentTimeMillis() - start;
 
+                item.put("status", "ERROR");
+                item.put("ms", -1);
+
+                totalScore += 0;
+                scoredServers++;
+
                 line(
                         out,
                         report,
@@ -425,6 +571,13 @@ public final class NetworkDiagnosticsTool extends NetTool {
                                 + elapsed + " ms | " + safeMessage(e)
                 );
             }
+        }
+
+        if (scoredServers > 0) {
+            metrics.put(
+                    "dnsScore",
+                    Math.round((float) totalScore / scoredServers)
+            );
         }
 
         line(out, report, "");
@@ -437,15 +590,34 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "");
     }
 
+    private int dnsLatencyScore(long ms) {
+
+        if (ms <= 100) {
+            return 100;
+        } else if (ms <= 250) {
+            return 85;
+        } else if (ms <= 500) {
+            return 65;
+        } else if (ms <= 1000) {
+            return 40;
+        }
+
+        return 20;
+    }
+
     private void runPorts(
             String host,
             String portsText,
             int timeout,
             Output out,
-            StringBuilder report
+            StringBuilder report,
+            JSONObject metrics
     ) throws Exception {
 
         line(out, report, "--- PUERTOS Y SERVICIOS ---");
+
+        JSONArray portResults = new JSONArray();
+        metrics.put("ports", portResults);
 
         InetAddress address;
 
@@ -505,11 +677,18 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 status = "CERRADO";
             } else if (result == Probe.FILTERED) {
                 filtered++;
-                status = "FILTRADO / TIMEOUT";
+                status = "FILTRADO";
             } else {
                 errors++;
                 status = "ERROR";
             }
+
+            JSONObject item = new JSONObject();
+            item.put("port", port);
+            item.put("status", status);
+            item.put("ms", elapsed[0]);
+            item.put("service", Services.name(port));
+            portResults.put(item);
 
             line(
                     out,
@@ -535,11 +714,112 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "");
     }
 
+    private void addEvaluation(
+            JSONObject metrics,
+            Output out,
+            StringBuilder report
+    ) throws Exception {
+
+        line(out, report, "--- EVALUACIÓN GENERAL ---");
+
+        int connectivityScore = metrics.optInt("connectivityScore", -1);
+        int dnsScore = metrics.optInt("dnsScore", -1);
+
+        int total = 0;
+        int categories = 0;
+
+        if (connectivityScore >= 0) {
+            total += connectivityScore;
+            categories++;
+        }
+
+        if (dnsScore >= 0) {
+            total += dnsScore;
+            categories++;
+        }
+
+        if (categories == 0) {
+            metrics.put("score", -1);
+            metrics.put("trafficLight", "NO EVALUADO");
+
+            line(
+                    out,
+                    report,
+                    "Puntuación: no disponible para este tipo de prueba."
+            );
+            line(
+                    out,
+                    report,
+                    "Los puertos se muestran como información, "
+                            + "pero no determinan por sí solos la calidad de la conexión."
+            );
+            line(out, report, "");
+            return;
+        }
+
+        int score = Math.round((float) total / categories);
+
+        String light;
+
+        if (score >= 80) {
+            light = "VERDE";
+        } else if (score >= 50) {
+            light = "AMARILLO";
+        } else {
+            light = "ROJO";
+        }
+
+        metrics.put("score", score);
+        metrics.put("trafficLight", light);
+
+        line(
+                out,
+                report,
+                "Semáforo: " + light
+        );
+        line(
+                out,
+                report,
+                "Puntuación general: " + score + " / 100"
+        );
+
+        if (connectivityScore >= 0) {
+            line(
+                    out,
+                    report,
+                    "Evaluación de conectividad: "
+                            + connectivityScore + " / 100"
+            );
+        }
+
+        if (dnsScore >= 0) {
+            line(
+                    out,
+                    report,
+                    "Evaluación DNS: " + dnsScore + " / 100"
+            );
+        }
+
+        line(
+                out,
+                report,
+                "La puntuación es orientativa y depende de las pruebas realizadas."
+        );
+        line(
+                out,
+                report,
+                "ICMP y los puertos cerrados no se consideran por sí solos "
+                        + "una prueba de falta de Internet."
+        );
+        line(out, report, "");
+    }
+
     private void comparePrevious(
             Context ctx,
             String connection,
             String host,
             String current,
+            JSONObject currentMetrics,
             Output out,
             StringBuilder report
     ) throws Exception {
@@ -577,26 +857,17 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(
                 out,
                 report,
-                "Conexión: " + previous.optString(
-                        "connection",
-                        "Sin nombre"
-                )
+                "Conexión: " + previous.optString("connection", "Sin nombre")
         );
         line(
                 out,
                 report,
-                "Destino: " + previous.optString(
-                        "host",
-                        "Desconocido"
-                )
+                "Destino: " + previous.optString("host", "Desconocido")
         );
         line(
                 out,
                 report,
-                "Fecha: " + previous.optString(
-                        "date",
-                        "Desconocida"
-                )
+                "Fecha: " + previous.optString("date", "Desconocida")
         );
 
         line(out, report, "");
@@ -604,6 +875,29 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(out, report, "Conexión: " + connection);
         line(out, report, "Destino: " + host);
         line(out, report, "Fecha: " + now());
+
+        JSONObject previousMetrics = previous.optJSONObject("metrics");
+
+        line(out, report, "");
+        line(out, report, "--- CAMBIOS DETECTADOS ---");
+
+        if (previousMetrics == null) {
+            line(
+                    out,
+                    report,
+                    "El diagnóstico anterior no contiene métricas estructuradas."
+            );
+            line(
+                    out,
+                    report,
+                    "Se muestran los informes completos para su comparación manual."
+            );
+        } else {
+            compareScores(previousMetrics, currentMetrics, out, report);
+            compareConnectivity(previousMetrics, currentMetrics, out, report);
+            compareDns(previousMetrics, currentMetrics, out, report);
+            comparePorts(previousMetrics, currentMetrics, out, report);
+        }
 
         line(out, report, "");
         line(out, report, "INFORME ANTERIOR");
@@ -620,14 +914,359 @@ public final class NetworkDiagnosticsTool extends NetTool {
         line(
                 out,
                 report,
-                "La comparación presenta ambos informes para revisar "
-                        + "cambios en conectividad, tiempos DNS y puertos."
+                "Los resultados dependen de las condiciones de cada conexión."
         );
+    }
+
+    private void compareScores(
+            JSONObject previous,
+            JSONObject current,
+            Output out,
+            StringBuilder report
+    ) {
+
+        int oldScore = previous.optInt("score", -1);
+        int newScore = current.optInt("score", -1);
+
+        if (oldScore < 0 || newScore < 0) {
+            line(
+                    out,
+                    report,
+                    "Puntuación: no hay dos evaluaciones comparables."
+            );
+            return;
+        }
+
+        int difference = newScore - oldScore;
+
         line(
                 out,
                 report,
-                "Los resultados dependen de las condiciones de cada conexión."
+                "Puntuación: " + oldScore + " → " + newScore
+                        + " (" + signed(difference) + " puntos)"
         );
+
+        if (difference > 0) {
+            line(out, report, "Resultado: MEJORÓ la puntuación general.");
+        } else if (difference < 0) {
+            line(out, report, "Resultado: EMPEORÓ la puntuación general.");
+        } else {
+            line(out, report, "Resultado: la puntuación se mantiene igual.");
+        }
+    }
+
+    private void compareConnectivity(
+            JSONObject previous,
+            JSONObject current,
+            Output out,
+            StringBuilder report
+    ) throws Exception {
+
+        JSONObject oldConn = previous.optJSONObject("connectivity");
+        JSONObject newConn = current.optJSONObject("connectivity");
+
+        if (oldConn == null || newConn == null) {
+            line(
+                    out,
+                    report,
+                    "Conectividad: no hay dos pruebas comparables."
+            );
+            return;
+        }
+
+        line(out, report, "Conectividad:");
+
+        boolean oldResolved = oldConn.optBoolean("resolved", false);
+        boolean newResolved = newConn.optBoolean("resolved", false);
+
+        if (oldResolved != newResolved) {
+            line(
+                    out,
+                    report,
+                    "Resolución: " + (oldResolved ? "correcta" : "fallida")
+                            + " → " + (newResolved ? "correcta" : "fallida")
+            );
+        } else {
+            line(
+                    out,
+                    report,
+                    "Resolución: sin cambios ("
+                            + (newResolved ? "correcta" : "fallida") + ")."
+            );
+        }
+
+        long oldResolve = oldConn.optLong("resolveMs", -1);
+        long newResolve = newConn.optLong("resolveMs", -1);
+
+        compareTime(
+                "Tiempo de resolución",
+                oldResolve,
+                newResolve,
+                out,
+                report
+        );
+
+        JSONObject oldTcp = oldConn.optJSONObject("tcp");
+        JSONObject newTcp = newConn.optJSONObject("tcp");
+
+        if (oldTcp == null || newTcp == null) {
+            return;
+        }
+
+        compareTcpPort(443, oldTcp, newTcp, out, report);
+        compareTcpPort(80, oldTcp, newTcp, out, report);
+    }
+
+    private void compareTcpPort(
+            int port,
+            JSONObject oldTcp,
+            JSONObject newTcp,
+            Output out,
+            StringBuilder report
+    ) {
+
+        JSONObject oldItem = oldTcp.optJSONObject(String.valueOf(port));
+        JSONObject newItem = newTcp.optJSONObject(String.valueOf(port));
+
+        if (oldItem == null || newItem == null) {
+            return;
+        }
+
+        String oldStatus = oldItem.optString("status", "DESCONOCIDO");
+        String newStatus = newItem.optString("status", "DESCONOCIDO");
+
+        if (!oldStatus.equals(newStatus)) {
+            line(
+                    out,
+                    report,
+                    "TCP " + port + ": " + oldStatus + " → " + newStatus
+            );
+        } else {
+            line(
+                    out,
+                    report,
+                    "TCP " + port + ": sin cambios (" + newStatus + ")."
+            );
+        }
+
+        compareTime(
+                "Tiempo TCP " + port,
+                oldItem.optLong("ms", -1),
+                newItem.optLong("ms", -1),
+                out,
+                report
+        );
+    }
+
+    private void compareDns(
+            JSONObject previous,
+            JSONObject current,
+            Output out,
+            StringBuilder report
+    ) {
+
+        JSONArray oldDns = previous.optJSONArray("dns");
+        JSONArray newDns = current.optJSONArray("dns");
+
+        if (oldDns == null || newDns == null) {
+            line(
+                    out,
+                    report,
+                    "DNS: no hay dos pruebas comparables."
+            );
+            return;
+        }
+
+        line(out, report, "Servidores DNS:");
+
+        Map<String, JSONObject> oldByIp = new HashMap<>();
+
+        for (int i = 0; i < oldDns.length(); i++) {
+            JSONObject item = oldDns.optJSONObject(i);
+
+            if (item != null) {
+                String ip = item.optString("ip", "");
+
+                if (!ip.isEmpty()) {
+                    oldByIp.put(ip, item);
+                }
+            }
+        }
+
+        int compared = 0;
+
+        for (int i = 0; i < newDns.length(); i++) {
+            JSONObject newItem = newDns.optJSONObject(i);
+
+            if (newItem == null) {
+                continue;
+            }
+
+            String ip = newItem.optString("ip", "");
+            JSONObject oldItem = oldByIp.get(ip);
+
+            if (oldItem == null) {
+                continue;
+            }
+
+            compared++;
+
+            String name = newItem.optString("name", ip);
+            String oldStatus = oldItem.optString("status", "DESCONOCIDO");
+            String newStatus = newItem.optString("status", "DESCONOCIDO");
+
+            if (!oldStatus.equals(newStatus)) {
+                line(
+                        out,
+                        report,
+                        name + ": " + oldStatus + " → " + newStatus
+                );
+            } else {
+                line(
+                        out,
+                        report,
+                        name + ": estado sin cambios (" + newStatus + ")."
+                );
+            }
+
+            compareTime(
+                    name + " (" + ip + ")",
+                    oldItem.optLong("ms", -1),
+                    newItem.optLong("ms", -1),
+                    out,
+                    report
+            );
+        }
+
+        if (compared == 0) {
+            line(
+                    out,
+                    report,
+                    "No hay servidores DNS coincidentes entre ambos diagnósticos."
+            );
+        }
+    }
+
+    private void comparePorts(
+            JSONObject previous,
+            JSONObject current,
+            Output out,
+            StringBuilder report
+    ) {
+
+        JSONArray oldPorts = previous.optJSONArray("ports");
+        JSONArray newPorts = current.optJSONArray("ports");
+
+        if (oldPorts == null || newPorts == null) {
+            line(
+                    out,
+                    report,
+                    "Puertos: no hay dos pruebas comparables."
+            );
+            return;
+        }
+
+        line(out, report, "Puertos TCP:");
+
+        Map<Integer, JSONObject> oldByPort = new HashMap<>();
+
+        for (int i = 0; i < oldPorts.length(); i++) {
+            JSONObject item = oldPorts.optJSONObject(i);
+
+            if (item != null) {
+                oldByPort.put(item.optInt("port", -1), item);
+            }
+        }
+
+        int compared = 0;
+
+        for (int i = 0; i < newPorts.length(); i++) {
+            JSONObject newItem = newPorts.optJSONObject(i);
+
+            if (newItem == null) {
+                continue;
+            }
+
+            int port = newItem.optInt("port", -1);
+            JSONObject oldItem = oldByPort.get(port);
+
+            if (oldItem == null) {
+                continue;
+            }
+
+            compared++;
+
+            String oldStatus = oldItem.optString("status", "DESCONOCIDO");
+            String newStatus = newItem.optString("status", "DESCONOCIDO");
+
+            if (!oldStatus.equals(newStatus)) {
+                line(
+                        out,
+                        report,
+                        "Puerto " + port + ": "
+                                + oldStatus + " → " + newStatus
+                );
+            } else {
+                line(
+                        out,
+                        report,
+                        "Puerto " + port + ": sin cambios (" + newStatus + ")."
+                );
+            }
+
+            compareTime(
+                    "Tiempo puerto " + port,
+                    oldItem.optLong("ms", -1),
+                    newItem.optLong("ms", -1),
+                    out,
+                    report
+            );
+        }
+
+        if (compared == 0) {
+            line(
+                    out,
+                    report,
+                    "No hay puertos coincidentes entre ambos diagnósticos."
+            );
+        }
+    }
+
+    private void compareTime(
+            String label,
+            long oldMs,
+            long newMs,
+            Output out,
+            StringBuilder report
+    ) {
+
+        if (oldMs < 0 || newMs < 0) {
+            return;
+        }
+
+        long difference = newMs - oldMs;
+
+        String result;
+
+        if (difference < 0) {
+            result = "mejoró";
+        } else if (difference > 0) {
+            result = "aumentó";
+        } else {
+            result = "sin cambios";
+        }
+
+        line(
+                out,
+                report,
+                label + ": " + oldMs + " ms → " + newMs
+                        + " ms (" + result + ", "
+                        + signed(difference) + " ms)."
+        );
+    }
+
+    private String signed(long value) {
+        return value > 0 ? "+" + value : String.valueOf(value);
     }
 
     private void saveHistory(
@@ -635,7 +1274,8 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String connection,
             String host,
             String mode,
-            String summary
+            String summary,
+            JSONObject metrics
     ) {
 
         try {
@@ -662,6 +1302,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
             entry.put("date", now());
             entry.put("timestamp", System.currentTimeMillis());
             entry.put("summary", summary);
+            entry.put("metrics", metrics);
 
             newHistory.put(entry);
 
