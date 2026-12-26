@@ -1,4 +1,516 @@
-```java
+package com.certwatch.net.ui;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.Fragment;
+
+import com.certwatch.net.R;
+import com.certwatch.net.core.ServiceMonitorService;
+import com.certwatch.net.core.ServiceProbe;
+import com.certwatch.net.data.EventItem;
+import com.certwatch.net.data.ServiceBackup;
+import com.certwatch.net.data.ServiceEntry;
+import com.certwatch.net.data.ServiceStore;
+import com.certwatch.net.data.SiteStore;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+
+import java.io.IOException;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Módulo de servicios TCP/UDP.
+ * Incluye configuración, monitoreo, estadísticas e historial.
+ */
+public class ServicesFragment extends Fragment {
+
+    private LinearLayout content;
+    private String section = "HOME";
+
+    private final Handler mainHandler =
+            new Handler(Looper.getMainLooper());
+
+    private boolean receiverRegistered = false;
+    private boolean manualChecking = false;
+
+    private ActivityResultLauncher<String> exportBackupLauncher;
+    private ActivityResultLauncher<String[]> importBackupLauncher;
+
+    @Override
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        exportBackupLauncher = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument("application/json"),
+                this::onBackupExportDestination
+        );
+
+        importBackupLauncher = registerForActivityResult(
+                new ActivityResultContracts.OpenDocument(),
+                this::onBackupImportSource
+        );
+    }
+
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (isAdded()) {
+                showSection();
+            }
+        }
+    };
+
+    @Nullable
+    @Override
+    public View onCreateView(
+            @NonNull android.view.LayoutInflater inflater,
+            @Nullable ViewGroup parent,
+            @Nullable Bundle state) {
+
+        ScrollView scroll = new ScrollView(requireContext());
+
+        content = new LinearLayout(requireContext());
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        int padding = dp(14);
+        content.setPadding(padding, padding, padding, padding);
+
+        scroll.addView(
+                content,
+                new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        showSection();
+
+        return scroll;
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                    requireContext(),
+                    receiver,
+                    new IntentFilter(
+                            ServiceMonitorService.ACTION_UPDATED
+                    ),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+            );
+
+            receiverRegistered = true;
+        }
+
+        showSection();
+    }
+
+    @Override
+    public void onStop() {
+        if (receiverRegistered) {
+            try {
+                requireContext().unregisterReceiver(receiver);
+            } catch (Exception ignored) {
+            }
+
+            receiverRegistered = false;
+        }
+
+        super.onStop();
+    }
+
+    private void showSection() {
+
+        if (content == null || !isAdded()) {
+            return;
+        }
+
+        content.removeAllViews();
+
+        if ("HOME".equals(section)) {
+            showHome();
+
+        } else if ("CONFIG".equals(section)) {
+            showConfig();
+
+        } else if ("MONITOR".equals(section)) {
+            showMonitor();
+
+        } else if ("STATS".equals(section)) {
+            showStats();
+
+        } else if ("EVENTS".equals(section)) {
+            showEvents();
+        }
+    }
+
+    // ---------------------------------------------------------
+    // INICIO
+    // ---------------------------------------------------------
+
+    private void showHome() {
+
+        heading(
+                "Servicios",
+                "Supervisión de puertos y servicios TCP/UDP"
+        );
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int uncertain = 0;
+
+        for (ServiceEntry entry : entries) {
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+            } else {
+                uncertain++;
+            }
+        }
+
+        card(
+                "Resumen actual",
+                entries.size() + " servicios configurados\n"
+                        + up + " arriba · "
+                        + down + " caídos · "
+                        + uncertain + " sin confirmar"
+        );
+
+        action(
+                "Configuración de servicio",
+                "Agregar, editar y administrar servicios",
+                "CONFIG"
+        );
+
+        action(
+                "Monitoreo de servicios",
+                "Consultar estados y tiempos de respuesta",
+                "MONITOR"
+        );
+
+        action(
+                "Estadísticas",
+                "Disponibilidad, verificaciones y fallos",
+                "STATS"
+        );
+
+        action(
+                "Eventos y alertas",
+                "Historial de cambios de estado",
+                "EVENTS"
+        );
+
+        card(
+                "Monitoreo automático",
+                stateLabel(ServiceStore.state(requireContext()))
+        );
+
+        buttons(
+                new String[]{"Iniciar", "Pausar", "Detener"},
+                new Runnable[]{
+                        this::startMonitoring,
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_PAUSE
+                            );
+                            toast("Monitoreo pausado");
+                        },
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_STOP
+                            );
+                            toast("Monitoreo detenido");
+                        }
+                }
+        );
+    }
+
+    private void startMonitoring() {
+
+        if (manualChecking) {
+            toast("Espera a que termine la comprobación manual");
+            return;
+        }
+
+        if (ServiceStore.load(requireContext()).isEmpty()) {
+            toast("Agrega al menos un servicio");
+            return;
+        }
+
+        ServiceMonitorService.send(
+                requireContext(),
+                ServiceMonitorService.ACTION_START
+        );
+
+        toast("Monitoreo iniciado");
+    }
+
+    // ---------------------------------------------------------
+    // CONFIGURACIÓN
+    // ---------------------------------------------------------
+
+    private void showConfig() {
+
+        toolbarBack("Configuración de servicios", "HOME");
+
+        MaterialButton add = button("＋ Agregar servicio");
+
+        add.setOnClickListener(v -> editService(null));
+
+        content.addView(add);
+
+        MaterialButton interval = button(
+                "Intervalo de verificación: "
+                        + ServiceStore.intervalSeconds(requireContext())
+                        + " segundos"
+        );
+
+        interval.setOnClickListener(v -> chooseInterval());
+
+        content.addView(interval);
+
+        // Respaldo de la configuración de servicios.
+        LinearLayout backupRow = horizontal();
+
+        MaterialButton exportButton = button("Exportar");
+        exportButton.setIcon(ContextCompat.getDrawable(
+                requireContext(), R.drawable.ic_export_config
+        ));
+        exportButton.setIconSize(dp(20));
+        exportButton.setIconPadding(dp(8));
+        exportButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        exportButton.setOnClickListener(v -> exportConfiguration());
+
+        MaterialButton importButton = button("Importar");
+        importButton.setIcon(ContextCompat.getDrawable(
+                requireContext(), R.drawable.ic_import_config
+        ));
+        importButton.setIconSize(dp(20));
+        importButton.setIconPadding(dp(8));
+        importButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        importButton.setOnClickListener(v -> importConfiguration());
+
+        LinearLayout.LayoutParams backupButtonParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+        backupButtonParams.setMargins(dp(2), dp(4), dp(2), dp(8));
+
+        backupRow.addView(exportButton, backupButtonParams);
+
+        LinearLayout.LayoutParams importButtonParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
+        importButtonParams.setMargins(dp(2), dp(4), dp(2), dp(8));
+
+        backupRow.addView(importButton, importButtonParams);
+        content.addView(backupRow);
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        for (ServiceEntry entry : entries) {
+
+            MaterialCardView card = cardView();
+
+            LinearLayout box = vertical();
+            box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+            box.addView(text(entry.name, 16, true));
+
+            box.addView(
+                    text(
+                            entry.host + ":" + entry.port
+                                    + " · " + entry.protocol,
+                            13,
+                            false
+                    )
+            );
+
+            buttonsInto(
+                    box,
+                    new String[]{"Editar", "Eliminar"},
+                    new Runnable[]{
+                            () -> editService(entry),
+                            () -> confirmDelete(entry)
+                    }
+            );
+
+            card.addView(box);
+            content.addView(card);
+        }
+
+        if (entries.isEmpty()) {
+            content.addView(
+                    text(
+                            "Todavía no hay servicios configurados.",
+                            14,
+                            false
+                    )
+            );
+        }
+    }
+
+    // ---------------------------------------------------------
+    // RESPALDO DE CONFIGURACIÓN
+    // ---------------------------------------------------------
+
+    /** Abre el selector de Android para guardar el respaldo JSON. */
+    private void exportConfiguration() {
+
+        if (ServiceStore.load(requireContext()).isEmpty()) {
+            toast("No hay servicios para exportar");
+            return;
+        }
+
+        if (exportBackupLauncher != null) {
+            exportBackupLauncher.launch("CertWatch_servicios.json");
+        }
+    }
+
+    /** Recibe el destino elegido y escribe el respaldo. */
+    private void onBackupExportDestination(@Nullable Uri destination) {
+
+        if (destination == null || !isAdded()) {
+            return;
+        }
+
+        try {
+            JSONArray services = ServiceStore.exportConfig(requireContext());
+
+            ServiceBackup.exportServices(
+                    requireContext(),
+                    destination,
+                    services
+            );
+
+            toast("Respaldo exportado correctamente");
+
+        } catch (IOException | JSONException | RuntimeException e) {
+            toast("No se pudo exportar el respaldo: "
+                    + safeError(e));
+        }
+    }
+
+    /** Abre el selector de Android para elegir un respaldo JSON. */
+    private void importConfiguration() {
+
+        if (importBackupLauncher != null) {
+            importBackupLauncher.launch(new String[]{
+                    "application/json",
+                    "text/json",
+                    "application/octet-stream"
+            });
+        }
+    }
+
+    /** Valida el archivo y agrega únicamente servicios nuevos. */
+    private void onBackupImportSource(@Nullable Uri source) {
+
+        if (source == null || !isAdded()) {
+            return;
+        }
+
+        try {
+            JSONArray services = ServiceBackup.importServices(
+                    requireContext(),
+                    source
+            );
+
+            int added = ServiceStore.importConfig(
+                    requireContext(),
+                    services
+            );
+
+            if (added > 0) {
+                toast("Respaldo importado: " + added
+                        + (added == 1 ? " servicio agregado" : " servicios agregados"));
+            } else {
+                toast("No se agregaron servicios nuevos. "
+                        + "Pueden estar repetidos o no ser válidos.");
+            }
+
+            section = "CONFIG";
+            showSection();
+
+        } catch (IOException | JSONException | RuntimeException e) {
+            toast("No se pudo importar el respaldo: "
+                    + safeError(e));
+        }
+    }
+
+    private String safeError(Exception error) {
+        String message = error.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? "archivo no válido" : message;
+    }
+
+    private void confirmDelete(ServiceEntry entry) {
+
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Eliminar servicio")
+                .setMessage(
+                        "¿Deseas eliminar el servicio "
+                                + entry.name + "?"
+                )
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Eliminar", (dialog, which) -> {
+
+                    boolean removed = ServiceStore.remove(
+                            requireContext(),
+                            entry.id
+                    );
+
+                    if (removed) {
+                        toast("Servicio eliminado");
+                    } else {
+                        toast("No se pudo eliminar el servicio");
+                    }
+
                     showSection();
                 })
                 .show();
@@ -212,3 +724,661 @@
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
+
+    // ---------------------------------------------------------
+    // MONITOREO
+    // ---------------------------------------------------------
+
+    private void showMonitor() {
+
+        toolbarBack("Monitoreo de servicios", "HOME");
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int uncertain = 0;
+
+        for (ServiceEntry entry : entries) {
+
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+
+            } else {
+                uncertain++;
+            }
+        }
+
+        card(
+                "Estado general",
+                "🟢 " + up + " arriba\n"
+                        + "🔴 " + down + " caídos\n"
+                        + "⚪ " + uncertain + " sin confirmar\n\n"
+                        + "Monitoreo: "
+                        + stateLabel(ServiceStore.state(requireContext()))
+        );
+
+        buttons(
+                new String[]{"Verificar ahora", "Iniciar"},
+                new Runnable[]{
+                        this::checkAll,
+                        this::startMonitoring
+                }
+        );
+
+        buttons(
+                new String[]{"Pausar", "Detener"},
+                new Runnable[]{
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_PAUSE
+                            );
+                            toast("Monitoreo pausado");
+                        },
+                        () -> {
+                            ServiceMonitorService.send(
+                                    requireContext(),
+                                    ServiceMonitorService.ACTION_STOP
+                            );
+                            toast("Monitoreo detenido");
+                        }
+                }
+        );
+
+        for (ServiceEntry entry : entries) {
+
+            MaterialCardView card = cardView();
+
+            LinearLayout row = horizontal();
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+            TextView lamp = text(
+                    lamp(entry.status),
+                    26,
+                    true
+            );
+
+            lamp.setTextColor(statusColor(entry.status));
+
+            row.addView(lamp);
+
+            LinearLayout info = vertical();
+            info.setPadding(dp(10), 0, 0, 0);
+
+            info.addView(text(entry.name, 15, true));
+
+            info.addView(
+                    text(
+                            entry.host + ":" + entry.port
+                                    + " · " + entry.protocol,
+                            13,
+                            false
+                    )
+            );
+
+            String latency = entry.responseMs >= 0
+                    ? entry.responseMs + " ms"
+                    : "—";
+
+            info.addView(
+                    text(
+                            statusText(entry.status) + " · " + latency,
+                            13,
+                            true
+                    )
+            );
+
+            info.addView(
+                    text(
+                            entry.lastCheck > 0
+                                    ? "Última comprobación: "
+                                    + DateFormat.getDateTimeInstance()
+                                    .format(new Date(entry.lastCheck))
+                                    : "Sin comprobar",
+                            11,
+                            false
+                    )
+            );
+
+            row.addView(
+                    info,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    )
+            );
+
+            card.addView(row);
+            content.addView(card);
+        }
+
+        if (entries.isEmpty()) {
+            content.addView(
+                    text(
+                            "Configura servicios para comenzar el monitoreo.",
+                            14,
+                            false
+                    )
+            );
+        }
+    }
+
+    /**
+     * Comprobación manual disponible cuando el monitoreo automático
+     * está detenido o pausado.
+     */
+    private void checkAll() {
+
+        Context context = requireContext().getApplicationContext();
+
+        if (manualChecking) {
+            toast("Ya hay una comprobación manual en ejecución");
+            return;
+        }
+
+        String state = ServiceStore.state(context);
+
+        if ("RUNNING".equals(state)) {
+            toast("El monitoreo automático ya está ejecutándose");
+            return;
+        }
+
+        List<ServiceEntry> entries = ServiceStore.load(context);
+
+        if (entries.isEmpty()) {
+            toast("No hay servicios configurados");
+            return;
+        }
+
+        manualChecking = true;
+        toast("Comprobando servicios...");
+
+        new Thread(() -> {
+
+            try {
+
+                for (ServiceEntry entry : entries) {
+
+                    int previousStatus = entry.status;
+
+                    ServiceProbe.Result result =
+                            ServiceProbe.check(entry, 5000);
+
+                    entry.status = result.status;
+                    entry.responseMs = result.elapsed;
+                    entry.lastCheck = System.currentTimeMillis();
+                    entry.checks++;
+
+                    if (result.status == ServiceEntry.DOWN) {
+                        entry.failures++;
+                    }
+
+                    boolean saved = ServiceStore.updateResult(
+                            context,
+                            entry
+                    );
+
+                    if (saved && previousStatus != result.status) {
+
+                        if (result.status == ServiceEntry.INCONCLUSIVE
+                                && previousStatus == ServiceEntry.UNKNOWN) {
+                            continue;
+                        }
+
+                        String level;
+
+                        if (result.status == ServiceEntry.DOWN) {
+                            level = EventItem.CRIT;
+
+                        } else if (result.status == ServiceEntry.UP) {
+                            level = EventItem.OK;
+
+                        } else {
+                            level = EventItem.WARN;
+                        }
+
+                        String message;
+
+                        if (previousStatus == ServiceEntry.UNKNOWN) {
+                            message = "Estado inicial: "
+                                    + statusText(result.status);
+                        } else {
+                            message = "Cambio de estado: "
+                                    + statusText(previousStatus)
+                                    + " → "
+                                    + statusText(result.status);
+                        }
+
+                        message += " · "
+                                + entry.host + ":" + entry.port
+                                + " " + entry.protocol
+                                + " · " + result.detail;
+
+                        SiteStore.addEvent(
+                                context,
+                                level,
+                                "Servicio: " + entry.name,
+                                message
+                        );
+                    }
+                }
+
+            } finally {
+
+                mainHandler.post(() -> {
+
+                    manualChecking = false;
+
+                    // Actualiza las pantallas aunque el usuario haya cambiado de pestaña.
+                    Intent update = new Intent(
+                            ServiceMonitorService.ACTION_UPDATED
+                    );
+                    update.setPackage(context.getPackageName());
+                    context.sendBroadcast(update);
+
+                    if (isAdded()) {
+                        toast("Comprobación finalizada");
+                        showSection();
+                    }
+                });
+            }
+
+        }).start();
+    }
+
+    // ---------------------------------------------------------
+    // ESTADÍSTICAS
+    // ---------------------------------------------------------
+
+    private void showStats() {
+
+        toolbarBack("Estadísticas", "HOME");
+
+        List<ServiceEntry> entries =
+                ServiceStore.load(requireContext());
+
+        int up = 0;
+        int down = 0;
+        int unknown = 0;
+        int checks = 0;
+        int failures = 0;
+
+        for (ServiceEntry entry : entries) {
+
+            if (entry.status == ServiceEntry.UP) {
+                up++;
+
+            } else if (entry.status == ServiceEntry.DOWN) {
+                down++;
+
+            } else {
+                unknown++;
+            }
+
+            checks += entry.checks;
+            failures += entry.failures;
+        }
+
+        int confirmed = up + down;
+
+        String availability = confirmed > 0
+                ? (up * 100 / confirmed) + "%"
+                : "—";
+
+        card(
+                "Disponibilidad confirmada",
+                availability
+                        + "\nServicios configurados: " + entries.size()
+                        + "\nArriba: " + up
+                        + " · Caídos: " + down
+                        + "\nSin confirmar: " + unknown
+        );
+
+        card(
+                "Actividad general",
+                "Comprobaciones realizadas: " + checks
+                        + "\nFallos detectados: " + failures
+        );
+
+        for (ServiceEntry entry : entries) {
+
+            card(
+                    entry.name,
+                    "Dirección: " + entry.host + ":" + entry.port
+                            + "\nProtocolo: " + entry.protocol
+                            + "\nComprobaciones: " + entry.checks
+                            + "\nFallos: " + entry.failures
+                            + "\nEstado: " + statusText(entry.status)
+            );
+        }
+    }
+
+    // ---------------------------------------------------------
+    // EVENTOS
+    // ---------------------------------------------------------
+
+    private void showEvents() {
+
+        toolbarBack("Eventos de servicios", "HOME");
+
+        List<EventItem> events =
+                SiteStore.events(requireContext());
+
+        int shown = 0;
+
+        for (int i = events.size() - 1; i >= 0; i--) {
+
+            EventItem event = events.get(i);
+
+            if (event.site != null
+                    && event.site.startsWith("Servicio:")) {
+
+                card(
+                        DateFormat.getDateTimeInstance().format(
+                                new Date(event.time)
+                        ) + " · " + event.site,
+                        event.message
+                );
+
+                shown++;
+            }
+        }
+
+        if (shown == 0) {
+            content.addView(
+                    text(
+                            "Todavía no hay cambios de estado registrados. "
+                                    + "Inicia el monitoreo para comenzar.",
+                            14,
+                            false
+                    )
+            );
+        }
+    }
+
+    // ---------------------------------------------------------
+    // COMPONENTES DE INTERFAZ
+    // ---------------------------------------------------------
+
+    private void heading(String title, String subtitle) {
+
+        content.addView(text(title, 22, true));
+        content.addView(text(subtitle, 13, false));
+    }
+
+    private void toolbarBack(String title, String target) {
+
+        MaterialButton back = button("‹  " + title);
+
+        back.setOnClickListener(v -> {
+            section = target;
+            showSection();
+        });
+
+        content.addView(back);
+    }
+
+    private void action(
+            String title,
+            String description,
+            String target) {
+
+        MaterialCardView card = cardView();
+
+        LinearLayout box = vertical();
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        box.addView(text(title + "   ›", 17, true));
+        box.addView(text(description, 12, false));
+
+        card.addView(box);
+
+        card.setOnClickListener(v -> {
+            section = target;
+            showSection();
+        });
+
+        content.addView(card);
+    }
+
+    private void card(String title, String body) {
+
+        MaterialCardView card = cardView();
+
+        LinearLayout box = vertical();
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        box.addView(text(title, 16, true));
+        box.addView(text(body, 14, false));
+
+        card.addView(box);
+        content.addView(card);
+    }
+
+    private MaterialCardView cardView() {
+
+        MaterialCardView card =
+                new MaterialCardView(requireContext());
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+
+        params.bottomMargin = dp(10);
+
+        card.setLayoutParams(params);
+        card.setRadius(dp(12));
+        card.setCardElevation(dp(2));
+
+        return card;
+    }
+
+    private void buttons(
+            String[] labels,
+            Runnable[] actions) {
+
+        LinearLayout row = horizontal();
+
+        for (int i = 0; i < labels.length; i++) {
+
+            final Runnable action = actions[i];
+
+            MaterialButton button = button(labels[i]);
+
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    );
+
+            params.setMargins(dp(2), dp(4), dp(2), dp(8));
+
+            row.addView(button, params);
+
+            button.setOnClickListener(v -> action.run());
+        }
+
+        content.addView(row);
+    }
+
+    private void buttonsInto(
+            LinearLayout parent,
+            String[] labels,
+            Runnable[] actions) {
+
+        LinearLayout row = horizontal();
+
+        for (int i = 0; i < labels.length; i++) {
+
+            final Runnable action = actions[i];
+
+            MaterialButton button = button(labels[i]);
+
+            row.addView(
+                    button,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1
+                    )
+            );
+
+            button.setOnClickListener(v -> action.run());
+        }
+
+        parent.addView(row);
+    }
+
+    private MaterialButton button(String label) {
+
+        MaterialButton button =
+                new MaterialButton(requireContext());
+
+        button.setText(label);
+
+        return button;
+    }
+
+    private LinearLayout vertical() {
+
+        LinearLayout layout =
+                new LinearLayout(requireContext());
+
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        return layout;
+    }
+
+    private LinearLayout horizontal() {
+
+        LinearLayout layout =
+                new LinearLayout(requireContext());
+
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+
+        return layout;
+    }
+
+    private TextView text(
+            String value,
+            int size,
+            boolean bold) {
+
+        TextView view =
+                new TextView(requireContext());
+
+        view.setText(value);
+        view.setTextSize(size);
+
+        if (bold) {
+            view.setTypeface(null, 1);
+        }
+
+        view.setPadding(0, dp(3), 0, dp(3));
+
+        return view;
+    }
+
+    private EditText input(
+            Context context,
+            String hint,
+            int inputType) {
+
+        EditText edit = new EditText(context);
+
+        edit.setSingleLine(true);
+        edit.setHint(hint);
+        edit.setInputType(inputType);
+
+        return edit;
+    }
+
+    // ---------------------------------------------------------
+    // ESTADOS Y UTILIDADES
+    // ---------------------------------------------------------
+
+    private int dp(int value) {
+
+        return (int) (
+                value * getResources()
+                        .getDisplayMetrics().density + 0.5f
+        );
+    }
+
+    private int statusColor(int status) {
+
+        int color;
+
+        if (status == ServiceEntry.UP) {
+            color = R.color.st_ok;
+
+        } else if (status == ServiceEntry.DOWN) {
+            color = R.color.st_bad;
+
+        } else if (status == ServiceEntry.INCONCLUSIVE) {
+            color = R.color.st_warn;
+
+        } else {
+            color = R.color.st_unknown;
+        }
+
+        return ContextCompat.getColor(requireContext(), color);
+    }
+
+    private String lamp(int status) {
+        return status == ServiceEntry.UNKNOWN ? "○" : "●";
+    }
+
+    private String statusText(int status) {
+
+        if (status == ServiceEntry.UP) {
+            return "ARRIBA";
+        }
+
+        if (status == ServiceEntry.DOWN) {
+            return "CAÍDO";
+        }
+
+        if (status == ServiceEntry.INCONCLUSIVE) {
+            return "INCONCLUSO";
+        }
+
+        return "SIN COMPROBAR";
+    }
+
+    private String stateLabel(String state) {
+
+        if ("RUNNING".equals(state)) {
+            return "En ejecución";
+        }
+
+        if ("PAUSED".equals(state)) {
+            return "Pausado";
+        }
+
+        return "Detenido";
+    }
+
+    private void toast(String message) {
+
+        if (!isAdded()) {
+            return;
+        }
+
+        Toast.makeText(
+                requireContext(),
+                message,
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+}
