@@ -1327,8 +1327,10 @@ public final class NetworkDiagnosticsTool extends NetTool {
             String host
     ) {
 
-        JSONObject sameHost = null;
+        JSONObject sameConnection = null;
         JSONObject differentConnection = null;
+
+        String normalizedHost = normalizeHost(host);
 
         for (int i = history.length() - 1; i >= 0; i--) {
 
@@ -1338,29 +1340,46 @@ public final class NetworkDiagnosticsTool extends NetTool {
                 continue;
             }
 
+            // Solo comparar el mismo destino.
             String oldHost = item.optString("host", "");
 
-            if (!normalizeHost(oldHost).equals(normalizeHost(host))) {
+            if (!normalizeHost(oldHost).equals(normalizedHost)) {
                 continue;
             }
 
-            if (sameHost == null) {
-                sameHost = item;
+            // Comparar únicamente diagnósticos completos. Los modos
+            // individuales (DNS, puertos o conectividad) no contienen
+            // necesariamente las mismas métricas.
+            String oldMode = item.optString("mode", "");
+
+            boolean comparableMode =
+                    MODE_FULL.equals(oldMode)
+                    || MODE_COMPARE.equals(oldMode);
+
+            if (!comparableMode) {
+                continue;
             }
 
             String oldConnection =
                     item.optString("connection", "");
 
-            if (!oldConnection.equalsIgnoreCase(connection)) {
+            if (oldConnection.equalsIgnoreCase(connection)) {
+
+                if (sameConnection == null) {
+                    sameConnection = item;
+                }
+
+            } else if (differentConnection == null) {
 
                 differentConnection = item;
-                break;
             }
         }
 
+        // Preferir la última prueba de una conexión distinta.
+        // Si no existe, utilizar la última prueba completa de la actual.
         return differentConnection != null
                 ? differentConnection
-                : sameHost;
+                : sameConnection;
     }
 
     private String normalizeHost(String host) {
