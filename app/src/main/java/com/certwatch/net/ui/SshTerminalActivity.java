@@ -2,10 +2,13 @@
 package com.certwatch.net.ui;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -21,6 +24,7 @@ import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
 import com.jcraft.jsch.UIKeyboardInteractive;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -33,18 +37,29 @@ import java.util.concurrent.TimeUnit;
 
 public class SshTerminalActivity extends AppCompatActivity {
 
+    private static final int REQUEST_PRIVATE_KEY = 4102;
+
     private EditText hostField;
     private EditText portField;
     private EditText userField;
     private EditText passwordField;
+    private EditText keyPassphraseField;
 
     private TextView statusText;
+    private TextView keyStatusText;
 
     private Button connectButton;
     private Button disconnectButton;
+    private Button keyButton;
 
     private LinearLayout formPanel;
+    private LinearLayout terminalPanel;
+    private LinearLayout root;
+
     private SshTerminalView terminalView;
+
+    private Uri privateKeyUri;
+    private String privateKeyName = "";
 
     private volatile Session session;
     private volatile Session pendingSession;
@@ -62,33 +77,92 @@ public class SshTerminalActivity extends AppCompatActivity {
     private final ExecutorService executor =
             Executors.newCachedThreadPool();
 
+    // Un solo hilo para conservar el orden de las teclas enviadas.
+    private final ExecutorService writerExecutor =
+            Executors.newSingleThreadExecutor();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        );
+
         createInterface();
     }
 
     private void createInterface() {
 
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(12), dp(12), dp(12));
+        root.setBackgroundColor(0xFF101010);
 
+        root.setPadding(dp(8), dp(8), dp(8), dp(4));
+
+        // Barra superior.
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(8), dp(5), dp(8), dp(5));
+        toolbar.setBackgroundColor(0xFF263238);
+
+        TextView toolbarTitle = new TextView(this);
+        toolbarTitle.setText("CERTWATCH  |  SSH");
+        toolbarTitle.setTextColor(0xFFFFFFFF);
+        toolbarTitle.setTextSize(16);
+        toolbarTitle.setTypeface(
+                android.graphics.Typeface.DEFAULT_BOLD
+        );
+
+        toolbar.addView(
+                toolbarTitle,
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                )
+        );
+
+        disconnectButton = new Button(this);
+        disconnectButton.setText("Salir");
+        disconnectButton.setVisibility(View.GONE);
+        disconnectButton.setOnClickListener(v -> disconnect());
+
+        toolbar.addView(
+                disconnectButton,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        root.addView(
+                toolbar,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        // Formulario de conexión.
         formPanel = new LinearLayout(this);
         formPanel.setOrientation(LinearLayout.VERTICAL);
+        formPanel.setPadding(dp(8), dp(10), dp(8), dp(8));
 
         TextView title = new TextView(this);
-        title.setText("Consola SSH interactiva");
+        title.setText("Conexión SSH");
         title.setTextSize(22);
-        title.setTextColor(0xFF1565C0);
-        title.setPadding(0, 0, 0, dp(8));
+        title.setTextColor(0xFF64B5F6);
         formPanel.addView(title);
 
         TextView description = new TextView(this);
         description.setText(
-                "Conecta con tu servidor y utiliza su terminal Linux directamente."
+                "Conecta con un servidor autorizado mediante contraseña o llave privada."
         );
+        description.setTextColor(0xFFCCCCCC);
         description.setTextSize(14);
+        description.setPadding(0, dp(5), 0, dp(8));
         formPanel.addView(description);
 
         hostField = createField(
@@ -115,7 +189,34 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         passwordField = createField(
                 formPanel,
-                "Contraseña",
+                "Contraseña del servidor (opcional si usas llave)",
+                "",
+                InputType.TYPE_CLASS_TEXT |
+                        InputType.TYPE_TEXT_VARIATION_PASSWORD
+        );
+
+        TextView keyTitle = new TextView(this);
+        keyTitle.setText("Autenticación mediante llave privada");
+        keyTitle.setTextColor(0xFFFFFFFF);
+        keyTitle.setTextSize(15);
+        keyTitle.setPadding(0, dp(8), 0, dp(3));
+        formPanel.addView(keyTitle);
+
+        keyButton = new Button(this);
+        keyButton.setText("Seleccionar llave privada");
+        keyButton.setOnClickListener(v -> selectPrivateKey());
+
+        formPanel.addView(keyButton);
+
+        keyStatusText = new TextView(this);
+        keyStatusText.setText("No hay llave seleccionada");
+        keyStatusText.setTextColor(0xFFBDBDBD);
+        keyStatusText.setTextSize(12);
+        formPanel.addView(keyStatusText);
+
+        keyPassphraseField = createField(
+                formPanel,
+                "Frase de contraseña de la llave (si tiene)",
                 "",
                 InputType.TYPE_CLASS_TEXT |
                         InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -125,6 +226,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 formPanel,
                 "Conectar por SSH"
         );
+
         connectButton.setOnClickListener(v -> connect());
 
         root.addView(
@@ -135,14 +237,29 @@ public class SshTerminalActivity extends AppCompatActivity {
                 )
         );
 
+        // Estado de conexión.
         statusText = new TextView(this);
-        statusText.setText("Estado: desconectado");
-        statusText.setTextSize(13);
-        statusText.setPadding(0, dp(8), 0, dp(8));
-        root.addView(statusText);
+        statusText.setText("Desconectado");
+        statusText.setTextColor(0xFFBDBDBD);
+        statusText.setTextSize(12);
+        statusText.setPadding(dp(8), dp(5), dp(8), dp(5));
+
+        root.addView(
+                statusText,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+        );
+
+        // Panel de terminal.
+        terminalPanel = new LinearLayout(this);
+        terminalPanel.setOrientation(LinearLayout.VERTICAL);
+        terminalPanel.setBackgroundColor(0xFF000000);
+        terminalPanel.setVisibility(View.GONE);
 
         terminalView = new SshTerminalView(this);
-        terminalView.setVisibility(View.GONE);
+        terminalView.setVisibility(View.VISIBLE);
 
         terminalView.setOnTerminalInputListener(
                 this::sendTerminalInput
@@ -152,7 +269,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 this::updateTerminalSize
         );
 
-        root.addView(
+        terminalPanel.addView(
                 terminalView,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -161,13 +278,14 @@ public class SshTerminalActivity extends AppCompatActivity {
                 )
         );
 
-        disconnectButton = createButton(
-                root,
-                "Desconectar SSH"
+        root.addView(
+                terminalPanel,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0,
+                        1
+                )
         );
-
-        disconnectButton.setVisibility(View.GONE);
-        disconnectButton.setOnClickListener(v -> disconnect());
 
         setContentView(root);
     }
@@ -184,7 +302,9 @@ public class SshTerminalActivity extends AppCompatActivity {
         field.setText(value);
         field.setSingleLine(true);
         field.setInputType(inputType);
-        field.setTextSize(15);
+        field.setTextSize(14);
+        field.setTextColor(0xFFFFFFFF);
+        field.setHintTextColor(0xFF999999);
 
         parent.addView(
                 field,
@@ -216,6 +336,98 @@ public class SshTerminalActivity extends AppCompatActivity {
         return button;
     }
 
+    private void selectPrivateKey() {
+
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+
+        intent.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+
+        try {
+            startActivityForResult(
+                    intent,
+                    REQUEST_PRIVATE_KEY
+            );
+        } catch (Exception e) {
+            appendStatus("No se pudo abrir el selector de llaves.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode != REQUEST_PRIVATE_KEY ||
+                resultCode != RESULT_OK ||
+                data == null ||
+                data.getData() == null) {
+            return;
+        }
+
+        privateKeyUri = data.getData();
+
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    privateKeyUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+            );
+        } catch (Exception ignored) {
+            // Algunos proveedores no permiten permisos persistentes.
+        }
+
+        String path = privateKeyUri.getLastPathSegment();
+
+        privateKeyName = path == null
+                ? "Llave seleccionada"
+                : path;
+
+        keyStatusText.setText(
+                "Llave seleccionada: " + privateKeyName
+        );
+        keyStatusText.setTextColor(0xFF81C784);
+    }
+
+    private byte[] readPrivateKey() throws Exception {
+
+        if (privateKeyUri == null) {
+            return null;
+        }
+
+        try (InputStream input =
+                     getContentResolver().openInputStream(privateKeyUri);
+             ByteArrayOutputStream output =
+                     new ByteArrayOutputStream()) {
+
+            if (input == null) {
+                throw new Exception("No se pudo leer la llave privada.");
+            }
+
+            byte[] buffer = new byte[4096];
+            int count;
+
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+
+                if (output.size() > 1024 * 1024) {
+                    throw new Exception(
+                            "El archivo de llave supera el tamaño permitido."
+                    );
+                }
+            }
+
+            return output.toByteArray();
+        }
+    }
+
     private void connect() {
 
         if (connecting ||
@@ -235,15 +447,16 @@ public class SshTerminalActivity extends AppCompatActivity {
         final String password = passwordField.getText()
                 .toString();
 
+        final String keyPassphrase = keyPassphraseField.getText()
+                .toString();
+
         if (host.isEmpty()) {
             hostField.setError("Introduce el servidor");
             return;
         }
 
         if (host.contains(" ") || host.contains("@")) {
-            hostField.setError(
-                    "Introduce solamente el servidor o IP"
-            );
+            hostField.setError("Introduce solamente servidor o IP");
             return;
         }
 
@@ -252,8 +465,10 @@ public class SshTerminalActivity extends AppCompatActivity {
             return;
         }
 
-        if (password.isEmpty()) {
-            passwordField.setError("Introduce la contraseña");
+        if (password.isEmpty() && privateKeyUri == null) {
+            passwordField.setError(
+                    "Introduce una contraseña o selecciona una llave"
+            );
             return;
         }
 
@@ -275,8 +490,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         final int token = ++connectionToken;
 
         setConnectingState(true);
-        statusText.setText("Estado: conectando...");
-        terminalView.setVisibility(View.GONE);
+        statusText.setText("Conectando con " + host + "...");
 
         try {
 
@@ -289,17 +503,38 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     JSch jsch = new JSch();
 
-                    // No utilizar identidades o claves privadas.
-                    // Esta conexión utilizará los métodos de contraseña.
+                    // No cargar identidades externas automáticamente.
+                    // Solo se añade la llave que el usuario seleccionó.
                     jsch.removeAllIdentity();
+
+                    if (privateKeyUri != null) {
+
+                        byte[] privateKey = readPrivateKey();
+
+                        byte[] passphrase = keyPassphrase.isEmpty()
+                                ? null
+                                : keyPassphrase.getBytes(
+                                        StandardCharsets.UTF_8
+                                );
+
+                        jsch.addIdentity(
+                                "certwatch-selected-key",
+                                privateKey,
+                                null,
+                                passphrase
+                        );
+                    }
 
                     File knownHosts = new File(
                             getFilesDir(),
                             "ssh_known_hosts"
                     );
 
-                    if (!knownHosts.exists()) {
-                        knownHosts.createNewFile();
+                    if (!knownHosts.exists() &&
+                            !knownHosts.createNewFile()) {
+                        throw new Exception(
+                                "No se pudo crear el archivo de huellas SSH."
+                        );
                     }
 
                     jsch.setKnownHosts(
@@ -314,7 +549,9 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     pendingSession = newSession;
 
-                    newSession.setPassword(password);
+                    if (!password.isEmpty()) {
+                        newSession.setPassword(password);
+                    }
 
                     newSession.setUserInfo(
                             new SshUserInfo(password)
@@ -322,23 +559,25 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     Properties config = new Properties();
 
-                    // Mantener la verificación de identidad del servidor.
+                    // Nunca desactivar la comprobación de identidad.
                     config.put(
                             "StrictHostKeyChecking",
                             "ask"
                     );
 
-                    // Permitir contraseña tradicional y
-                    // autenticación interactiva por contraseña.
+                    String methods = privateKeyUri != null
+                            ? "publickey,password,keyboard-interactive"
+                            : "password,keyboard-interactive";
+
                     config.put(
                             "PreferredAuthentications",
-                            "password,keyboard-interactive"
+                            methods
                     );
 
-                    // No intentar autenticación por clave pública.
+                    // No se deshabilita la autenticación por llave.
                     config.put(
                             "PubkeyAuthentication",
-                            "no"
+                            "yes"
                     );
 
                     newSession.setConfig(config);
@@ -346,7 +585,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                     newSession.setServerAliveInterval(15000);
                     newSession.setServerAliveCountMax(3);
 
-                    newSession.connect(15000);
+                    newSession.connect(20000);
 
                     if (activityDestroyed ||
                             token != connectionToken) {
@@ -354,7 +593,6 @@ public class SshTerminalActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // Abrir terminal interactiva real.
                     newChannel = (ChannelShell)
                             newSession.openChannel("shell");
 
@@ -365,12 +603,12 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     int columns = Math.max(
                             terminalView.getTerminalColumns(),
-                            80
+                            20
                     );
 
                     int rows = Math.max(
                             terminalView.getTerminalRows(),
-                            24
+                            5
                     );
 
                     newChannel.setPtySize(
@@ -413,12 +651,13 @@ public class SshTerminalActivity extends AppCompatActivity {
                         connecting = false;
 
                         formPanel.setVisibility(View.GONE);
-                        terminalView.setVisibility(View.VISIBLE);
+                        terminalPanel.setVisibility(View.VISIBLE);
                         disconnectButton.setVisibility(View.VISIBLE);
 
                         statusText.setText(
-                                "SSH conectado: " + host
+                                "Conectado: " + host + ":" + port
                         );
+                        statusText.setTextColor(0xFF81C784);
 
                         terminalView.requestFocus();
 
@@ -455,7 +694,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                     pendingChannel = null;
                     pendingSession = null;
 
-                    final String error = safeMessage(e);
+                    String error = safeMessage(e);
 
                     if (!activityDestroyed &&
                             token == connectionToken) {
@@ -471,14 +710,11 @@ public class SshTerminalActivity extends AppCompatActivity {
                             setConnectingState(false);
 
                             statusText.setText(
-                                    "Estado: error de conexión"
+                                    "Error de conexión SSH"
                             );
+                            statusText.setTextColor(0xFFFF8A80);
 
-                            terminalView.setVisibility(View.GONE);
-
-                            appendStatus(
-                                    "ERROR SSH: " + error
-                            );
+                            appendStatus("ERROR: " + error);
                         });
                     }
                 }
@@ -489,11 +725,8 @@ public class SshTerminalActivity extends AppCompatActivity {
             connecting = false;
             setConnectingState(false);
 
-            statusText.setText("Estado: error");
-
             appendStatus(
-                    "No se pudo iniciar la conexión: "
-                            + safeMessage(e)
+                    "No se pudo iniciar SSH: " + safeMessage(e)
             );
         }
     }
@@ -536,7 +769,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 }
 
             } catch (Exception ignored) {
-                // La desconexión puede interrumpir la lectura.
+                // La lectura puede terminar al desconectarse.
             }
 
             if (!activityDestroyed &&
@@ -556,16 +789,15 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         final OutputStream output = shellOutput;
+        final int token = connectionToken;
 
         if (output == null) {
             return;
         }
 
-        final int token = connectionToken;
-
         try {
 
-            executor.execute(() -> {
+            writerExecutor.execute(() -> {
 
                 try {
 
@@ -601,10 +833,7 @@ public class SshTerminalActivity extends AppCompatActivity {
             });
 
         } catch (Exception e) {
-
-            appendStatus(
-                    "No se pudo enviar la entrada a SSH."
-            );
+            appendStatus("No se pudo enviar la entrada SSH.");
         }
     }
 
@@ -669,17 +898,16 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         connecting = false;
 
-        terminalView.setVisibility(View.GONE);
+        terminalPanel.setVisibility(View.GONE);
         formPanel.setVisibility(View.VISIBLE);
         disconnectButton.setVisibility(View.GONE);
 
         setConnectingState(false);
 
-        statusText.setText("Estado: conexión cerrada");
+        statusText.setText("Conexión SSH cerrada");
+        statusText.setTextColor(0xFFFFCC80);
 
-        appendStatus(
-                "La conexión SSH se ha cerrado."
-        );
+        appendStatus("El servidor cerró la conexión.");
     }
 
     private void disconnect() {
@@ -726,27 +954,31 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         passwordField.setText("");
+        keyPassphraseField.setText("");
 
-        terminalView.setVisibility(View.GONE);
+        terminalPanel.setVisibility(View.GONE);
         formPanel.setVisibility(View.VISIBLE);
         disconnectButton.setVisibility(View.GONE);
 
         setConnectingState(false);
 
-        statusText.setText("Estado: desconectado");
+        statusText.setText("Desconectado");
+        statusText.setTextColor(0xFFBDBDBD);
     }
 
     private void setConnectingState(boolean value) {
 
         connectButton.setEnabled(!value);
+        keyButton.setEnabled(!value);
 
         hostField.setEnabled(!value);
         portField.setEnabled(!value);
         userField.setEnabled(!value);
         passwordField.setEnabled(!value);
+        keyPassphraseField.setEnabled(!value);
 
         if (value) {
-            statusText.setText("Estado: conectando...");
+            statusText.setText("Conectando...");
         }
     }
 
@@ -796,7 +1028,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         @Override
         public boolean promptPassword(String message) {
-            return true;
+            return password != null && !password.isEmpty();
         }
 
         @Override
@@ -819,22 +1051,20 @@ public class SshTerminalActivity extends AppCompatActivity {
         ) {
 
             if (prompts == null ||
-                    prompts.length != 1) {
+                    prompts.length != 1 ||
+                    password == null ||
+                    password.isEmpty()) {
                 return null;
             }
 
             String prompt = prompts[0].toLowerCase();
 
-            // Solo responder automáticamente a una solicitud
-            // identificada como contraseña.
             if (prompt.contains("password") ||
                     prompt.contains("contraseña")) {
 
                 return new String[]{password};
             }
 
-            // No enviar la contraseña a solicitudes de OTP,
-            // códigos de verificación u otros desafíos.
             return null;
         }
 
@@ -858,12 +1088,10 @@ public class SshTerminalActivity extends AppCompatActivity {
                 new AlertDialog.Builder(
                         SshTerminalActivity.this
                 )
-                        .setTitle(
-                                "Verificación del servidor SSH"
-                        )
+                        .setTitle("Identidad del servidor SSH")
                         .setMessage(
                                 message
-                                        + "\n\nCompara esta huella "
+                                        + "\n\nCompara la huella "
                                         + "con la proporcionada por "
                                         + "el administrador del servidor."
                                         + "\n\n¿Aceptas esta identidad?"
@@ -953,6 +1181,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         executor.shutdownNow();
+        writerExecutor.shutdownNow();
 
         super.onDestroy();
     }
