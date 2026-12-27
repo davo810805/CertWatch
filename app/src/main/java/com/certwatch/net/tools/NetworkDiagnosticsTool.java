@@ -397,7 +397,6 @@ public final class NetworkDiagnosticsTool extends NetTool {
         metrics.put("connectivityScore", score);
 
         line(out, report, "");
-
     }
 
     private void testTcp(
@@ -413,12 +412,43 @@ public final class NetworkDiagnosticsTool extends NetTool {
 
         long[] elapsed = new long[1];
 
-        int result = Probe.tcp(
-                address,
-                port,
-                timeout,
-                elapsed
-        );
+        int result;
+
+        // CORRECCIÓN: un error TCP individual no debe detener
+        // todo el diagnóstico.
+        try {
+
+            result = Probe.tcp(
+                    address,
+                    port,
+                    timeout,
+                    elapsed
+            );
+
+        } catch (Exception e) {
+
+            if (e instanceof InterruptedException) {
+                throw e;
+            }
+
+            checkCancelled(out);
+
+            JSONObject item = new JSONObject();
+
+            item.put("status", "ERROR");
+            item.put("ms", -1);
+            item.put("error", safeMessage(e));
+
+            tcpResults.put(String.valueOf(port), item);
+
+            line(
+                    out,
+                    report,
+                    "TCP " + port + ": ERROR | " + safeMessage(e)
+            );
+
+            return;
+        }
 
         String status;
 
@@ -485,13 +515,11 @@ public final class NetworkDiagnosticsTool extends NetTool {
 
             } else if ("CERRADO".equals(status)) {
 
-                // El equipo respondió, aunque el puerto esté cerrado.
                 total += 80;
                 tested++;
 
             } else if ("FILTRADO".equals(status)) {
 
-                // No se pudo confirmar la conexión TCP.
                 total += 30;
                 tested++;
             }
@@ -644,7 +672,6 @@ public final class NetworkDiagnosticsTool extends NetTool {
 
                         item.put("status", "RCODE");
 
-                        // Hubo respuesta, pero el resultado DNS no fue NOERROR.
                         serverScore = 40;
                     }
 
@@ -700,6 +727,7 @@ public final class NetworkDiagnosticsTool extends NetTool {
                     "dnsScore",
                     Math.round((float) totalScore / scoredServers)
             );
+
         } else {
 
             metrics.put("dnsScore", -1);
@@ -859,12 +887,51 @@ public final class NetworkDiagnosticsTool extends NetTool {
 
             long[] elapsed = new long[1];
 
-            int result = Probe.tcp(
-                    address,
-                    port,
-                    timeout,
-                    elapsed
-            );
+            int result;
+
+            // CORRECCIÓN PRINCIPAL:
+            // si Probe.tcp falla en un puerto, se registra el error
+            // y se continúa con el siguiente puerto.
+            try {
+
+                result = Probe.tcp(
+                        address,
+                        port,
+                        timeout,
+                        elapsed
+                );
+
+            } catch (Exception e) {
+
+                if (e instanceof InterruptedException) {
+                    throw e;
+                }
+
+                checkCancelled(out);
+
+                tested++;
+                errors++;
+
+                JSONObject item = new JSONObject();
+
+                item.put("port", port);
+                item.put("status", "ERROR");
+                item.put("ms", -1);
+                item.put("service", Services.name(port));
+                item.put("error", safeMessage(e));
+
+                portResults.put(item);
+
+                line(
+                        out,
+                        report,
+                        "Puerto " + port
+                                + " (" + Services.name(port) + "): "
+                                + "ERROR | " + safeMessage(e)
+                );
+
+                continue;
+            }
 
             tested++;
 
@@ -1291,8 +1358,6 @@ public final class NetworkDiagnosticsTool extends NetTool {
             }
         }
 
-        // Prioridad: mismo destino, pero otra conexión.
-        // Si no existe, se utiliza la última prueba del mismo destino.
         return differentConnection != null
                 ? differentConnection
                 : sameHost;
