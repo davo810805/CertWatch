@@ -183,16 +183,6 @@ public final class ServiceStore {
                         return false;
                     }
 
-                    /*
-                     * Copiamos el registro completo mediante JSON.
-                     *
-                     * Esto conserva:
-                     * - Último resultado.
-                     * - Código HTTP/HTTPS.
-                     * - Uptime y downtime.
-                     * - Caídas y recuperaciones.
-                     * - Estado del periodo de supervisión.
-                     */
                     ServiceEntry updated;
 
                     try {
@@ -213,6 +203,67 @@ public final class ServiceStore {
 
                     return true;
                 }
+            }
+
+            return false;
+        }
+    }
+
+    /**
+     * Actualiza el resultado de una comprobación manual.
+     *
+     * Conserva las estadísticas de disponibilidad y el periodo
+     * activo. Recupera el registro más reciente antes de modificarlo.
+     */
+    public static boolean updateManualResult(
+            Context c,
+            String id,
+            String host,
+            int port,
+            String protocol,
+            int status,
+            long responseMs,
+            long checkedAt,
+            int httpCode
+    ) {
+
+        if (c == null
+                || id == null
+                || id.trim().isEmpty()
+                || host == null
+                || protocol == null) {
+            return false;
+        }
+
+        synchronized (LOCK) {
+
+            List<ServiceEntry> entries = loadLocked(c);
+
+            for (ServiceEntry current : entries) {
+
+                if (!current.id.equals(id)) {
+                    continue;
+                }
+
+                // Evita aplicar resultados a un servicio modificado.
+                if (!current.host.equalsIgnoreCase(host)
+                        || current.port != port
+                        || !current.protocol.equals(
+                                ServiceEntry.normalizeProtocol(protocol))) {
+                    return false;
+                }
+
+                // Solo modifica el último resultado y los contadores generales.
+                current.recordManualCheck(
+                        status,
+                        responseMs,
+                        checkedAt,
+                        httpCode
+                );
+
+                saveLocked(c, entries);
+
+                return true;
             }
 
             return false;
