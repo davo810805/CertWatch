@@ -1808,7 +1808,7 @@ public class SshTerminalView extends View {
                 }
 
                 if (!cell.value.equals(" ")) {
-                    paint.setColor(Color.rgb(0, 255, 80));
+                    paint.setColor(cell.foreground);
                     paint.setFakeBoldText(cell.bold);
 
                     canvas.drawText(
