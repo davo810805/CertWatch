@@ -41,6 +41,8 @@ import java.util.concurrent.RejectedExecutionException;
  * - Recuperación estadística después de reiniciar.
  * - Eventos en el historial de CertWatch.
  * - Alertas cuando un servicio cae o se recupera.
+ * - Actualizaciones atómicas para evitar conflictos
+ *   con las comprobaciones manuales.
  */
 public class ServiceMonitorService extends Service {
 
@@ -169,6 +171,7 @@ public class ServiceMonitorService extends Service {
             boolean alreadyRunning;
 
             synchronized (stateLock) {
+
                 alreadyRunning = running;
 
                 if (!alreadyRunning) {
@@ -177,21 +180,11 @@ public class ServiceMonitorService extends Service {
                 }
             }
 
-            /*
-             * Se inicia primero como servicio en primer plano.
-             */
             startForeground(
                     NOTIFICATION_ID,
                     buildNotification()
             );
 
-            /*
-             * Solo recuperamos periodos cuando comienza
-             * una nueva ejecución del servicio.
-             *
-             * Una orden START repetida no debe cerrar
-             * un periodo que sigue activo.
-             */
             if (!alreadyRunning) {
                 recoverMonitoringPeriods();
             }
@@ -207,10 +200,7 @@ public class ServiceMonitorService extends Service {
 
     /**
      * Recupera los registros que quedaron activos
-     * después de un cierre inesperado del proceso.
-     *
-     * El tiempo durante el cual la aplicación estuvo
-     * cerrada no se contabiliza como supervisado.
+     * después de un cierre inesperado.
      */
     private void recoverMonitoringPeriods() {
 
@@ -240,7 +230,7 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Cierra todos los periodos de supervisión activos.
+     * Cierra los periodos activos de supervisión.
      */
     private void closeMonitoringPeriods() {
 
@@ -281,10 +271,6 @@ public class ServiceMonitorService extends Service {
             running = false;
             generation++;
 
-            /*
-             * Se cierra el periodo antes de liberar el bloqueo.
-             * Así ningún resultado pendiente puede sobrescribirlo.
-             */
             List<ServiceEntry> entries =
                     ServiceStore.load(getApplicationContext());
 
@@ -318,35 +304,9 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Busca la versión más reciente de un servicio almacenado.
-     */
-    private ServiceEntry findCurrentEntry(String id) {
-
-        List<ServiceEntry> entries =
-                ServiceStore.load(getApplicationContext());
-
-        if (entries == null) {
-            return null;
-        }
-
-        for (ServiceEntry entry : entries) {
-
-            if (entry != null
-                    && entry.id != null
-                    && entry.id.equals(id)) {
-
-                return entry;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Comprueba si el ciclo todavía pertenece a la ejecución actual.
+     * Comprueba si el ciclo pertenece a la ejecución actual.
      */
     private boolean isCurrentGeneration(long token) {
-
         return running && token == generation;
     }
 
@@ -370,12 +330,18 @@ public class ServiceMonitorService extends Service {
                     break;
                 }
 
-                if (snapshot == null || snapshot.id == null) {
+                if (snapshot == null
+                        || snapshot.id == null
+                        || !snapshot.isValid()) {
                     continue;
                 }
 
                 try {
 
+                    /*
+                     * La comprobación de red se ejecuta
+                     * fuera del bloqueo del almacenamiento.
+                     */
                     ServiceProbe.Result result =
                             ServiceProbe.check(snapshot, 5000);
 
@@ -383,73 +349,75 @@ public class ServiceMonitorService extends Service {
                         continue;
                     }
 
-                    synchronized (stateLock) {
-
-                        if (!isCurrentGeneration(token)) {
-                            break;
-                        }
-
-                        /*
-                         * Recuperamos el registro actualizado para
-                         * no sobrescribir estadísticas más recientes.
-                         */
-                        ServiceEntry entry =
-                                findCurrentEntry(snapshot.id);
-
-                        if (entry == null) {
-                            continue;
-                        }
-
-                        int previousStatus = entry.status;
-
-                        int previousAvailabilityStatus =
-                                entry.availabilityStatus;
-
-                        long checkedAt =
-                                System.currentTimeMillis();
-
-                        /*
-                         * Guarda también el código HTTP/HTTPS
-                         * y actualiza las estadísticas.
-                         */
-                        entry.recordCheck(
-                                result.status,
-                                result.elapsed,
-                                checkedAt,
-                                result.httpCode
-                        );
-
-                        boolean saved = ServiceStore.updateResult(
-                                getApplicationContext(),
-                                entry
-                        );
-
-                        if (saved) {
-
-                            registerTransition(
-                                    entry,
-                                    previousStatus,
-                                    result
-                            );
-
-                            registerAlert(
-                                    entry,
-                                    previousAvailabilityStatus,
-                                    result.status
-                            );
-                        }
+                    if (!isCurrentGeneration(token)) {
+                        break;
                     }
+
+                    long checkedAt = System.currentTimeMillis();
+
+                    /*
+                     * Actualización atómica:
+                     *
+                     * ServiceStore recarga el registro actual,
+                     * comprueba endpoint y timestamp, actualiza
+                     * estadísticas y guarda dentro de LOCK.
+                     *
+                     * Si hubo una modificación manual reciente,
+                     * esta operación devuelve null.
+                     */
+                    ServiceStore.AutomaticUpdate update =
+                            ServiceStore.updateAutomaticResult(
+                                    getApplicationContext(),
+                                    snapshot.id,
+                                    snapshot.host,
+                                    snapshot.port,
+                                    snapshot.protocol,
+                                    result.status,
+                                    result.elapsed,
+                                    checkedAt,
+                                    result.httpCode
+                            );
+
+                    /*
+                     * Un resultado rechazado no debe producir
+                     * eventos ni notificaciones.
+                     */
+                    if (update == null) {
+                        continue;
+                    }
+
+                    ServiceEntry entry = update.entry;
+
+                    /*
+                     * Solo notificamos si el ciclo todavía
+                     * pertenece a la ejecución actual.
+                     */
+                    if (!isCurrentGeneration(token)) {
+                        break;
+                    }
+
+                    registerTransition(
+                            entry,
+                            update.previousStatus,
+                            result
+                    );
+
+                    registerAlert(
+                            entry,
+                            update.previousAvailabilityStatus,
+                            result.status
+                    );
 
                 } catch (Exception serviceError) {
                     /*
-                     * Un servicio con problemas no debe impedir
-                     * que se comprueben los demás.
+                     * Un servicio con problemas no impide
+                     * comprobar los demás.
                      */
                 }
             }
 
         } catch (Exception ignored) {
-            // Se conserva el monitor para el siguiente ciclo.
+            // El monitor continúa en el siguiente ciclo.
         }
 
         handler.post(() -> finishCycle(token));
@@ -461,7 +429,8 @@ public class ServiceMonitorService extends Service {
     private void registerTransition(
             ServiceEntry entry,
             int previousStatus,
-            ServiceProbe.Result result) {
+            ServiceProbe.Result result
+    ) {
 
         if (previousStatus == result.status) {
             return;
@@ -520,12 +489,13 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Genera una alerta cuando cambia la disponibilidad.
+     * Genera alertas cuando cambia la disponibilidad.
      */
     private void registerAlert(
             ServiceEntry entry,
             int previousAvailability,
-            int newStatus) {
+            int newStatus
+    ) {
 
         if (newStatus == ServiceEntry.DOWN
                 && previousAvailability != ServiceEntry.DOWN) {
@@ -544,7 +514,8 @@ public class ServiceMonitorService extends Service {
      */
     private void showServiceAlert(
             ServiceEntry entry,
-            boolean recovered) {
+            boolean recovered
+    ) {
 
         if (!AlertManager.isAutomaticEnabled(this)) {
             return;
@@ -758,10 +729,6 @@ public class ServiceMonitorService extends Service {
             running = false;
             generation++;
 
-            /*
-             * Si Android destruye el servicio mientras
-             * supervisaba, cerramos los periodos activos.
-             */
             if (wasRunning) {
 
                 List<ServiceEntry> entries =
