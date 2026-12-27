@@ -23,6 +23,28 @@ public final class ServiceStore {
     private ServiceStore() {
     }
 
+    /**
+     * Resultado de una actualización automática atómica.
+     * Contiene los estados anteriores y el registro actualizado.
+     */
+    public static final class AutomaticUpdate {
+
+        public final int previousStatus;
+        public final int previousAvailabilityStatus;
+        public final ServiceEntry entry;
+
+        private AutomaticUpdate(
+                int previousStatus,
+                int previousAvailabilityStatus,
+                ServiceEntry entry
+        ) {
+            this.previousStatus = previousStatus;
+            this.previousAvailabilityStatus =
+                    previousAvailabilityStatus;
+            this.entry = entry;
+        }
+    }
+
     private static SharedPreferences prefs(Context c) {
         return c.getApplicationContext()
                 .getSharedPreferences(FILE, Context.MODE_PRIVATE);
@@ -40,7 +62,10 @@ public final class ServiceStore {
         }
     }
 
-    private static void saveLocked(Context c, List<ServiceEntry> entries) {
+    private static void saveLocked(
+            Context c,
+            List<ServiceEntry> entries
+    ) {
 
         JSONArray array = new JSONArray();
 
@@ -61,16 +86,22 @@ public final class ServiceStore {
             ServiceEntry a,
             ServiceEntry b
     ) {
-        return a != null
-                && b != null
-                && a.host.equalsIgnoreCase(b.host)
+
+        if (a == null || b == null
+                || a.host == null || b.host == null
+                || a.protocol == null || b.protocol == null) {
+            return false;
+        }
+
+        return a.host.equalsIgnoreCase(b.host)
                 && a.port == b.port
-                && a.protocol.equals(b.protocol);
+                && ServiceEntry.normalizeProtocol(a.protocol)
+                .equals(ServiceEntry.normalizeProtocol(b.protocol));
     }
 
     public static boolean add(Context c, ServiceEntry entry) {
 
-        if (entry == null || !entry.isValid()) {
+        if (c == null || entry == null || !entry.isValid()) {
             return false;
         }
 
@@ -95,7 +126,7 @@ public final class ServiceStore {
 
     public static boolean update(Context c, ServiceEntry edited) {
 
-        if (edited == null || !edited.isValid()) {
+        if (c == null || edited == null || !edited.isValid()) {
             return false;
         }
 
@@ -138,7 +169,7 @@ public final class ServiceStore {
 
     public static boolean remove(Context c, String id) {
 
-        if (id == null) {
+        if (c == null || id == null) {
             return false;
         }
 
@@ -162,13 +193,105 @@ public final class ServiceStore {
     }
 
     /**
-     * Guarda resultados automáticos sin permitir que una
-     * comprobación antigua sobrescriba un resultado más reciente.
+     * Actualización automática atómica.
      *
-     * Conserva la actualización de estadísticas que realiza
-     * recordCheck() en el monitor automático.
+     * Recarga el registro más reciente dentro del bloqueo,
+     * comprueba que el endpoint no haya cambiado y aplica
+     * recordCheck() directamente sobre el registro actual.
+     *
+     * De esta forma no se pierden estadísticas ni resultados
+     * manuales por trabajar con una copia antigua.
+     *
+     * Devuelve null si el resultado no puede aplicarse.
      */
-    public static boolean updateResult(Context c, ServiceEntry result) {
+    public static AutomaticUpdate updateAutomaticResult(
+            Context c,
+            String id,
+            String host,
+            int port,
+            String protocol,
+            int status,
+            long responseMs,
+            long checkedAt,
+            int httpCode
+    ) {
+
+        if (c == null
+                || id == null
+                || id.trim().isEmpty()
+                || host == null
+                || protocol == null
+                || checkedAt <= 0L) {
+            return null;
+        }
+
+        synchronized (LOCK) {
+
+            List<ServiceEntry> entries = loadLocked(c);
+
+            for (ServiceEntry current : entries) {
+
+                if (!id.equals(current.id)) {
+                    continue;
+                }
+
+                /*
+                 * Evita guardar resultados de un endpoint
+                 * que haya sido modificado mientras se comprobaba.
+                 */
+                if (!current.host.equalsIgnoreCase(host)
+                        || current.port != port
+                        || !current.protocol.equals(
+                        ServiceEntry.normalizeProtocol(protocol))) {
+                    return null;
+                }
+
+                /*
+                 * Rechaza resultados anteriores o repetidos.
+                 */
+                if (checkedAt <= current.lastCheck) {
+                    return null;
+                }
+
+                int previousStatus = current.status;
+
+                int previousAvailabilityStatus =
+                        current.availabilityStatus;
+
+                /*
+                 * La actualización estadística se realiza
+                 * sobre el registro más reciente, dentro del LOCK.
+                 */
+                current.recordCheck(
+                        status,
+                        responseMs,
+                        checkedAt,
+                        httpCode
+                );
+
+                saveLocked(c, entries);
+
+                return new AutomaticUpdate(
+                        previousStatus,
+                        previousAvailabilityStatus,
+                        current
+                );
+            }
+
+            return null;
+        }
+    }
+
+    /**
+     * Guarda resultados automáticos recibidos desde otras
+     * partes del proyecto.
+     *
+     * Rechaza resultados antiguos.
+     */
+    public static boolean updateResult(
+            Context c,
+            ServiceEntry result
+    ) {
 
         if (c == null
                 || result == null
@@ -193,9 +316,6 @@ public final class ServiceStore {
                     return false;
                 }
 
-                /*
-                 * Protección contra resultados antiguos.
-                 */
                 if (result.lastCheck <= current.lastCheck) {
                     return false;
                 }
@@ -230,8 +350,6 @@ public final class ServiceStore {
      *
      * No modifica las estadísticas de disponibilidad ni
      * el periodo activo del monitoreo automático.
-     *
-     * También rechaza resultados manuales antiguos.
      */
     public static boolean updateManualResult(
             Context c,
@@ -264,28 +382,17 @@ public final class ServiceStore {
                     continue;
                 }
 
-                /*
-                 * Evita aplicar resultados a un servicio modificado.
-                 */
                 if (!current.host.equalsIgnoreCase(host)
                         || current.port != port
                         || !current.protocol.equals(
-                                ServiceEntry.normalizeProtocol(protocol))) {
+                        ServiceEntry.normalizeProtocol(protocol))) {
                     return false;
                 }
 
-                /*
-                 * No permite que una comprobación manual antigua
-                 * reemplace un resultado más reciente.
-                 */
                 if (checkedAt <= current.lastCheck) {
                     return false;
                 }
 
-                /*
-                 * Actualiza exclusivamente los datos de la
-                 * última comprobación manual.
-                 */
                 current.recordManualCheck(
                         status,
                         responseMs,
@@ -364,7 +471,7 @@ public final class ServiceStore {
      */
     public static int importConfig(Context c, JSONArray array) {
 
-        if (array == null) {
+        if (c == null || array == null) {
             return 0;
         }
 
