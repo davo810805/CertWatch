@@ -34,7 +34,8 @@ final class Services {
     };
 
     /**
-     * Selección ampliada de 100 puertos habituales.
+     * Selección ampliada de puertos habituales.
+     * Actualmente contiene 98 puertos únicos.
      *
      * La comprobación realizada por PortScanTool es TCP.
      * Los servicios que también utilizan UDP no se verifican
@@ -192,7 +193,7 @@ final class Services {
         M = Collections.unmodifiableMap(services);
 
         validatePreset("TOP25", TOP25, 25);
-        validatePreset("TOP100", TOP100, 100);
+        validatePreset("TOP100", TOP100, 98);
     }
 
     /**
