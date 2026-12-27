@@ -1,3 +1,4 @@
+
 package com.certwatch.net.ui;
 
 import android.content.Intent;
@@ -27,8 +28,6 @@ import java.util.List;
 /**
  * Pestaña "Redes": configuración general del proxy y cuadrícula
  * con las herramientas de red disponibles.
- *
- * SSH permanece temporalmente oculto.
  */
 public class ToolsFragment extends Fragment {
 
@@ -55,14 +54,22 @@ public class ToolsFragment extends Fragment {
         proxyButton.setTextColor(0xFF0B5FA5);
         proxyButton.setGravity(android.view.Gravity.CENTER_VERTICAL);
         proxyButton.setPadding(dp(16), dp(13), dp(16), dp(13));
-        proxyButton.setBackgroundResource(android.R.drawable.list_selector_background);
+        proxyButton.setBackgroundResource(
+                android.R.drawable.list_selector_background
+        );
         proxyButton.setOnClickListener(v -> showProxySettings());
+
         container.addView(proxyButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        View content = inflater.inflate(R.layout.fragment_tools, container, false);
+        View content = inflater.inflate(
+                R.layout.fragment_tools,
+                container,
+                false
+        );
+
         if (!(content instanceof RecyclerView)) {
             throw new IllegalStateException(
                     "fragment_tools debe tener un RecyclerView como vista raíz"
@@ -70,18 +77,15 @@ public class ToolsFragment extends Fragment {
         }
 
         recyclerView = (RecyclerView) content;
+
         recyclerView.setLayoutManager(
                 new GridLayoutManager(requireContext(), 2)
         );
 
-        // Obtener herramientas y ocultar SSH temporalmente.
-        final List<NetTool> tools = new ArrayList<>();
-
-        for (NetTool tool : ToolRegistry.all()) {
-            if (!SshTool.ID.equals(tool.id())) {
-                tools.add(tool);
-            }
-        }
+        // Mostrar todas las herramientas, incluida SSH.
+        final List<NetTool> tools = new ArrayList<>(
+                ToolRegistry.all()
+        );
 
         recyclerView.setAdapter(new RecyclerView.Adapter<VH>() {
 
@@ -129,6 +133,19 @@ public class ToolsFragment extends Fragment {
                         return;
                     }
 
+                    // SSH abre su actividad independiente.
+                    if (SshTool.ID.equals(tool.id())) {
+                        Intent sshIntent = new Intent(
+                                requireContext(),
+                                SshTerminalActivity.class
+                        );
+
+                        startActivity(sshIntent);
+                        return;
+                    }
+
+                    // Las demás herramientas conservan
+                    // su funcionamiento habitual.
                     Intent intent = new Intent(
                             v.getContext(),
                             ToolActivity.class
@@ -159,12 +176,20 @@ public class ToolsFragment extends Fragment {
     }
 
     private void showProxySettings() {
-        if (!isAdded()) return;
-        ProxyConfigDialog.show(requireContext(), ProxySettings.PROFILE_NETWORK);
+        if (!isAdded()) {
+            return;
+        }
+
+        ProxyConfigDialog.show(
+                requireContext(),
+                ProxySettings.PROFILE_NETWORK
+        );
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(
+                value * getResources().getDisplayMetrics().density
+        );
     }
 
     @Override
@@ -187,6 +212,7 @@ public class ToolsFragment extends Fragment {
 
         VH(@NonNull View view) {
             super(view);
+
             ivIcon = view.findViewById(R.id.ivIcon);
             tvName = view.findViewById(R.id.tvName);
             tvDesc = view.findViewById(R.id.tvDesc);
