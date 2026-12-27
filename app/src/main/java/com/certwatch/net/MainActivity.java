@@ -29,6 +29,7 @@ import com.certwatch.net.ui.CertsFragment;
 import com.certwatch.net.ui.EventsFragment;
 import com.certwatch.net.ui.HelpActivity;
 import com.certwatch.net.ui.MonitorFragment;
+import com.certwatch.net.reports.ReportsActivity;
 import com.certwatch.net.ui.ServicesFragment;
 import com.certwatch.net.ui.ToolsFragment;
 import com.certwatch.net.ui.VerifyFragment;
@@ -44,6 +45,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int MENU_AUTHOR = 1002;
     private static final int MENU_ABOUT = 1003;
     private static final int MENU_EXIT = 1004;
+    private static final int MENU_REPORTS = 1005;
 
     private static final int[] IDS = {
             R.id.nav_monitor,
@@ -143,9 +145,16 @@ public class MainActivity extends AppCompatActivity {
                 .setShowAsAction(
                         MenuItem.SHOW_AS_ACTION_NEVER);
 
+        // Informes profesionales.
+        toolbar.getMenu()
+                .add(0, MENU_REPORTS, 3, "Informes profesionales")
+                .setIcon(R.drawable.ic_export)
+                .setShowAsAction(
+                        MenuItem.SHOW_AS_ACTION_NEVER);
+
         // Salir.
         toolbar.getMenu()
-                .add(0, MENU_EXIT, 3, "Salir")
+                .add(0, MENU_EXIT, 4, "Salir")
                 .setIcon(R.drawable.ic_exit)
                 .setShowAsAction(
                         MenuItem.SHOW_AS_ACTION_NEVER);
@@ -168,6 +177,13 @@ public class MainActivity extends AppCompatActivity {
 
             if (id == MENU_ABOUT) {
                 showAbout();
+                return true;
+            }
+
+            if (id == MENU_REPORTS) {
+                startActivity(new Intent(
+                        MainActivity.this,
+                        ReportsActivity.class));
                 return true;
             }
 
