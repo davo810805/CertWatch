@@ -1,18 +1,34 @@
 
 package com.certwatch.net.ssh;
 
+import android.util.Base64;
+
 import net.schmizz.sshj.SSHClient;
+import net.schmizz.sshj.common.Buffer;
+import net.schmizz.sshj.common.KeyType;
 import net.schmizz.sshj.connection.channel.direct.PTYMode;
 import net.schmizz.sshj.connection.channel.direct.Session;
+import net.schmizz.sshj.transport.verification.OpenSSHKnownHosts;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SshConnectionEngine {
+
+    public interface HostKeyConfirmation {
+        boolean confirm(
+                String host,
+                int port,
+                String fingerprint
+        );
+    }
 
     private SSHClient sshClient;
     private Session session;
@@ -24,67 +40,117 @@ public class SshConnectionEngine {
     private final AtomicBoolean connected =
             new AtomicBoolean(false);
 
-    /**
-     * Conecta únicamente si la huella SHA-256 coincide
-     * exactamente con la huella confiable proporcionada.
-     */
     public synchronized void connect(
             String host,
             int port,
             String username,
             String password,
-            String expectedFingerprint
+            File knownHostsFile,
+            HostKeyConfirmation confirmation
     ) throws IOException {
 
         disconnect();
 
-        if (host == null || host.trim().isEmpty()) {
-            throw new IOException("Debes indicar el servidor.");
-        }
+        if (host == null || host.trim().isEmpty())
+            throw new IOException("Servidor no indicado.");
 
-        if (port < 1 || port > 65535) {
-            throw new IOException("Puerto SSH inválido.");
-        }
+        if (port < 1 || port > 65535)
+            throw new IOException("Puerto inválido.");
 
-        if (username == null || username.trim().isEmpty()) {
-            throw new IOException("Debes indicar el usuario.");
-        }
+        if (username == null || username.trim().isEmpty())
+            throw new IOException("Usuario no indicado.");
 
-        if (password == null || password.isEmpty()) {
-            throw new IOException("Debes indicar la contraseña.");
-        }
+        if (password == null || password.isEmpty())
+            throw new IOException("Contraseña no indicada.");
 
-        if (expectedFingerprint == null) {
+        if (knownHostsFile == null)
+            throw new IOException("Archivo known_hosts no indicado.");
+
+        if (!knownHostsFile.exists()
+                && !knownHostsFile.createNewFile()) {
             throw new IOException(
-                    "Falta verificar la huella digital del servidor."
+                    "No se pudo crear known_hosts."
             );
         }
 
-        final String fingerprint =
-                expectedFingerprint.trim();
-
-        // Aceptamos exclusivamente huellas SHA-256.
-        if (!fingerprint.matches(
-                "^SHA256:[A-Za-z0-9+/]{43}=?$")) {
-
+        if (confirmation == null)
             throw new IOException(
-                    "Formato de huella inválido. "
-                    + "Se requiere una huella SHA256."
+                    "No existe confirmación de identidad."
             );
-        }
 
         SSHClient client = new SSHClient();
 
         try {
 
-            // Verificación estricta: no se aceptan servidores
-            // cuya clave no coincida con esta huella.
-            client.addHostKeyVerifier(fingerprint);
+            final OpenSSHKnownHosts knownHosts =
+                    new OpenSSHKnownHosts(knownHostsFile);
+
+            OpenSSHKnownHosts verifier =
+                    new OpenSSHKnownHosts(knownHostsFile) {
+
+                @Override
+                protected boolean hostKeyUnverifiableAction(
+                        String hostname,
+                        PublicKey key
+                ) {
+
+                    try {
+
+                        String fingerprint =
+                                sha256Fingerprint(key);
+
+                        // Primera conexión: requiere confirmación.
+                        if (!confirmation.confirm(
+                                hostname,
+                                port,
+                                fingerprint
+                        )) {
+                            return false;
+                        }
+
+                        String hostEntry = port == 22
+                                ? hostname.toLowerCase()
+                                : "[" + hostname.toLowerCase()
+                                    + "]:" + port;
+
+                        OpenSSHKnownHosts.HostEntry entry =
+                                new OpenSSHKnownHosts.HostEntry(
+                                        null,
+                                        hostEntry,
+                                        KeyType.fromKey(key),
+                                        key,
+                                        "CertWatch"
+                                );
+
+                        synchronized (knownHostsFile) {
+
+                            knownHosts.write(entry);
+                            entries().add(entry);
+                        }
+
+                        return true;
+
+                    } catch (Exception e) {
+                        return false;
+                    }
+                }
+
+                @Override
+                protected boolean hostKeyChangedAction(
+                        String hostname,
+                        PublicKey key
+                ) {
+                    // Nunca aceptar automáticamente una
+                    // identidad que haya cambiado.
+                    return false;
+                }
+            };
+
+            client.addHostKeyVerifier(verifier);
 
             client.connect(host.trim(), port);
 
-            // La autenticación ocurre después de verificar
-            // la identidad del servidor.
+            // Autenticación después de verificar el servidor.
             client.authPassword(username.trim(), password);
 
             Session newSession = client.startSession();
@@ -124,15 +190,32 @@ public class SshConnectionEngine {
             }
 
             throw new IOException(
-                    "No se pudo establecer la conexión SSH: "
-                    + safeMessage(e),
+                    "Error SSH: " + safeMessage(e),
                     e
             );
         }
     }
 
-    public boolean isConnected() {
+    private String sha256Fingerprint(PublicKey key)
+            throws Exception {
 
+        byte[] publicKeyData =
+                new Buffer.PlainBuffer()
+                        .putPublicKey(key)
+                        .getCompactData();
+
+        byte[] digest =
+                MessageDigest.getInstance("SHA-256")
+                        .digest(publicKeyData);
+
+        return "SHA256:" +
+                Base64.encodeToString(
+                        digest,
+                        Base64.NO_WRAP
+                ).replace("=", "");
+    }
+
+    public boolean isConnected() {
         return connected.get()
                 && sshClient != null
                 && sshClient.isConnected();
@@ -151,9 +234,8 @@ public class SshConnectionEngine {
             int rows
     ) throws IOException {
 
-        if (!isConnected() || shell == null) {
+        if (!isConnected() || shell == null)
             return;
-        }
 
         shell.changeWindowDimensions(
                 Math.max(1, columns),
@@ -200,10 +282,8 @@ public class SshConnectionEngine {
     }
 
     private void closeQuietly(AutoCloseable resource) {
-
-        if (resource == null) {
+        if (resource == null)
             return;
-        }
 
         try {
             resource.close();
@@ -212,13 +292,10 @@ public class SshConnectionEngine {
     }
 
     private String safeMessage(Exception e) {
-
         String message = e.getMessage();
 
-        if (message == null || message.trim().isEmpty()) {
-            return e.getClass().getSimpleName();
-        }
-
-        return message;
+        return message == null || message.trim().isEmpty()
+                ? e.getClass().getSimpleName()
+                : message;
     }
 }
