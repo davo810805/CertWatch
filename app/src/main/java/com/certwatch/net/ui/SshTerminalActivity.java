@@ -3,7 +3,6 @@ package com.certwatch.net.ui;
 
 import android.os.Bundle;
 import android.text.InputType;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -20,8 +19,8 @@ import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
 
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
@@ -44,17 +43,18 @@ public class SshTerminalActivity extends AppCompatActivity {
     private Button disconnectButton;
     private Button executeButton;
 
-    private Session session;
+    private volatile Session session;
+    private volatile Session pendingSession;
+
+    private volatile boolean connecting = false;
+    private volatile boolean activityDestroyed = false;
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
 
-    private volatile boolean connecting = false;
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         createInterface();
     }
 
@@ -73,7 +73,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         title.setTextSize(23);
         title.setTextColor(0xFF1565C0);
         title.setPadding(0, 0, 0, dp(12));
-
         root.addView(title);
 
         TextView description = new TextView(this);
@@ -81,13 +80,12 @@ public class SshTerminalActivity extends AppCompatActivity {
                 "Conexión SSH directa a servidores remotos."
         );
         description.setTextSize(14);
-
         root.addView(description);
 
         hostField = createField(
                 root,
                 "Servidor o dirección IP",
-                "192.168.1.100",
+                "",
                 InputType.TYPE_CLASS_TEXT |
                         InputType.TYPE_TEXT_VARIATION_URI
         );
@@ -102,7 +100,7 @@ public class SshTerminalActivity extends AppCompatActivity {
         userField = createField(
                 root,
                 "Usuario",
-                "root",
+                "",
                 InputType.TYPE_CLASS_TEXT
         );
 
@@ -118,21 +116,18 @@ public class SshTerminalActivity extends AppCompatActivity {
         statusText.setText("Estado: desconectado");
         statusText.setTextSize(14);
         statusText.setPadding(0, dp(12), 0, dp(12));
-
         root.addView(statusText);
 
         connectButton = createButton(
                 root,
                 "Conectar por SSH"
         );
-
         connectButton.setOnClickListener(v -> connect());
 
         disconnectButton = createButton(
                 root,
                 "Desconectar"
         );
-
         disconnectButton.setEnabled(false);
         disconnectButton.setOnClickListener(v -> disconnect());
 
@@ -140,7 +135,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         commandTitle.setText("Comandos remotos");
         commandTitle.setTextSize(18);
         commandTitle.setPadding(0, dp(20), 0, dp(8));
-
         root.addView(commandTitle);
 
         commandField = createField(
@@ -155,7 +149,6 @@ public class SshTerminalActivity extends AppCompatActivity {
                 root,
                 "Ejecutar comando"
         );
-
         executeButton.setEnabled(false);
         executeButton.setOnClickListener(v -> executeCommand());
 
@@ -163,7 +156,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         outputTitle.setText("Salida de la consola");
         outputTitle.setTextSize(18);
         outputTitle.setPadding(0, dp(20), 0, dp(8));
-
         root.addView(outputTitle);
 
         outputText = new TextView(this);
@@ -223,7 +215,8 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void connect() {
 
-        if (connecting || session != null && session.isConnected()) {
+        if (connecting ||
+                (session != null && session.isConnected())) {
             return;
         }
 
@@ -245,7 +238,9 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         if (host.contains(" ") || host.contains("@")) {
-            hostField.setError("Introduce solamente el servidor o IP");
+            hostField.setError(
+                    "Introduce solamente el servidor o IP"
+            );
             return;
         }
 
@@ -278,99 +273,130 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         appendOutput("Iniciando conexión SSH...\n");
 
-        executor.execute(() -> {
+        try {
+            executor.execute(() -> {
 
-            Session newSession = null;
+                Session newSession = null;
 
-            try {
+                try {
 
-                JSch jsch = new JSch();
+                    JSch jsch = new JSch();
 
-                File knownHosts = new File(
-                        getFilesDir(),
-                        "ssh_known_hosts"
-                );
+                    File knownHosts = new File(
+                            getFilesDir(),
+                            "ssh_known_hosts"
+                    );
 
-                jsch.setKnownHosts(
-                        knownHosts.getAbsolutePath()
-                );
+                    jsch.setKnownHosts(
+                            knownHosts.getAbsolutePath()
+                    );
 
-                newSession = jsch.getSession(
-                        username,
-                        host,
-                        port
-                );
+                    newSession = jsch.getSession(
+                            username,
+                            host,
+                            port
+                    );
 
-                newSession.setPassword(password);
+                    pendingSession = newSession;
 
-                newSession.setUserInfo(
-                        new SshUserInfo(password)
-                );
+                    newSession.setPassword(password);
 
-                Properties config = new Properties();
+                    newSession.setUserInfo(
+                            new SshUserInfo(password)
+                    );
 
-                // No aceptar automáticamente servidores desconocidos.
-                config.put(
-                        "StrictHostKeyChecking",
-                        "ask"
-                );
+                    Properties config = new Properties();
 
-                config.put(
-                        "PreferredAuthentications",
-                        "password"
-                );
+                    // Verificar siempre la identidad del servidor.
+                    config.put(
+                            "StrictHostKeyChecking",
+                            "ask"
+                    );
 
-                newSession.setConfig(config);
+                    config.put(
+                            "PreferredAuthentications",
+                            "password"
+                    );
 
-                newSession.setServerAliveInterval(15000);
-                newSession.setServerAliveCountMax(3);
+                    newSession.setConfig(config);
 
-                newSession.connect(15000);
+                    newSession.setServerAliveInterval(15000);
+                    newSession.setServerAliveCountMax(3);
 
-                session = newSession;
+                    newSession.connect(15000);
 
-                runOnUiThread(() -> {
+                    if (activityDestroyed) {
+                        newSession.disconnect();
+                        return;
+                    }
 
+                    session = newSession;
+                    pendingSession = null;
+
+                    runOnUiThread(() -> {
+
+                        if (activityDestroyed) {
+                            return;
+                        }
+
+                        connecting = false;
+                        setConnectingState(false);
+
+                        connectButton.setEnabled(false);
+                        disconnectButton.setEnabled(true);
+                        executeButton.setEnabled(true);
+
+                        statusText.setText(
+                                "Estado: conectado a " + host
+                        );
+
+                        appendOutput(
+                                "Conexión SSH establecida correctamente.\n"
+                        );
+                    });
+
+                } catch (Exception e) {
+
+                    if (newSession != null) {
+                        newSession.disconnect();
+                    }
+
+                    pendingSession = null;
                     connecting = false;
-                    setConnectingState(false);
 
-                    connectButton.setEnabled(false);
-                    disconnectButton.setEnabled(true);
-                    executeButton.setEnabled(true);
+                    final String error = safeMessage(e);
 
-                    statusText.setText(
-                            "Estado: conectado a " + host
-                    );
+                    if (!activityDestroyed) {
+                        runOnUiThread(() -> {
 
-                    appendOutput(
-                            "Conexión SSH establecida correctamente.\n"
-                    );
-                });
+                            if (activityDestroyed) {
+                                return;
+                            }
 
-            } catch (Exception e) {
+                            setConnectingState(false);
 
-                if (newSession != null) {
-                    newSession.disconnect();
+                            statusText.setText(
+                                    "Estado: error de conexión"
+                            );
+
+                            appendOutput(
+                                    "ERROR SSH: " + error + "\n"
+                            );
+                        });
+                    }
                 }
+            });
 
-                connecting = false;
+        } catch (Exception e) {
 
-                final String error = safeMessage(e);
+            connecting = false;
+            setConnectingState(false);
 
-                runOnUiThread(() -> {
-
-                    setConnectingState(false);
-
-                    statusText.setText(
-                            "Estado: error de conexión"
-                    );
-
-                    appendOutput(
-                            "ERROR SSH: " + error + "\n"
-                    );
-                });
-            }
-        });
+            appendOutput(
+                    "No se pudo iniciar la conexión: "
+                            + safeMessage(e) + "\n"
+            );
+        }
     }
 
     private void executeCommand() {
@@ -380,7 +406,9 @@ public class SshTerminalActivity extends AppCompatActivity {
         if (currentSession == null ||
                 !currentSession.isConnected()) {
 
-            appendOutput("No existe una conexión SSH activa.\n");
+            appendOutput(
+                    "No existe una conexión SSH activa.\n"
+            );
             return;
         }
 
@@ -396,144 +424,182 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         appendOutput("\n$ " + command + "\n");
 
-        executor.execute(() -> {
+        try {
+            executor.execute(() -> {
 
-            ChannelExec channel = null;
+                ChannelExec channel = null;
 
-            try {
+                try {
 
-                channel = (ChannelExec)
-                        currentSession.openChannel("exec");
+                    channel = (ChannelExec)
+                            currentSession.openChannel("exec");
 
-                channel.setCommand(command);
+                    channel.setCommand(command);
+                    channel.setInputStream(null);
 
-                channel.setInputStream(null);
+                    InputStream stdout = channel.getInputStream();
+                    InputStream stderr = channel.getErrStream();
 
-                InputStream stdout = channel.getInputStream();
-                InputStream stderr = channel.getErrStream();
+                    channel.connect(10000);
 
-                channel.connect(10000);
+                    ByteArrayOutputStream out =
+                            new ByteArrayOutputStream();
 
-                ByteArrayOutputStream out =
-                        new ByteArrayOutputStream();
+                    ByteArrayOutputStream err =
+                            new ByteArrayOutputStream();
 
-                ByteArrayOutputStream err =
-                        new ByteArrayOutputStream();
+                    byte[] buffer = new byte[4096];
 
-                byte[] buffer = new byte[4096];
+                    long start = System.currentTimeMillis();
 
-                long start = System.currentTimeMillis();
+                    while (true) {
 
-                while (true) {
+                        while (stdout.available() > 0) {
+                            int count = stdout.read(buffer);
 
-                    while (stdout.available() > 0) {
-                        int count = stdout.read(buffer);
-
-                        if (count > 0) {
-                            out.write(buffer, 0, count);
+                            if (count > 0) {
+                                out.write(buffer, 0, count);
+                            }
                         }
-                    }
 
-                    while (stderr.available() > 0) {
-                        int count = stderr.read(buffer);
+                        while (stderr.available() > 0) {
+                            int count = stderr.read(buffer);
 
-                        if (count > 0) {
-                            err.write(buffer, 0, count);
+                            if (count > 0) {
+                                err.write(buffer, 0, count);
+                            }
                         }
+
+                        if (channel.isClosed()
+                                && stdout.available() == 0
+                                && stderr.available() == 0) {
+                            break;
+                        }
+
+                        if (activityDestroyed ||
+                                currentSession != session) {
+                            throw new Exception(
+                                    "La conexión fue interrumpida."
+                            );
+                        }
+
+                        if (System.currentTimeMillis() - start > 60000) {
+                            throw new Exception(
+                                    "Tiempo máximo de ejecución superado."
+                            );
+                        }
+
+                        Thread.sleep(100);
                     }
 
-                    if (channel.isClosed()
-                            && stdout.available() == 0
-                            && stderr.available() == 0) {
-                        break;
-                    }
+                    int exitStatus = channel.getExitStatus();
 
-                    if (System.currentTimeMillis() - start > 60000) {
-                        throw new Exception(
-                                "Tiempo máximo de ejecución superado."
-                        );
-                    }
-
-                    Thread.sleep(100);
-                }
-
-                int exitStatus = channel.getExitStatus();
-
-                String result = out.toString(
-                        StandardCharsets.UTF_8.name()
-                );
-
-                String errors = err.toString(
-                        StandardCharsets.UTF_8.name()
-                );
-
-                final String finalResult = result;
-                final String finalErrors = errors;
-                final int finalExitStatus = exitStatus;
-
-                runOnUiThread(() -> {
-
-                    if (!finalResult.isEmpty()) {
-                        appendOutput(finalResult);
-                    }
-
-                    if (!finalErrors.isEmpty()) {
-                        appendOutput(
-                                "\nERRORES:\n" + finalErrors
-                        );
-                    }
-
-                    appendOutput(
-                            "\nCódigo de salida: "
-                                    + finalExitStatus + "\n"
+                    String result = out.toString(
+                            StandardCharsets.UTF_8.name()
                     );
-                });
 
-            } catch (Exception e) {
+                    String errors = err.toString(
+                            StandardCharsets.UTF_8.name()
+                    );
 
-                final String error = safeMessage(e);
+                    final String finalResult = result;
+                    final String finalErrors = errors;
+                    final int finalExitStatus = exitStatus;
 
-                runOnUiThread(() ->
+                    runOnUiThread(() -> {
+
+                        if (activityDestroyed) {
+                            return;
+                        }
+
+                        if (!finalResult.isEmpty()) {
+                            appendOutput(finalResult);
+                        }
+
+                        if (!finalErrors.isEmpty()) {
+                            appendOutput(
+                                    "\nERRORES:\n" + finalErrors
+                            );
+                        }
+
                         appendOutput(
-                                "ERROR AL EJECUTAR: "
-                                        + error + "\n"
-                        )
-                );
+                                "\nCódigo de salida: "
+                                        + finalExitStatus + "\n"
+                        );
+                    });
 
-            } finally {
+                } catch (Exception e) {
 
-                if (channel != null) {
-                    channel.disconnect();
-                }
+                    final String error = safeMessage(e);
 
-                runOnUiThread(() -> {
+                    runOnUiThread(() -> {
 
-                    if (session != null
-                            && session.isConnected()) {
-                        executeButton.setEnabled(true);
+                        if (!activityDestroyed) {
+                            appendOutput(
+                                    "ERROR AL EJECUTAR: "
+                                            + error + "\n"
+                            );
+                        }
+                    });
+
+                } finally {
+
+                    if (channel != null) {
+                        channel.disconnect();
                     }
-                });
-            }
-        });
+
+                    runOnUiThread(() -> {
+
+                        if (!activityDestroyed
+                                && session != null
+                                && session.isConnected()) {
+                            executeButton.setEnabled(true);
+                        }
+                    });
+                }
+            });
+
+        } catch (Exception e) {
+
+            executeButton.setEnabled(true);
+
+            appendOutput(
+                    "No se pudo iniciar el comando: "
+                            + safeMessage(e) + "\n"
+            );
+        }
     }
 
     private void disconnect() {
 
         Session current = session;
-
         session = null;
 
         if (current != null) {
             current.disconnect();
         }
 
+        Session pending = pendingSession;
+        pendingSession = null;
+
+        if (pending != null) {
+            pending.disconnect();
+        }
+
         passwordField.setText("");
+
+        connecting = false;
 
         statusText.setText("Estado: desconectado");
 
         connectButton.setEnabled(true);
         disconnectButton.setEnabled(false);
         executeButton.setEnabled(false);
+
+        hostField.setEnabled(true);
+        portField.setEnabled(true);
+        userField.setEnabled(true);
+        passwordField.setEnabled(true);
 
         appendOutput("\nConexión SSH cerrada.\n");
     }
@@ -556,7 +622,7 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private void appendOutput(String message) {
 
-        if (outputText == null) {
+        if (outputText == null || activityDestroyed) {
             return;
         }
 
@@ -620,7 +686,9 @@ public class SshTerminalActivity extends AppCompatActivity {
 
             runOnUiThread(() -> {
 
-                if (isFinishing() || isDestroyed()) {
+                if (activityDestroyed ||
+                        isFinishing() ||
+                        isDestroyed()) {
                     latch.countDown();
                     return;
                 }
@@ -630,8 +698,11 @@ public class SshTerminalActivity extends AppCompatActivity {
                 )
                         .setTitle("Verificación del servidor SSH")
                         .setMessage(
-                                message +
-                                "\n\n¿Confías en esta huella digital?"
+                                message
+                                        + "\n\nCompara esta huella "
+                                        + "con la proporcionada por "
+                                        + "el administrador del servidor."
+                                        + "\n\n¿Aceptas esta identidad?"
                         )
                         .setCancelable(false)
                         .setNegativeButton(
@@ -655,6 +726,7 @@ public class SshTerminalActivity extends AppCompatActivity {
             });
 
             try {
+
                 if (!latch.await(90, TimeUnit.SECONDS)) {
                     return false;
                 }
@@ -662,6 +734,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                 return accepted[0];
 
             } catch (InterruptedException e) {
+
                 Thread.currentThread().interrupt();
                 return false;
             }
@@ -669,20 +742,33 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         @Override
         public void showMessage(String message) {
-            runOnUiThread(() ->
-                    appendOutput(message + "\n")
-            );
+
+            runOnUiThread(() -> {
+
+                if (!activityDestroyed) {
+                    appendOutput(message + "\n");
+                }
+            });
         }
     }
 
     @Override
     protected void onDestroy() {
 
+        activityDestroyed = true;
+
         Session current = session;
         session = null;
 
         if (current != null) {
             current.disconnect();
+        }
+
+        Session pending = pendingSession;
+        pendingSession = null;
+
+        if (pending != null) {
+            pending.disconnect();
         }
 
         executor.shutdownNow();
