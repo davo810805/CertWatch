@@ -21,51 +21,70 @@ public class SshConnectionEngine {
     private InputStream inputStream;
     private OutputStream outputStream;
 
-    private final AtomicBoolean connected = new AtomicBoolean(false);
+    private final AtomicBoolean connected =
+            new AtomicBoolean(false);
 
+    /**
+     * Conecta únicamente si la huella SHA-256 coincide
+     * exactamente con la huella confiable proporcionada.
+     */
     public synchronized void connect(
             String host,
             int port,
             String username,
             String password,
-            File knownHostsFile
+            String expectedFingerprint
     ) throws IOException {
 
         disconnect();
 
         if (host == null || host.trim().isEmpty()) {
-            throw new IOException("Debes indicar el servidor SSH.");
+            throw new IOException("Debes indicar el servidor.");
+        }
+
+        if (port < 1 || port > 65535) {
+            throw new IOException("Puerto SSH inválido.");
         }
 
         if (username == null || username.trim().isEmpty()) {
-            throw new IOException("Debes indicar el usuario SSH.");
+            throw new IOException("Debes indicar el usuario.");
         }
 
         if (password == null || password.isEmpty()) {
-            throw new IOException("La contraseña está vacía.");
+            throw new IOException("Debes indicar la contraseña.");
         }
 
-        if (knownHostsFile == null) {
-            throw new IOException("No se indicó el archivo known_hosts.");
+        if (expectedFingerprint == null) {
+            throw new IOException(
+                    "Falta verificar la huella digital del servidor."
+            );
         }
 
-        File parent = knownHostsFile.getParentFile();
+        final String fingerprint =
+                expectedFingerprint.trim();
 
-        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw new IOException("No se pudo crear la carpeta SSH.");
-        }
+        // Aceptamos exclusivamente huellas SHA-256.
+        if (!fingerprint.matches(
+                "^SHA256:[A-Za-z0-9+/]{43}=?$")) {
 
-        if (!knownHostsFile.exists() && !knownHostsFile.createNewFile()) {
-            throw new IOException("No se pudo crear known_hosts.");
+            throw new IOException(
+                    "Formato de huella inválido. "
+                    + "Se requiere una huella SHA256."
+            );
         }
 
         SSHClient client = new SSHClient();
 
         try {
-            client.loadKnownHosts(knownHostsFile);
+
+            // Verificación estricta: no se aceptan servidores
+            // cuya clave no coincida con esta huella.
+            client.addHostKeyVerifier(fingerprint);
 
             client.connect(host.trim(), port);
 
+            // La autenticación ocurre después de verificar
+            // la identidad del servidor.
             client.authPassword(username.trim(), password);
 
             Session newSession = client.startSession();
@@ -79,7 +98,8 @@ public class SshConnectionEngine {
                     Collections.<PTYMode, Integer>emptyMap()
             );
 
-            Session.Shell newShell = newSession.startShell();
+            Session.Shell newShell =
+                    newSession.startShell();
 
             sshClient = client;
             session = newSession;
@@ -91,6 +111,9 @@ public class SshConnectionEngine {
             connected.set(true);
 
         } catch (Exception e) {
+
+            connected.set(false);
+
             try {
                 client.disconnect();
             } catch (Exception ignored) {
@@ -101,13 +124,15 @@ public class SshConnectionEngine {
             }
 
             throw new IOException(
-                    "Error al establecer la conexión SSH: " + e.getMessage(),
+                    "No se pudo establecer la conexión SSH: "
+                    + safeMessage(e),
                     e
             );
         }
     }
 
     public boolean isConnected() {
+
         return connected.get()
                 && sshClient != null
                 && sshClient.isConnected();
@@ -121,16 +146,18 @@ public class SshConnectionEngine {
         return outputStream;
     }
 
-    public synchronized void resizeTerminal(int columns, int rows)
-            throws IOException {
+    public synchronized void resizeTerminal(
+            int columns,
+            int rows
+    ) throws IOException {
 
         if (!isConnected() || shell == null) {
-            throw new IOException("No existe una sesión SSH activa.");
+            return;
         }
 
         shell.changeWindowDimensions(
-                Math.max(columns, 1),
-                Math.max(rows, 1),
+                Math.max(1, columns),
+                Math.max(1, rows),
                 0,
                 0
         );
@@ -140,31 +167,58 @@ public class SshConnectionEngine {
 
         connected.set(false);
 
-        try {
-            if (shell != null) {
+        if (shell != null) {
+            try {
                 shell.close();
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
-        try {
-            if (session != null) {
+        if (session != null) {
+            try {
                 session.close();
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
-        try {
-            if (sshClient != null) {
+        if (sshClient != null) {
+            try {
                 sshClient.disconnect();
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
+
+        closeQuietly(inputStream);
+        closeQuietly(outputStream);
 
         shell = null;
         session = null;
         sshClient = null;
+
         inputStream = null;
         outputStream = null;
+    }
+
+    private void closeQuietly(AutoCloseable resource) {
+
+        if (resource == null) {
+            return;
+        }
+
+        try {
+            resource.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String safeMessage(Exception e) {
+
+        String message = e.getMessage();
+
+        if (message == null || message.trim().isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+
+        return message;
     }
 }
