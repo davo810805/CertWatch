@@ -1,13 +1,15 @@
 
 package com.certwatch.net.ssh;
 
-import com.hierynomus.sshj.SSHClient;
-import com.hierynomus.sshj.connection.channel.direct.Session;
+import net.schmizz.sshj.SSHClient;
+import net.schmizz.sshj.connection.channel.direct.PTYMode;
+import net.schmizz.sshj.connection.channel.direct.Session;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SshConnectionEngine {
@@ -39,18 +41,22 @@ public class SshConnectionEngine {
             throw new IOException("Debes indicar el usuario SSH.");
         }
 
+        if (password == null || password.isEmpty()) {
+            throw new IOException("La contraseña está vacía.");
+        }
+
         if (knownHostsFile == null) {
-            throw new IOException("No se indicó el archivo de servidores conocidos.");
+            throw new IOException("No se indicó el archivo known_hosts.");
         }
 
         File parent = knownHostsFile.getParentFile();
 
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw new IOException("No se pudo crear la carpeta de SSH.");
+            throw new IOException("No se pudo crear la carpeta SSH.");
         }
 
         if (!knownHostsFile.exists() && !knownHostsFile.createNewFile()) {
-            throw new IOException("No se pudo crear el archivo known_hosts.");
+            throw new IOException("No se pudo crear known_hosts.");
         }
 
         SSHClient client = new SSHClient();
@@ -59,10 +65,6 @@ public class SshConnectionEngine {
             client.loadKnownHosts(knownHostsFile);
 
             client.connect(host.trim(), port);
-
-            if (password == null || password.isEmpty()) {
-                throw new IOException("La contraseña está vacía.");
-            }
 
             client.authPassword(username.trim(), password);
 
@@ -74,7 +76,7 @@ public class SshConnectionEngine {
                     24,
                     0,
                     0,
-                    new com.hierynomus.sshj.connection.channel.direct.PTYMode[0]
+                    Collections.<PTYMode, Integer>emptyMap()
             );
 
             Session.Shell newShell = newSession.startShell();
@@ -98,16 +100,17 @@ public class SshConnectionEngine {
                 throw (IOException) e;
             }
 
-            throw new IOException("Error al establecer la conexión SSH: "
-                    + e.getMessage(), e);
+            throw new IOException(
+                    "Error al establecer la conexión SSH: " + e.getMessage(),
+                    e
+            );
         }
     }
 
     public boolean isConnected() {
         return connected.get()
                 && sshClient != null
-                && sshClient.isConnected()
-                && sshClient.isAuthenticated();
+                && sshClient.isConnected();
     }
 
     public InputStream getInputStream() {
@@ -118,10 +121,8 @@ public class SshConnectionEngine {
         return outputStream;
     }
 
-    public synchronized void resizeTerminal(
-            int columns,
-            int rows
-    ) throws IOException {
+    public synchronized void resizeTerminal(int columns, int rows)
+            throws IOException {
 
         if (!isConnected() || shell == null) {
             throw new IOException("No existe una sesión SSH activa.");
