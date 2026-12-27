@@ -23,14 +23,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- Permiso para ejecutar comandos en Termux -->
-    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
-
-    <!-- Visibilidad de Termux en Android 11 o superior -->
-    <queries>
-        <package android:name="com.termux" />
-    </queries>
-
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -71,7 +63,7 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Integración SSH con Termux -->
+        <!-- Consola SSH integrada -->
         <activity
             android:name=".ui.SshTerminalActivity"
             android:exported="false"
