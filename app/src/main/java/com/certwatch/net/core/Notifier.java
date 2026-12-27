@@ -176,7 +176,8 @@ public final class Notifier {
             SiteEntry site
     ) {
 
-        if (context == null || site == null) {
+        if (context == null || site == null
+                || !AlertManager.isAutomaticEnabled(context)) {
             return;
         }
 
@@ -264,6 +265,7 @@ public final class Notifier {
 
         if (context == null
                 || site == null
+                || !AlertManager.isAutomaticEnabled(context)
                 || !site.hasCert
                 || !site.tlsWeak) {
             return;
@@ -316,7 +318,8 @@ public final class Notifier {
             int days
     ) {
 
-        if (context == null || site == null) {
+        if (context == null || site == null
+                || !AlertManager.isAutomaticEnabled(context)) {
             return false;
         }
 
