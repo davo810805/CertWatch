@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import java.util.ArrayList;
@@ -25,7 +26,8 @@ public final class ToolRegistry {
         tools.add(new TracerouteTool());
         tools.add(new TelnetTool());
 
-        // SSH permanece desactivado.
+        // Consola SSH directa.
+        tools.add(new SshTool());
 
         tools.add(new NmapTool());
         tools.add(new ConvertTool());
