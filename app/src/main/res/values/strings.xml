@@ -6,7 +6,7 @@
     <string name="nav_monitor">Monitoreo</string>
     <string name="nav_certs">Certificados</string>
     <string name="nav_verify">Verificar</string>
-    <string name="nav_events">Eventos</string>
+    <string name="nav_events">Alertas</string>
     <string name="nav_tools">Redes</string>
     <string name="nav_services">Servicio</string>
 
