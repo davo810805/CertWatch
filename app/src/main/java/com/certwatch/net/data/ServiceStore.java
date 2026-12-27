@@ -25,7 +25,6 @@ public final class ServiceStore {
 
     /**
      * Resultado de una actualización automática atómica.
-     * Contiene los estados anteriores y el registro actualizado.
      */
     public static final class AutomaticUpdate {
 
@@ -57,6 +56,10 @@ public final class ServiceStore {
     }
 
     public static void save(Context c, List<ServiceEntry> entries) {
+        if (c == null) {
+            return;
+        }
+
         synchronized (LOCK) {
             saveLocked(c, entries);
         }
@@ -193,16 +196,83 @@ public final class ServiceStore {
     }
 
     /**
+     * Recupera los periodos estadísticos activos después
+     * de iniciar nuevamente la supervisión.
+     *
+     * La operación completa se realiza bajo LOCK:
+     * no utiliza copias antiguas de los registros.
+     */
+    public static void recoverMonitoringPeriods(Context c) {
+
+        if (c == null) {
+            return;
+        }
+
+        synchronized (LOCK) {
+
+            List<ServiceEntry> entries = loadLocked(c);
+
+            boolean changed = false;
+
+            for (ServiceEntry entry : entries) {
+
+                if (entry.isMonitoringPeriodActive()) {
+
+                    entry.recoverMonitoringAfterRestart();
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                saveLocked(c, entries);
+            }
+        }
+    }
+
+    /**
+     * Cierra los periodos estadísticos activos al pausar
+     * o detener la supervisión.
+     *
+     * Conserva los resultados y las estadísticas actuales.
+     */
+    public static void closeMonitoringPeriods(
+            Context c,
+            long endedAt
+    ) {
+
+        if (c == null) {
+            return;
+        }
+
+        long closeTime = endedAt > 0L
+                ? endedAt : System.currentTimeMillis();
+
+        synchronized (LOCK) {
+
+            List<ServiceEntry> entries = loadLocked(c);
+
+            boolean changed = false;
+
+            for (ServiceEntry entry : entries) {
+
+                if (entry.isMonitoringPeriodActive()) {
+
+                    entry.closeMonitoringPeriod(closeTime);
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                saveLocked(c, entries);
+            }
+        }
+    }
+
+    /**
      * Actualización automática atómica.
      *
-     * Recarga el registro más reciente dentro del bloqueo,
-     * comprueba que el endpoint no haya cambiado y aplica
-     * recordCheck() directamente sobre el registro actual.
-     *
-     * De esta forma no se pierden estadísticas ni resultados
-     * manuales por trabajar con una copia antigua.
-     *
-     * Devuelve null si el resultado no puede aplicarse.
+     * Rechaza resultados antiguos y aplica recordCheck()
+     * sobre el registro más reciente.
      */
     public static AutomaticUpdate updateAutomaticResult(
             Context c,
@@ -235,10 +305,6 @@ public final class ServiceStore {
                     continue;
                 }
 
-                /*
-                 * Evita guardar resultados de un endpoint
-                 * que haya sido modificado mientras se comprobaba.
-                 */
                 if (!current.host.equalsIgnoreCase(host)
                         || current.port != port
                         || !current.protocol.equals(
@@ -246,9 +312,6 @@ public final class ServiceStore {
                     return null;
                 }
 
-                /*
-                 * Rechaza resultados anteriores o repetidos.
-                 */
                 if (checkedAt <= current.lastCheck) {
                     return null;
                 }
@@ -258,10 +321,6 @@ public final class ServiceStore {
                 int previousAvailabilityStatus =
                         current.availabilityStatus;
 
-                /*
-                 * La actualización estadística se realiza
-                 * sobre el registro más reciente, dentro del LOCK.
-                 */
                 current.recordCheck(
                         status,
                         responseMs,
@@ -348,8 +407,7 @@ public final class ServiceStore {
     /**
      * Actualiza el resultado de una comprobación manual.
      *
-     * No modifica las estadísticas de disponibilidad ni
-     * el periodo activo del monitoreo automático.
+     * No modifica las estadísticas de disponibilidad.
      */
     public static boolean updateManualResult(
             Context c,
@@ -556,14 +614,24 @@ public final class ServiceStore {
 
     public static void setIntervalSeconds(Context c, int seconds) {
 
+        if (c == null) {
+            return;
+        }
+
         int value = Math.max(15, Math.min(3600, seconds));
 
-        prefs(c).edit()
-                .putInt(KEY_INTERVAL, value)
-                .apply();
+        synchronized (LOCK) {
+            prefs(c).edit()
+                    .putInt(KEY_INTERVAL, value)
+                    .apply();
+        }
     }
 
     public static String state(Context c) {
+
+        if (c == null) {
+            return "STOPPED";
+        }
 
         String value = prefs(c).getString(KEY_STATE, "STOPPED");
 
@@ -578,15 +646,21 @@ public final class ServiceStore {
 
     public static void setState(Context c, String state) {
 
+        if (c == null) {
+            return;
+        }
+
         if (!"RUNNING".equals(state)
                 && !"PAUSED".equals(state)
                 && !"STOPPED".equals(state)) {
             state = "STOPPED";
         }
 
-        prefs(c).edit()
-                .putString(KEY_STATE, state)
-                .apply();
+        synchronized (LOCK) {
+            prefs(c).edit()
+                    .putString(KEY_STATE, state)
+                    .apply();
+        }
     }
 
     private static List<ServiceEntry> loadLocked(Context c) {
