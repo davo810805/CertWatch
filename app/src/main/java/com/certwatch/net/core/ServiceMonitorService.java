@@ -546,6 +546,10 @@ public class ServiceMonitorService extends Service {
             ServiceEntry entry,
             boolean recovered) {
 
+        if (!AlertManager.isAutomaticEnabled(this)) {
+            return;
+        }
+
         String title;
         String message;
 
