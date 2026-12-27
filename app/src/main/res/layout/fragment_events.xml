@@ -28,6 +28,22 @@
             app:icon="@drawable/ic_delete" />
     </LinearLayout>
 
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/switchAutomatic"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Alertas automáticas" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnEvaluateNow"
+        style="@style/Widget.CertWatch.Btn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Evaluar ahora"
+        app:icon="@drawable/ic_check" />
+
     <TextView
         android:id="@+id/tvEmpty"
         android:layout_width="match_parent"
