@@ -61,7 +61,9 @@ public final class ServiceStore {
             ServiceEntry a,
             ServiceEntry b
     ) {
-        return a.host.equalsIgnoreCase(b.host)
+        return a != null
+                && b != null
+                && a.host.equalsIgnoreCase(b.host)
                 && a.port == b.port
                 && a.protocol.equals(b.protocol);
     }
@@ -160,12 +162,18 @@ public final class ServiceStore {
     }
 
     /**
-     * Guarda el último resultado y todas las estadísticas
-     * de disponibilidad, incluyendo el estado del periodo activo.
+     * Guarda resultados automáticos sin permitir que una
+     * comprobación antigua sobrescriba un resultado más reciente.
+     *
+     * Conserva la actualización de estadísticas que realiza
+     * recordCheck() en el monitor automático.
      */
     public static boolean updateResult(Context c, ServiceEntry result) {
 
-        if (result == null || result.id == null) {
+        if (c == null
+                || result == null
+                || result.id == null
+                || result.lastCheck <= 0L) {
             return false;
         }
 
@@ -177,32 +185,40 @@ public final class ServiceStore {
 
                 ServiceEntry current = entries.get(i);
 
-                if (current.id.equals(result.id)) {
-
-                    if (!sameEndpoint(current, result)) {
-                        return false;
-                    }
-
-                    ServiceEntry updated;
-
-                    try {
-                        updated = ServiceEntry.fromJson(
-                                result.toJson()
-                        );
-                    } catch (Exception e) {
-                        return false;
-                    }
-
-                    if (updated == null || !updated.isValid()) {
-                        return false;
-                    }
-
-                    entries.set(i, updated);
-
-                    saveLocked(c, entries);
-
-                    return true;
+                if (!current.id.equals(result.id)) {
+                    continue;
                 }
+
+                if (!sameEndpoint(current, result)) {
+                    return false;
+                }
+
+                /*
+                 * Protección contra resultados antiguos.
+                 */
+                if (result.lastCheck <= current.lastCheck) {
+                    return false;
+                }
+
+                ServiceEntry updated;
+
+                try {
+                    updated = ServiceEntry.fromJson(
+                            result.toJson()
+                    );
+                } catch (Exception e) {
+                    return false;
+                }
+
+                if (updated == null || !updated.isValid()) {
+                    return false;
+                }
+
+                entries.set(i, updated);
+
+                saveLocked(c, entries);
+
+                return true;
             }
 
             return false;
@@ -212,8 +228,10 @@ public final class ServiceStore {
     /**
      * Actualiza el resultado de una comprobación manual.
      *
-     * Conserva las estadísticas de disponibilidad y el periodo
-     * activo. Recupera el registro más reciente antes de modificarlo.
+     * No modifica las estadísticas de disponibilidad ni
+     * el periodo activo del monitoreo automático.
+     *
+     * También rechaza resultados manuales antiguos.
      */
     public static boolean updateManualResult(
             Context c,
@@ -231,7 +249,8 @@ public final class ServiceStore {
                 || id == null
                 || id.trim().isEmpty()
                 || host == null
-                || protocol == null) {
+                || protocol == null
+                || checkedAt <= 0L) {
             return false;
         }
 
@@ -245,7 +264,9 @@ public final class ServiceStore {
                     continue;
                 }
 
-                // Evita aplicar resultados a un servicio modificado.
+                /*
+                 * Evita aplicar resultados a un servicio modificado.
+                 */
                 if (!current.host.equalsIgnoreCase(host)
                         || current.port != port
                         || !current.protocol.equals(
@@ -253,7 +274,18 @@ public final class ServiceStore {
                     return false;
                 }
 
-                // Solo modifica el último resultado y los contadores generales.
+                /*
+                 * No permite que una comprobación manual antigua
+                 * reemplace un resultado más reciente.
+                 */
+                if (checkedAt <= current.lastCheck) {
+                    return false;
+                }
+
+                /*
+                 * Actualiza exclusivamente los datos de la
+                 * última comprobación manual.
+                 */
                 current.recordManualCheck(
                         status,
                         responseMs,
@@ -272,7 +304,6 @@ public final class ServiceStore {
 
     /**
      * Exporta únicamente la configuración de los servicios.
-     * No incluye resultados ni estadísticas.
      */
     public static JSONArray exportConfig(Context c) {
 
@@ -329,8 +360,7 @@ public final class ServiceStore {
     }
 
     /**
-     * Importa servicios TCP, UDP, HTTP y HTTPS nuevos
-     * sin sobrescribir los existentes.
+     * Importa servicios nuevos sin sobrescribir los existentes.
      */
     public static int importConfig(Context c, JSONArray array) {
 
@@ -405,9 +435,6 @@ public final class ServiceStore {
         }
     }
 
-    /**
-     * Restaura el intervalo guardado en el respaldo.
-     */
     public static void importInterval(Context c, int seconds) {
         setIntervalSeconds(c, seconds);
     }
