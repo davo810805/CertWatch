@@ -55,4 +55,7 @@ dependencies {
 
     // Cliente SSH para la consola remota
     implementation 'com.github.mwiede:jsch:2.28.9'
+
+    // Primera prueba con SSHJ
+    implementation 'com.hierynomus:sshj:0.41.2'    
 }
