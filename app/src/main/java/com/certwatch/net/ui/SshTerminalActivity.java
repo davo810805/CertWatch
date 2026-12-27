@@ -19,6 +19,7 @@ import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
+import com.jcraft.jsch.UIKeyboardInteractive;
 
 import java.io.File;
 import java.io.InputStream;
@@ -58,10 +59,6 @@ public class SshTerminalActivity extends AppCompatActivity {
 
     private volatile int connectionToken = 0;
 
-    /*
-     * Se utiliza un pool de hilos porque la lectura de la terminal
-     * permanece activa mientras se reciben y envían datos.
-     */
     private final ExecutorService executor =
             Executors.newCachedThreadPool();
 
@@ -142,19 +139,17 @@ public class SshTerminalActivity extends AppCompatActivity {
         statusText.setText("Estado: desconectado");
         statusText.setTextSize(13);
         statusText.setPadding(0, dp(8), 0, dp(8));
-
         root.addView(statusText);
 
         terminalView = new SshTerminalView(this);
         terminalView.setVisibility(View.GONE);
 
-        terminalView.setOnTerminalInputListener(text ->
-                sendTerminalInput(text)
+        terminalView.setOnTerminalInputListener(
+                this::sendTerminalInput
         );
 
         terminalView.setOnTerminalSizeChangedListener(
-                (columns, rows) ->
-                        updateTerminalSize(columns, rows)
+                this::updateTerminalSize
         );
 
         root.addView(
@@ -185,7 +180,6 @@ public class SshTerminalActivity extends AppCompatActivity {
     ) {
 
         EditText field = new EditText(this);
-
         field.setHint(hint);
         field.setText(value);
         field.setSingleLine(true);
@@ -278,13 +272,10 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
 
         connecting = true;
-
         final int token = ++connectionToken;
 
         setConnectingState(true);
-
         statusText.setText("Estado: conectando...");
-
         terminalView.setVisibility(View.GONE);
 
         try {
@@ -297,6 +288,10 @@ public class SshTerminalActivity extends AppCompatActivity {
                 try {
 
                     JSch jsch = new JSch();
+
+                    // No utilizar identidades o claves privadas.
+                    // Esta conexión utilizará los métodos de contraseña.
+                    jsch.removeAllIdentity();
 
                     File knownHosts = new File(
                             getFilesDir(),
@@ -327,14 +322,23 @@ public class SshTerminalActivity extends AppCompatActivity {
 
                     Properties config = new Properties();
 
+                    // Mantener la verificación de identidad del servidor.
                     config.put(
                             "StrictHostKeyChecking",
                             "ask"
                     );
 
+                    // Permitir contraseña tradicional y
+                    // autenticación interactiva por contraseña.
                     config.put(
                             "PreferredAuthentications",
-                            "password"
+                            "password,keyboard-interactive"
+                    );
+
+                    // No intentar autenticación por clave pública.
+                    config.put(
+                            "PubkeyAuthentication",
+                            "no"
                     );
 
                     newSession.setConfig(config);
@@ -350,26 +354,24 @@ public class SshTerminalActivity extends AppCompatActivity {
                         return;
                     }
 
-                    /*
-                     * Abrir una terminal interactiva.
-                     * No se utiliza ChannelExec.
-                     */
+                    // Abrir terminal interactiva real.
                     newChannel = (ChannelShell)
                             newSession.openChannel("shell");
 
                     pendingChannel = newChannel;
 
                     newChannel.setPty(true);
+                    newChannel.setPtyType("xterm-256color");
 
-                    newChannel.setPtyType(
-                            "xterm-256color"
+                    int columns = Math.max(
+                            terminalView.getTerminalColumns(),
+                            80
                     );
 
-                    int columns =
-                            Math.max(terminalView.getTerminalColumns(), 80);
-
-                    int rows =
-                            Math.max(terminalView.getTerminalRows(), 24);
+                    int rows = Math.max(
+                            terminalView.getTerminalRows(),
+                            24
+                    );
 
                     newChannel.setPtySize(
                             columns,
@@ -411,9 +413,7 @@ public class SshTerminalActivity extends AppCompatActivity {
                         connecting = false;
 
                         formPanel.setVisibility(View.GONE);
-
                         terminalView.setVisibility(View.VISIBLE);
-
                         disconnectButton.setVisibility(View.VISIBLE);
 
                         statusText.setText(
@@ -434,12 +434,8 @@ public class SshTerminalActivity extends AppCompatActivity {
                                     InputMethodManager.SHOW_IMPLICIT
                             );
                         }
-
                     });
 
-                    /*
-                     * Iniciar lectura continua de la terminal.
-                     */
                     startTerminalReader(
                             input,
                             newChannel,
@@ -472,7 +468,6 @@ public class SshTerminalActivity extends AppCompatActivity {
                             }
 
                             connecting = false;
-
                             setConnectingState(false);
 
                             statusText.setText(
@@ -492,7 +487,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         } catch (Exception e) {
 
             connecting = false;
-
             setConnectingState(false);
 
             statusText.setText("Estado: error");
@@ -504,9 +498,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
     }
 
-    /*
-     * Lee continuamente la salida del servidor.
-     */
     private void startTerminalReader(
             InputStream input,
             ChannelShell channel,
@@ -544,9 +535,8 @@ public class SshTerminalActivity extends AppCompatActivity {
                     }
                 }
 
-            } catch (Exception e) {
-
-                // El cierre de la sesión puede interrumpir la lectura.
+            } catch (Exception ignored) {
+                // La desconexión puede interrumpir la lectura.
             }
 
             if (!activityDestroyed &&
@@ -559,9 +549,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         });
     }
 
-    /*
-     * Envía directamente lo que se escribe en la terminal.
-     */
     private void sendTerminalInput(String text) {
 
         if (text == null || text.isEmpty()) {
@@ -621,9 +608,6 @@ public class SshTerminalActivity extends AppCompatActivity {
         }
     }
 
-    /*
-     * Actualiza el tamaño de la terminal remota.
-     */
     private void updateTerminalSize(
             int columns,
             int rows
@@ -701,7 +685,6 @@ public class SshTerminalActivity extends AppCompatActivity {
     private void disconnect() {
 
         connectionToken++;
-
         connecting = false;
 
         ChannelShell currentChannel = shellChannel;
@@ -797,7 +780,8 @@ public class SshTerminalActivity extends AppCompatActivity {
         );
     }
 
-    private class SshUserInfo implements UserInfo {
+    private class SshUserInfo
+            implements UserInfo, UIKeyboardInteractive {
 
         private final String password;
 
@@ -822,6 +806,35 @@ public class SshTerminalActivity extends AppCompatActivity {
 
         @Override
         public String getPassphrase() {
+            return null;
+        }
+
+        @Override
+        public String[] promptKeyboardInteractive(
+                String destination,
+                String name,
+                String instruction,
+                String[] prompts,
+                boolean[] echo
+        ) {
+
+            if (prompts == null ||
+                    prompts.length != 1) {
+                return null;
+            }
+
+            String prompt = prompts[0].toLowerCase();
+
+            // Solo responder automáticamente a una solicitud
+            // identificada como contraseña.
+            if (prompt.contains("password") ||
+                    prompt.contains("contraseña")) {
+
+                return new String[]{password};
+            }
+
+            // No enviar la contraseña a solicitudes de OTP,
+            // códigos de verificación u otros desafíos.
             return null;
         }
 
@@ -907,7 +920,6 @@ public class SshTerminalActivity extends AppCompatActivity {
     protected void onDestroy() {
 
         activityDestroyed = true;
-
         connectionToken++;
 
         ChannelShell channel = shellChannel;
