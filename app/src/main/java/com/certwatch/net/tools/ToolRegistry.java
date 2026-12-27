@@ -27,7 +27,7 @@ public final class ToolRegistry {
         tools.add(new TelnetTool());
 
         // Consola SSH directa.
-        tools.add(new SshTool());
+        //tools.add(new SshTool());
 
         tools.add(new NmapTool());
         tools.add(new ConvertTool());
