@@ -19,11 +19,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.certwatch.net.Fmt;
 import com.certwatch.net.R;
+import com.certwatch.net.core.AlertManager;
 import com.certwatch.net.core.MonitorService;
 import com.certwatch.net.core.ServiceMonitorService;
 import com.certwatch.net.data.EventItem;
 import com.certwatch.net.data.SiteStore;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,6 +60,24 @@ public class EventsFragment extends Fragment {
 
         tvSummary = view.findViewById(R.id.tvSummary);
         tvEmpty = view.findViewById(R.id.tvEmpty);
+
+        SwitchMaterial switchAutomatic = view.findViewById(R.id.switchAutomatic);
+        switchAutomatic.setChecked(AlertManager.isAutomaticEnabled(requireContext()));
+        switchAutomatic.setOnCheckedChangeListener((button, checked) ->
+                AlertManager.setAutomaticEnabled(requireContext(), checked));
+
+        view.findViewById(R.id.btnEvaluateNow).setOnClickListener(v -> {
+            int count = AlertManager.evaluateNow(requireContext());
+            String message = count == 0
+                    ? "No se encontraron incidencias en los últimos estados registrados."
+                    : "Se encontraron " + count + " incidencia(s). Consulta el historial.";
+            new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Evaluación manual")
+                    .setMessage(message)
+                    .setPositiveButton("Aceptar", null)
+                    .show();
+            refresh();
+        });
 
         RecyclerView recyclerView = view.findViewById(R.id.rv);
 
