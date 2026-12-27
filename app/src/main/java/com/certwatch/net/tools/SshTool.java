@@ -1,8 +1,11 @@
 
 package com.certwatch.net.tools;
 
-import com.certwatch.net.R;
 import android.content.Context;
+import android.content.Intent;
+
+import com.certwatch.net.R;
+import com.certwatch.net.ui.SshTerminalActivity;
 
 import java.util.Collections;
 import java.util.List;
@@ -11,10 +14,7 @@ import java.util.Map;
 /**
  * Herramienta Consola SSH de CertWatch.
  *
- * La conexión SSH utiliza una Activity independiente.
- * Esta clase permite registrar la herramienta en ToolRegistry.
- *
- * Compatible con Java 8 y Android API 24+.
+ * Abre una terminal SSH interactiva independiente.
  */
 public class SshTool extends NetTool {
 
@@ -32,21 +32,24 @@ public class SshTool extends NetTool {
 
     @Override
     public String shortDesc() {
-        return "Conexión SSH directa a servidores";
+        return "Terminal SSH interactiva para servidores remotos";
     }
 
     @Override
     public String help() {
-        return "Consola SSH\n\n"
-                + "Conéctate directamente a servidores remotos "
-                + "mediante el protocolo SSH.\n\n"
-                + "Permite autenticación mediante contraseña, "
-                + "verificación de la identidad del servidor "
-                + "y ejecución de comandos remotos individuales.\n\n"
+        return "Consola SSH interactiva\n\n"
+                + "Conéctate a servidores remotos mediante SSH.\n\n"
+                + "Características:\n"
+                + "- Terminal Linux interactiva.\n"
+                + "- Autenticación mediante contraseña.\n"
+                + "- Compatibilidad con llaves privadas SSH.\n"
+                + "- Verificación de la identidad del servidor.\n"
+                + "- Entrada directa de comandos.\n"
+                + "- Soporte para terminal xterm-256color.\n\n"
                 + "La conexión se realiza directamente desde "
                 + "CertWatch, sin depender de Termux.\n\n"
-                + "Acepta únicamente huellas digitales de "
-                + "servidores cuya identidad hayas verificado.";
+                + "Conéctate únicamente a servidores propios "
+                + "o para los que tengas autorización.";
     }
 
     @Override
@@ -65,11 +68,28 @@ public class SshTool extends NetTool {
             Map<String, String> in,
             Output out
     ) {
-        if (out != null) {
-            out.println(
-                    "Abre la herramienta Consola SSH para iniciar "
-                            + "una conexión independiente."
+
+        try {
+
+            Intent intent = new Intent(
+                    ctx,
+                    SshTerminalActivity.class
             );
+
+            intent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            );
+
+            ctx.startActivity(intent);
+
+        } catch (Exception e) {
+
+            if (out != null) {
+                out.println(
+                        "No se pudo abrir la consola SSH: "
+                                + e.getMessage()
+                );
+            }
         }
     }
 }
