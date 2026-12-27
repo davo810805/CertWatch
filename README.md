@@ -1,162 +1,451 @@
-# CertWatch – Monitor de certificados SSL y herramientas de red (Android, Java)
+# 🛡️ CertWatch
+### Monitorización de certificados SSL/TLS y diagnóstico avanzado de redes para Android
 
-Aplicación Android (Java, Android Studio) cuya función principal es **vigilar la caducidad de los certificados SSL/TLS**
-de los sitios que usted registre y avisarle con notificaciones antes de que venzan. Incluye además una caja de
-**herramientas de red**.
+**CertWatch** es una aplicación Android desarrollada en Java que permite supervisar la caducidad y validez de certificados digitales SSL/TLS, recibir alertas antes de su vencimiento y disponer de un conjunto de herramientas para analizar redes, servicios y conexiones.
 
-- Paquete: `com.certwatch.net` · Nombre: **CertWatch** · Icono: escudo con check (adaptativo + PNG para Android 7).
-- Lenguaje: Java 8 · minSdk 24 (Android 7.0) · targetSdk/compileSdk 34 (Android 14).
-- Dependencias: AndroidX (AppCompat, RecyclerView, Fragment, Activity, Core) y Material Components 1.11. Nada más.
+Integra funciones de monitorización, verificación de certificados, diagnóstico de infraestructura de red, comprobaciones de correo electrónico y supervisión de servicios desde un único dispositivo Android.
 
----------------------------------------------------------------------------------------------------
+<p align="center">
+  <strong>Seguridad · Monitorización · Diagnóstico · Redes</strong>
+</p>
 
-## 1. Cómo abrir y compilar en Android Studio
+---
 
-**Requisitos:** Android Studio Hedgehog (2023.1.1) o más reciente y conexión a Internet la primera vez
-(descarga Gradle 8.2, el plugin de Android 8.2.2 y las librerías). Android Studio ya trae el JDK 17 necesario.
+## 📱 Información del proyecto
 
-1. Descomprima `CertWatch.zip`.
-2. Android Studio → **File ▸ Open** → seleccione la carpeta `CertWatch` (la que contiene `settings.gradle`).
-3. Espere a que termine **Gradle Sync**. Si pide instalar «Android SDK Platform 34» o «Build-Tools», acepte (enlace *Install*).
-4. Conecte un teléfono con *Depuración USB* (o cree un emulador con API 24+) y pulse **Run ▶**.
-
-**Generar un APK para instalar:**
-- Menú **Build ▸ Build Bundle(s) / APK(s) ▸ Build APK(s)**. El archivo queda en
-  `app/build/outputs/apk/debug/app-debug.apk`. Cópielo al teléfono y ábralo (permita «instalar apps desconocidas»).
-- Por terminal (en la carpeta del proyecto): `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`).
-  También hay `assembleRelease` (queda firmado con la clave *debug*; para Play Store cree su propio keystore en
-  **Build ▸ Generate Signed Bundle / APK** y utilice una clave propia protegida. El APK release generado sin configurar firma será unsigned.
-
-**Sin instalar Android Studio:** suba la carpeta a un repositorio de GitHub; el archivo `.github/workflows/build-apk.yml`
-compila el APK automáticamente (pestaña *Actions ▸ Build APK*, se descarga como artefacto).
-
-**Problemas frecuentes**
-| Síntoma | Solución |
+| Característica | Especificación |
 |---|---|
-| `SDK location not found` | Android Studio crea `local.properties` solo; si no, *File ▸ Project Structure ▸ SDK Location*. |
-| `Unsupported class file major version` | Use el JDK embebido: *Settings ▸ Build ▸ Gradle ▸ Gradle JDK = jbr-17*. |
-| Falla la descarga de dependencias | Revise proxy/VPN; reintente *File ▸ Sync Project with Gradle Files*. |
+| Aplicación | CertWatch |
+| Paquete | `com.certwatch.net` |
+| Plataforma | Android |
+| Lenguaje | Java 8 |
+| compileSdk | 34 |
+| targetSdk | 34 |
+| minSdk | 24 (Android 7.0) |
+| Android Gradle Plugin | 8.2.2 |
+| Gradle | 8.2 |
+| JDK | 17 |
+| Interfaz | Material Components 1.11 |
+| Persistencia | SharedPreferences y JSON |
+| Compilación | Android Studio / GitHub Actions |
 
----------------------------------------------------------------------------------------------------
+---
 
-## 2. Qué hace la aplicación (pestañas inferiores)
+# 🚀 1. Funcionalidades principales
 
-### Monitoreo
-- **Gestión de URLs:** *Agregar*, *Editar* (lápiz), *Eliminar* (papelera), *Importar* y *Exportar*.
-  Acepta `https://sitio.com:8443/ruta`, `sitio.com`, `1.2.3.4:443`, `[::1]:443`. Evita duplicados.
-  Importar lee un archivo de texto/CSV con una URL por línea (`url` o `url,nombre`; las líneas con `#` se ignoran).
-  Exportar crea `certwatch_urls.txt` con el mismo formato.
-- **Control de monitoreo:** *Iniciar / Pausar / Detener* (servicio en primer plano con notificación),
-  *Verificar All* (disponibilidad TCP+HTTPS de todos), *SSL All* (lee el certificado de todos), botón de actualizar
-  por sitio (**SSL**), **Modo oscuro**, **Intervalo** (1 min a 24 h), **Timeout**, umbrales de **Aviso** y **Crítico** (días)
-  y **Aplicar**.
-- **Estadísticas:** totales, válidos, por vencer, críticos, vencidos/inválidos/error, caídos y el próximo a vencer.
+CertWatch organiza sus funciones en seis secciones principales.
 
-### Certificados
-Un recuadro por sitio (sujeto, emisor, vigencia, días). Al tocarlo se ve el **certificado completo**: toda la cadena,
-número de serie, algoritmo de firma, tipo y tamaño de clave, nombres alternativos (SAN), huellas SHA-256/SHA-1,
-protocolo TLS y cifrado. «Ver todos» reúne todos los certificados.
+## 🖥️ Monitorización
 
-### Verificar
-Tabla (desplazable) con: **# de sitio · URL · Estado del SSL · Expiración · Días restantes · Emisor · Última verificación**,
-ordenada por urgencia. Tocar una fila abre el detalle.
+Permite administrar los sitios web cuyos certificados digitales se desean supervisar.
 
-### Eventos
-Bitácora (últimos 300): cambios de estado, caídas/recuperaciones, inicio/pausa/parada y resumen de cada ciclo.
+- Agregar, editar y eliminar sitios.
+- Importar y exportar listas de direcciones.
+- Comprobar disponibilidad TCP y HTTPS.
+- Consultar certificados SSL/TLS.
+- Supervisar fechas de vencimiento.
+- Iniciar, pausar y detener la monitorización.
+- Configurar intervalos de comprobación.
+- Establecer umbrales de aviso y estado crítico.
+- Recibir notificaciones ante cambios de estado.
+- Consultar estadísticas generales.
 
-### Redes (13 herramientas, todas con icono)
-Calculadora IP (IPv4/IPv6 y subredes) · Geolocalizar IP · Analizador WiFi · Velocidad (WiFi/Internet) ·
-DNS/nslookup **con servidor DNS a elegir** · Escáner de puertos · Escáner LAN · Ping · Traceroute · Telnet ·
-Nmap (lite) · Conversor IP⇄Host · Whois.
+Los avisos se generan antes de que un certificado caduque, de acuerdo con los umbrales configurados.
 
-### Estados del certificado
-`Válido` · `Por vencer` (≤ días de aviso, por defecto 30) · `Crítico` (≤ 7) · `Vencido` · `Inválido`
-(cadena no confiable, nombre que no coincide o aún no vigente) · `Error` (sin conexión, timeout, TLS).
-Se notifica al cambiar de estado y se repite el aviso cada 24 h mientras siga en alerta.
+## 🔐 Certificados
 
----------------------------------------------------------------------------------------------------
+Información detallada de los certificados digitales:
 
-## 3. Notas y límites importantes (sea consciente de esto)
+- Sujeto y emisor.
+- Fecha de inicio y finalización de vigencia.
+- Días restantes.
+- Número de serie.
+- Algoritmo de firma.
+- Tipo y tamaño de clave.
+- Nombres alternativos SAN.
+- Huellas digitales SHA-256 y SHA-1.
+- Protocolo TLS y cifrado.
+- Consulta de la cadena completa de certificados.
 
-- **Nmap:** el binario real `nmap` no puede ejecutarse en Android sin root. La herramienta incluida es un escáner
-  propio (TCP connect, detección de servicio/versión por banner, descubrimiento de hosts, CIDR de hasta 256 equipos).
-  No hace escaneos SYN/UDP/detección de SO.
-- **Traceroute y Ping** usan el comando `ping` del sistema (con TTL creciente). Los tiempos del traceroute incluyen un
-  pequeño retraso del sistema (marcados con `~`). Algunos fabricantes restringen ICMP: el ping cae a ping TCP.
-- **Escáner LAN:** en Android 10+ no se puede leer la tabla ARP, así que normalmente no se muestran direcciones MAC.
-- **Analizador WiFi:** exige permiso de ubicación y la ubicación del teléfono activada; Android limita los escaneos
-  (~4 cada 2 min).
-- **Monitoreo en segundo plano:** usa servicio en primer plano + AlarmManager. Para máxima fiabilidad desactive la
-  optimización de batería para CertWatch (Ajustes ▸ Apps ▸ CertWatch ▸ Batería ▸ Sin restricciones). En Android 13+
-  acepte el permiso de notificaciones. El servicio **no se reinicia solo tras reiniciar el teléfono**: abra la app e
-  inicie el monitoreo (Android 14 prohíbe arrancar servicios `dataSync` desde el arranque).
-- Si sube `targetSdk` a 35 o más, los servicios `dataSync` tienen un límite de 6 h diarias; en ese caso migre a WorkManager.
-- La lectura del certificado usa un TrustManager de captura para poder mostrar certificados vencidos o no confiables;
-  después valida la cadena contra las CA del sistema y comprueba el nombre del host por separado. Esta captura no debe
-  confundirse con una conexión autenticada. Las comprobaciones HTTPS de disponibilidad usan la validación estándar.
-- Use el escáner de puertos, LAN y Nmap **sólo en redes y equipos propios o con autorización**.
-- Los datos (sitios y eventos) se guardan localmente en el teléfono (SharedPreferences, JSON). No hay servidores propios.
+## ✅ Verificar
 
-## 4. Sugerencias ya incorporadas / recomendadas para trabajo de redes
+Vista organizada de los certificados registrados, con información sobre:
 
-Incorporadas: SNI (imprescindible en hosting compartido), validación de cadena y de nombre de host, doble umbral aviso/crítico,
-re-aviso cada 24 h, verificación en paralelo (4 hilos), detección de caída del sitio, lectura de la cadena completa y SAN,
-resolución DNS con servidor elegible (UDP con reintento TCP), exportación/importación de la lista.
+- Estado SSL.
+- Fecha de expiración.
+- Días restantes.
+- Emisor.
+- Última verificación.
+- Identificación del sitio.
 
-Recomendadas como siguiente paso: monitorear también certificados de correo (puertos 465/993/995; ya puede probar
-`host:993`), agregar verificación OCSP/CRL, grabar el historial de días restantes para gráficas, exportar un informe CSV,
-widget de pantalla de inicio y respaldo cifrado de la lista.
+Los resultados se organizan para facilitar la identificación de certificados próximos a vencer o con problemas.
 
-## 5. Estructura del código
+## 📋 Eventos
 
+Registro histórico de las actividades de monitorización:
+
+- Cambios de estado.
+- Caídas y recuperaciones de sitios.
+- Inicio, pausa y detención del monitoreo.
+- Resultados y resúmenes de los ciclos de comprobación.
+
+El historial conserva hasta 300 eventos.
+
+## 🌐 Redes
+
+Conjunto de herramientas para realizar comprobaciones y diagnósticos de infraestructura de red.
+
+### Herramientas disponibles
+
+| Herramienta | Función |
+|---|---|
+| Calculadora IP | Cálculos IPv4, IPv6 y subredes. |
+| Geolocalización IP | Consulta de información geográfica de direcciones IP. |
+| Analizador WiFi | Información y análisis de redes inalámbricas. |
+| Velocidad | Pruebas de conectividad y velocidad. |
+| DNS | Consultas DNS con servidor configurable. |
+| Escáner de puertos | Comprobación de puertos TCP. |
+| Escáner LAN | Descubrimiento de dispositivos de la red local. |
+| Ping | Pruebas de conectividad. |
+| Traceroute | Análisis de rutas de red. |
+| Telnet | Comprobación de conexiones a servicios TCP. |
+| Nmap Lite | Exploración de puertos y servicios. |
+| Conversor IP / Host | Conversión y resolución de direcciones. |
+| Whois | Consulta de información de dominios y direcciones IP. |
+| Correo / Relay | Diagnóstico de servidores y configuración de correo. |
+| Diagnóstico de red | Análisis avanzado de conectividad, DNS, puertos y conexiones. |
+
+### 📧 Correo / Relay
+
+Módulo de diagnóstico de infraestructura de correo electrónico.
+
+Incluye comprobaciones de:
+
+- Registros MX.
+- Políticas SPF.
+- Configuración DMARC.
+- Registros DKIM mediante selector.
+- MTA-STS.
+- TLS-RPT.
+- Conectividad con servidores SMTP.
+- Configuración de relay.
+
+La herramienta está orientada a realizar comprobaciones técnicas y no al envío de mensajes: no ejecuta la fase SMTP DATA ni envía correos.
+
+### 🚫 Comprobación de listas negras DNSBL
+
+Permite consultar si una dirección IP o un dominio aparece en listas negras DNSBL.
+
+Incluye:
+
+- Consulta mediante servidor DNS configurable.
+- Comprobación de direcciones IP y dominios.
+- Indicador visual de resultados.
+- Estado de inclusión en listas negras.
+- Identificación de resultados negativos.
+- Resultados no concluyentes.
+- Generación de informes de comprobación.
+
+Los resultados permiten identificar posibles problemas de reputación de direcciones IP y servidores de correo.
+
+### 📊 Diagnóstico avanzado de redes
+
+Módulo destinado a investigar problemas de conectividad y comportamiento de servicios.
+
+Incluye cuatro modalidades:
+
+**1. Solo conectividad**
+- Comprobación de conectividad con el destino.
+- Medición de tiempos de respuesta.
+- Información del resultado de conexión.
+
+**2. Comparar DNS**
+- Consultas DNS.
+- Comparación de respuestas.
+- Evaluación de tiempos de resolución.
+
+**3. Puertos y servicios**
+- Comprobación de puertos TCP.
+- Identificación orientativa de servicios conocidos.
+- Clasificación de resultados.
+- Generación de informes.
+
+**4. Comparar conexión**
+- Comparación de resultados de conectividad.
+- Evaluación de diferencias entre pruebas.
+- Información para analizar posibles problemas de red.
+
+*Estado: las modalidades de Puertos y servicios y Comparar conexión se encuentran en proceso de validación y corrección de incidencias.*
+
+## 🖧 Servicio
+
+Módulo independiente para supervisar servicios de red configurados por el usuario.
+
+Permite registrar:
+
+- Nombre del servicio.
+- Dirección IP o nombre de host.
+- Puerto.
+- Protocolo TCP o UDP.
+
+Funciones:
+
+- Supervisión automática.
+- Inicio, pausa y detención.
+- Configuración del intervalo de comprobación.
+- Visualización del estado del servicio.
+- Identificación visual de servicios disponibles y no disponibles.
+- Estadísticas de monitorización.
+
+---
+
+# ⚙️ 2. Estados de los certificados
+
+CertWatch utiliza los siguientes estados:
+
+| Estado | Descripción |
+|---|---|
+| 🟢 Válido | Certificado vigente y correctamente validado. |
+| 🟡 Por vencer | Se encuentra dentro del umbral de aviso. |
+| 🟠 Crítico | Se encuentra dentro del umbral crítico. |
+| 🔴 Vencido | Certificado fuera de su período de validez. |
+| 🔴 Inválido | Problemas de confianza, nombre de host o vigencia. |
+| ⚪ Error | Problemas de conexión, timeout o negociación TLS. |
+
+Configuración predeterminada:
+
+- Aviso: 30 días.
+- Crítico: 7 días.
+- Repetición de alertas: cada 24 horas mientras continúe la situación de alerta.
+
+Los umbrales pueden modificarse desde la configuración de monitorización.
+
+---
+
+# 🧰 3. Tecnologías y arquitectura
+
+CertWatch utiliza tecnologías nativas de Android y Java.
+
+| Tecnología | Aplicación |
+|---|---|
+| Java 8 | Desarrollo de la aplicación. |
+| Android SDK | Plataforma Android. |
+| AndroidX | Componentes de interfaz y compatibilidad. |
+| Material Components | Diseño de interfaz. |
+| Gradle | Construcción del proyecto. |
+| GitHub Actions | Automatización de compilaciones. |
+| SharedPreferences | Persistencia local de preferencias y datos. |
+| JSON | Almacenamiento estructurado. |
+| Sockets TCP | Comprobaciones de conectividad y servicios. |
+| TLS/SSL | Análisis de certificados digitales. |
+| DNS | Consultas y diagnóstico de resolución de nombres. |
+
+### Estructura general del proyecto
+
+```text
+CertWatch/
+│
+├── app/
+│   └── src/main/
+│       ├── java/com/certwatch/net/
+│       │   ├── App.java
+│       │   ├── MainActivity.java
+│       │   ├── Prefs.java
+│       │   │
+│       │   ├── data/
+│       │   ├── core/
+│       │   ├── ui/
+│       │   └── tools/
+│       │
+│       └── res/
+│           ├── drawable/
+│           ├── layout/
+│           ├── mipmap/
+│           └── values/
+│
+├── .github/
+│   └── workflows/
+│       └── build-apk.yml
+│
+├── gradle/
+├── build.gradle
+├── settings.gradle
+├── gradlew
+└── README.md
 ```
-app/src/main/java/com/certwatch/net/
-  App.java, MainActivity.java, Prefs.java, Fmt.java
-  data/   SiteEntry, EventItem, SiteStore (persistencia JSON)
-  core/   SslChecker, HttpChecker, CheckRunner, MonitorService, Notifier, TrustAll, Bg
-  ui/     MonitorFragment, CertsFragment, VerifyFragment, EventsFragment, ToolsFragment, ToolActivity, Ui
-  tools/  NetTool + 13 herramientas (IpCalc, IpGeo, Wifi, Speed, Dns, PortScan, LanScan, Ping, Traceroute,
-          Telnet, Nmap, Convert, Whois) y utilidades (DnsClient propio, Probe, PortSpec, Services…)
-app/src/main/res/  layouts, 34 iconos vectoriales, iconos de la app (adaptativo + PNG)
+
+La carpeta `tools` contiene las herramientas de diagnóstico y sus utilidades compartidas.
+
+Las nuevas herramientas se integran mediante la clase base `NetTool` y el registro correspondiente en `ToolRegistry`.
+
+---
+
+# 🏗️ 4. Instalación y compilación
+
+### Requisitos
+
+- Android Studio Hedgehog (2023.1.1) o posterior.
+- JDK 17.
+- Android SDK Platform 34.
+- Conexión a Internet para descargar las dependencias iniciales.
+
+### Abrir el proyecto
+
+1. Descargar o clonar el repositorio.
+2. Descomprimir el proyecto si se ha descargado como ZIP.
+3. Abrir Android Studio.
+4. Seleccionar **File → Open**.
+5. Elegir la carpeta que contiene `settings.gradle`.
+6. Esperar a que finalice Gradle Sync.
+7. Conectar un dispositivo Android o iniciar un emulador.
+8. Ejecutar la aplicación.
+
+### Generar APK desde Android Studio
+
+Seleccionar:
+
+`Build → Build Bundle(s) / APK(s) → Build APK(s)`
+
+El APK de depuración se genera normalmente en:
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
 ```
-Para añadir una herramienta nueva: cree una clase que extienda `NetTool` y regístrela en `ToolRegistry`.
 
-## 6. Estado de verificación de este paquete
+### Compilar mediante terminal
 
-Se realizaron comprobaciones estáticas del código y del paquete fuente:
+Linux:
 
-- Los 56 archivos XML del proyecto se analizaron correctamente.
-- El archivo ZIP y `gradle-wrapper.jar` superaron la prueba de integridad.
-- Se verificaron las referencias locales a recursos Android; las referencias a estilos de Material Components y layouts del framework se resuelven desde sus dependencias/plataforma.
-- Se revisaron las llamadas a TLS permisivo: sólo quedan detrás de la opción explícita de diagnóstico de Telnet y Nmap-lite.
-- Se verificó que `gradlew` tiene permiso de ejecución para Linux.
+```bash
+./gradlew assembleDebug
+```
 
-**La compilación Gradle y las pruebas instrumentadas no se pudieron ejecutar en este entorno.** No hay Android SDK instalado y la descarga de Gradle 8.2 desde `services.gradle.org` falla por falta de resolución DNS/red. Por tanto, este paquete no incluye un APK y no se declara compilado. Al subirlo a GitHub, el flujo de Actions intentará generar el APK en un runner con Android SDK.
+Windows:
 
+```bat
+gradlew.bat assembleDebug
+```
 
-## 7. Preparación para GitHub
+### Compilar desde GitHub Actions
 
-El repositorio incluye `CONTRIBUTING.md`, `SECURITY.md`, `.gitattributes`,
-`.gitignore` y el flujo de GitHub Actions ubicado en
-`.github/workflows/build-apk.yml`. Al hacer *push* a `main` o `master`, o al
-ejecutar manualmente el flujo desde **Actions**, GitHub intentará generar un APK
-de depuración y publicarlo como artefacto descargable.
+El proyecto dispone de automatización para generar APK mediante GitHub Actions.
 
-**Licencia:** este paquete no declara una licencia de distribución. Antes de
-publicarlo, el propietario debe elegir expresamente una licencia y añadir el
-archivo `LICENSE`. Sin una licencia, el código queda protegido por los derechos
-de autor y no se concede automáticamente permiso para reutilizarlo o distribuirlo.
+1. Subir los cambios al repositorio.
+2. Entrar en la pestaña **Actions**.
+3. Seleccionar el flujo de compilación.
+4. Esperar a que termine correctamente.
+5. Descargar el APK desde los artefactos de la ejecución.
 
-**Seguridad:** revisa `SECURITY.md` antes de usar la aplicación en entornos
-sensibles. En particular, el proyecto contiene usos de TLS permisivo en ciertas
-funciones de diagnóstico; no deben considerarse una autenticación segura del
-servidor ni utilizarse para enviar datos sensibles.
+Repositorio:
 
-## Seguridad TLS
+https://github.com/davo810805/CertWatch
 
-Las comprobaciones HTTPS de monitorización y las conexiones TLS de las herramientas
-utilizan validación de certificados y del nombre del servidor por defecto. Telnet y
-Nmap-lite incluyen una opción separada de diagnóstico sin validación para examinar
-servidores con certificados defectuosos. Esa opción muestra una advertencia y no debe
-usarse con credenciales ni datos sensibles.
+---
 
+# 🔒 5. Seguridad y limitaciones técnicas
+
+### Certificados SSL/TLS
+
+La lectura de certificados permite examinar certificados vencidos o no confiables mediante un mecanismo de captura. La validación de la cadena y del nombre del servidor se realiza por separado.
+
+La captura de un certificado no significa que la conexión esté autenticada.
+
+Las comprobaciones HTTPS de disponibilidad utilizan la validación estándar.
+
+### Nmap Lite
+
+No se utiliza el binario original de Nmap. Se trata de un escáner propio basado en conexiones TCP, comprobación de servicios y análisis de banners.
+
+No equivale a todas las capacidades de Nmap tradicional.
+
+### Ping y Traceroute
+
+Utilizan los mecanismos disponibles en el sistema Android. Algunos fabricantes restringen las pruebas ICMP, por lo que determinados resultados pueden variar según el dispositivo y la red.
+
+### Escáner LAN
+
+Android 10 y versiones posteriores restringen el acceso a determinadas tablas de red, por lo que la información de direcciones MAC puede no estar disponible.
+
+### Analizador WiFi
+
+Puede requerir permisos de ubicación y que la ubicación del dispositivo esté activada. Android también establece límites de frecuencia para los escaneos.
+
+### Monitorización en segundo plano
+
+Utiliza servicios y mecanismos de programación de Android. Para mejorar su fiabilidad puede ser necesario permitir que CertWatch funcione sin restricciones de batería.
+
+En Android 13 o posterior debe concederse el permiso de notificaciones para recibir alertas.
+
+### Privacidad
+
+Los datos de sitios y eventos se almacenan localmente en el dispositivo mediante SharedPreferences y JSON.
+
+No se requiere un servidor propio para almacenar los registros de monitorización.
+
+### Uso responsable
+
+Las herramientas de exploración y diagnóstico deben utilizarse exclusivamente en redes, servidores y dispositivos propios o con autorización expresa.
+
+---
+
+# 🧪 6. Estado del proyecto
+
+CertWatch se encuentra en desarrollo y mejora continua.
+
+| Área | Estado |
+|---|---|
+| Monitorización SSL/TLS | Implementada |
+| Gestión de certificados | Implementada |
+| Verificación | Implementada |
+| Eventos | Implementada |
+| Herramientas de redes | Implementadas |
+| Correo / Relay | Incorporado |
+| Listas negras DNSBL | Incorporadas |
+| Monitorización de servicios | Incorporada |
+| Diagnóstico avanzado | En validación |
+| Puertos y servicios | Pendiente de corrección y pruebas |
+| Comparar conexión | Pendiente de corrección y pruebas |
+
+Las funciones indicadas como pendientes no deben considerarse verificadas hasta completar las pruebas en dispositivos reales.
+
+---
+
+# 🛠️ 7. Desarrollo y mejoras futuras
+
+Entre las posibles ampliaciones del proyecto se encuentran:
+
+- Supervisión de certificados de servidores de correo.
+- Comprobaciones OCSP y CRL.
+- Historial gráfico de vencimientos.
+- Exportación de informes técnicos.
+- Respaldo cifrado de configuraciones.
+- Mejoras de diagnóstico de servicios y conectividad.
+- Ampliación de las herramientas de análisis de red.
+
+---
+
+# 📜 8. Licencia
+
+Este repositorio no declara actualmente una licencia de distribución.
+
+El propietario deberá establecer expresamente las condiciones de uso, modificación y distribución mediante un archivo `LICENSE`.
+
+---
+
+# 👨‍💻 9. Proyecto
+
+**CertWatch**
+
+Monitorización de certificados digitales, diagnóstico de redes y supervisión de servicios desde Android.
+
+Desarrollado en Java.
+
+Repositorio oficial:
+
+https://github.com/davo810805/CertWatch
+
+---
+
+<p align="center">
+  🛡️ <strong>CertWatch — Control, seguridad y visibilidad de tu infraestructura.</strong>
+</p>
