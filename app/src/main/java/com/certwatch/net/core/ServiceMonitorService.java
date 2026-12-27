@@ -43,6 +43,8 @@ import java.util.concurrent.RejectedExecutionException;
  * - Alertas cuando un servicio cae o se recupera.
  * - Actualizaciones atómicas para evitar conflictos
  *   con las comprobaciones manuales.
+ * - Protección frente a escrituras después de pausar
+ *   o detener el monitoreo.
  */
 public class ServiceMonitorService extends Service {
 
@@ -199,64 +201,38 @@ public class ServiceMonitorService extends Service {
     }
 
     /**
-     * Recupera los registros que quedaron activos
+     * Recupera los periodos que quedaron activos
      * después de un cierre inesperado.
+     *
+     * ServiceStore realiza la operación atómicamente,
+     * utilizando los registros más recientes.
      */
     private void recoverMonitoringPeriods() {
 
         synchronized (stateLock) {
 
-            List<ServiceEntry> entries =
-                    ServiceStore.load(getApplicationContext());
-
-            if (entries == null || entries.isEmpty()) {
+            if (!running) {
                 return;
             }
 
-            for (ServiceEntry entry : entries) {
-
-                if (entry == null) {
-                    continue;
-                }
-
-                entry.recoverMonitoringAfterRestart();
-            }
-
-            ServiceStore.save(
-                    getApplicationContext(),
-                    entries
+            ServiceStore.recoverMonitoringPeriods(
+                    getApplicationContext()
             );
         }
     }
 
     /**
      * Cierra los periodos activos de supervisión.
+     *
+     * La operación no utiliza copias antiguas.
      */
     private void closeMonitoringPeriods() {
 
         synchronized (stateLock) {
 
-            List<ServiceEntry> entries =
-                    ServiceStore.load(getApplicationContext());
-
-            if (entries == null || entries.isEmpty()) {
-                return;
-            }
-
-            long endedAt = System.currentTimeMillis();
-
-            for (ServiceEntry entry : entries) {
-
-                if (entry == null) {
-                    continue;
-                }
-
-                entry.closeMonitoringPeriod(endedAt);
-            }
-
-            ServiceStore.save(
+            ServiceStore.closeMonitoringPeriods(
                     getApplicationContext(),
-                    entries
+                    System.currentTimeMillis()
             );
         }
     }
@@ -271,25 +247,12 @@ public class ServiceMonitorService extends Service {
             running = false;
             generation++;
 
-            List<ServiceEntry> entries =
-                    ServiceStore.load(getApplicationContext());
-
-            if (entries != null && !entries.isEmpty()) {
-
-                long endedAt = System.currentTimeMillis();
-
-                for (ServiceEntry entry : entries) {
-
-                    if (entry != null) {
-                        entry.closeMonitoringPeriod(endedAt);
-                    }
-                }
-
-                ServiceStore.save(
-                        getApplicationContext(),
-                        entries
-                );
-            }
+            /*
+             * El cierre se realiza mientras se mantiene
+             * stateLock, impidiendo que una comprobación
+             * automática pendiente escriba después.
+             */
+            closeMonitoringPeriods();
         }
 
         handler.removeCallbacks(cycle);
@@ -340,7 +303,8 @@ public class ServiceMonitorService extends Service {
 
                     /*
                      * La comprobación de red se ejecuta
-                     * fuera del bloqueo del almacenamiento.
+                     * fuera del bloqueo del almacenamiento
+                     * y fuera de stateLock.
                      */
                     ServiceProbe.Result result =
                             ServiceProbe.check(snapshot, 5000);
@@ -349,64 +313,64 @@ public class ServiceMonitorService extends Service {
                         continue;
                     }
 
-                    if (!isCurrentGeneration(token)) {
-                        break;
-                    }
-
                     long checkedAt = System.currentTimeMillis();
 
                     /*
-                     * Actualización atómica:
+                     * Protege el momento de escritura:
                      *
-                     * ServiceStore recarga el registro actual,
-                     * comprueba endpoint y timestamp, actualiza
-                     * estadísticas y guarda dentro de LOCK.
+                     * Si el usuario pausa o detiene el monitor,
+                     * stopMonitoring debe esperar a que termine
+                     * esta sección.
                      *
-                     * Si hubo una modificación manual reciente,
-                     * esta operación devuelve null.
+                     * Si la pausa ocurre primero, el resultado
+                     * automático no se guarda.
                      */
-                    ServiceStore.AutomaticUpdate update =
-                            ServiceStore.updateAutomaticResult(
-                                    getApplicationContext(),
-                                    snapshot.id,
-                                    snapshot.host,
-                                    snapshot.port,
-                                    snapshot.protocol,
-                                    result.status,
-                                    result.elapsed,
-                                    checkedAt,
-                                    result.httpCode
-                            );
+                    synchronized (stateLock) {
 
-                    /*
-                     * Un resultado rechazado no debe producir
-                     * eventos ni notificaciones.
-                     */
-                    if (update == null) {
-                        continue;
+                        if (!isCurrentGeneration(token)) {
+                            break;
+                        }
+
+                        ServiceStore.AutomaticUpdate update =
+                                ServiceStore.updateAutomaticResult(
+                                        getApplicationContext(),
+                                        snapshot.id,
+                                        snapshot.host,
+                                        snapshot.port,
+                                        snapshot.protocol,
+                                        result.status,
+                                        result.elapsed,
+                                        checkedAt,
+                                        result.httpCode
+                                );
+
+                        /*
+                         * Un resultado rechazado no produce
+                         * eventos ni notificaciones.
+                         */
+                        if (update == null) {
+                            continue;
+                        }
+
+                        ServiceEntry entry = update.entry;
+
+                        /*
+                         * Los eventos y alertas corresponden
+                         * únicamente a resultados guardados
+                         * durante la ejecución vigente.
+                         */
+                        registerTransition(
+                                entry,
+                                update.previousStatus,
+                                result
+                        );
+
+                        registerAlert(
+                                entry,
+                                update.previousAvailabilityStatus,
+                                result.status
+                        );
                     }
-
-                    ServiceEntry entry = update.entry;
-
-                    /*
-                     * Solo notificamos si el ciclo todavía
-                     * pertenece a la ejecución actual.
-                     */
-                    if (!isCurrentGeneration(token)) {
-                        break;
-                    }
-
-                    registerTransition(
-                            entry,
-                            update.previousStatus,
-                            result
-                    );
-
-                    registerAlert(
-                            entry,
-                            update.previousAvailabilityStatus,
-                            result.status
-                    );
 
                 } catch (Exception serviceError) {
                     /*
@@ -730,26 +694,7 @@ public class ServiceMonitorService extends Service {
             generation++;
 
             if (wasRunning) {
-
-                List<ServiceEntry> entries =
-                        ServiceStore.load(getApplicationContext());
-
-                if (entries != null && !entries.isEmpty()) {
-
-                    long endedAt = System.currentTimeMillis();
-
-                    for (ServiceEntry entry : entries) {
-
-                        if (entry != null) {
-                            entry.closeMonitoringPeriod(endedAt);
-                        }
-                    }
-
-                    ServiceStore.save(
-                            getApplicationContext(),
-                            entries
-                    );
-                }
+                closeMonitoringPeriods();
             }
         }
 
