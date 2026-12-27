@@ -32,25 +32,26 @@ public class SshTool extends NetTool {
 
     @Override
     public String shortDesc() {
-        return "Conexión remota segura a servidores";
+        return "Conexión SSH directa a servidores";
     }
 
     @Override
     public String help() {
         return "Consola SSH\n\n"
-                + "Conéctate de forma segura a servidores remotos "
+                + "Conéctate directamente a servidores remotos "
                 + "mediante el protocolo SSH.\n\n"
-                + "Permite iniciar sesiones de terminal, ejecutar "
-                + "comandos y recibir resultados en tiempo real.\n\n"
-                + "La autenticación podrá realizarse mediante "
-                + "contraseña o clave privada.\n\n"
-                + "Verifica siempre la identidad del servidor "
-                + "antes de aceptar su clave de identificación.";
+                + "Permite autenticación mediante contraseña, "
+                + "verificación de la identidad del servidor "
+                + "y ejecución de comandos remotos individuales.\n\n"
+                + "La conexión se realiza directamente desde "
+                + "CertWatch, sin depender de Termux.\n\n"
+                + "Acepta únicamente huellas digitales de "
+                + "servidores cuya identidad hayas verificado.";
     }
 
     @Override
     public int iconRes() {
-       return R.drawable.ic_ssh;
+        return R.drawable.ic_ssh;
     }
 
     @Override
@@ -66,7 +67,8 @@ public class SshTool extends NetTool {
     ) {
         if (out != null) {
             out.println(
-                    "La consola SSH debe abrirse desde su pantalla independiente."
+                    "Abre la herramienta Consola SSH para iniciar "
+                            + "una conexión independiente."
             );
         }
     }
