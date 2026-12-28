@@ -28,7 +28,7 @@ public class FreeSpaceLossTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return R.drawable.ic_info;
+        return R.drawable.ic_free_space_loss;
     }
 
     @Override
