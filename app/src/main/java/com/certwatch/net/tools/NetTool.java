@@ -3,109 +3,196 @@ package com.certwatch.net.tools;
 
 import android.content.Context;
 
+import com.certwatch.net.R;
+
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-/**
- * Herramienta de red.
- *
- * Cada herramienta declara sus campos y una función run()
- * que ejecuta la operación y escribe los resultados en Output.
- */
-public abstract class NetTool {
+public class SystemPerformanceTool extends NetTool {
 
-    public abstract String id();
+    @Override
+    public String id() {
+        return "system_performance";
+    }
 
-    public abstract String title();
+    @Override
+    public String title() {
+        return "Rendimiento del sistema";
+    }
 
-    public abstract String shortDesc();
+    @Override
+    public String shortDesc() {
+        return "Calcula el rendimiento efectivo de un enlace de red";
+    }
 
-    public abstract String help();
+    @Override
+    public String help() {
+        return "Introduce el ancho de banda nominal del enlace y "
+                + "la eficiencia estimada del sistema. "
+                + "La herramienta calculará el rendimiento efectivo, "
+                + "el porcentaje no aprovechado y la transferencia "
+                + "teórica por minuto.";
+    }
 
-    public abstract int iconRes();
+    @Override
+    public int iconRes() {
+        return R.drawable.ic_system_performance;
+    }
 
-    public abstract List<Field> fields();
+    @Override
+    public List<Field> fields() {
 
-    public abstract void run(
+        List<Field> fields = new ArrayList<>();
+
+        fields.add(Field.number(
+                "bandwidth",
+                "Ancho de banda nominal (Mbps)",
+                "100"
+        ));
+
+        fields.add(Field.number(
+                "efficiency",
+                "Eficiencia del sistema (%)",
+                "80"
+        ));
+
+        return fields;
+    }
+
+    @Override
+    public void run(
             Context ctx,
             Map<String, String> in,
             Output out
-    ) throws Exception;
+    ) throws Exception {
 
-    /**
-     * Permisos de ejecución que necesita la herramienta.
-     *
-     * Las herramientas que no requieren permisos especiales
-     * pueden utilizar el valor predeterminado.
-     */
-    public String[] permissions() {
-        return new String[0];
-    }
-
-    /**
-     * Obtiene un parámetro de entrada.
-     *
-     * Devuelve una cadena vacía si el mapa, la clave
-     * o el valor no existen.
-     */
-    protected static String get(
-            Map<String, String> in,
-            String key
-    ) {
-
-        if (in == null || key == null || key.isEmpty()) {
-            return "";
-        }
-
-        String value = in.get(key);
-
-        return value == null ? "" : value.trim();
-    }
-
-    /**
-     * Obtiene un entero dentro de un intervalo permitido.
-     *
-     * Si el valor no es válido o está fuera del intervalo,
-     * utiliza el valor predeterminado.
-     */
-    protected static int getInt(
-            Map<String, String> in,
-            String key,
-            int def,
-            int min,
-            int max
-    ) {
-
-        if (min > max) {
-            int temp = min;
-            min = max;
-            max = temp;
-        }
-
-        int defaultValue = Math.max(
-                min,
-                Math.min(max, def)
+        double bandwidth = parseNumber(
+                get(in, "bandwidth"),
+                "Ancho de banda"
         );
 
-        String raw = get(in, key);
+        double efficiency = parseNumber(
+                get(in, "efficiency"),
+                "Eficiencia"
+        );
 
-        if (raw.isEmpty()) {
-            return defaultValue;
+        if (bandwidth <= 0) {
+            throw new IllegalArgumentException(
+                    "El ancho de banda debe ser mayor que cero."
+            );
+        }
+
+        if (efficiency < 0 || efficiency > 100) {
+            throw new IllegalArgumentException(
+                    "La eficiencia debe estar entre 0 y 100 %."
+            );
+        }
+
+        // Rendimiento efectivo estimado.
+        double throughput = bandwidth * efficiency / 100.0;
+
+        // Porcentaje de rendimiento no aprovechado.
+        double loss = 100.0 - efficiency;
+
+        // Transferencia teórica en un minuto (MB).
+        double dataPerMinute = throughput * 60.0 / 8.0;
+
+        StringBuilder result = new StringBuilder();
+
+        result.append("RESULTADO DEL RENDIMIENTO\n\n");
+
+        result.append(String.format(
+                Locale.getDefault(),
+                "Ancho de banda nominal: %.2f Mbps\n",
+                bandwidth
+        ));
+
+        result.append(String.format(
+                Locale.getDefault(),
+                "Eficiencia del sistema: %.2f %%\n",
+                efficiency
+        ));
+
+        result.append(String.format(
+                Locale.getDefault(),
+                "Rendimiento efectivo estimado: %.2f Mbps\n",
+                throughput
+        ));
+
+        result.append(String.format(
+                Locale.getDefault(),
+                "Rendimiento no aprovechado: %.2f %%\n",
+                loss
+        ));
+
+        result.append(String.format(
+                Locale.getDefault(),
+                "Transferencia estimada por minuto: %.2f MB\n\n",
+                dataPerMinute
+        ));
+
+        result.append("EVALUACIÓN:\n");
+
+        if (efficiency >= 90) {
+
+            result.append(
+                    "Excelente aprovechamiento del ancho de banda."
+            );
+
+        } else if (efficiency >= 75) {
+
+            result.append(
+                    "Buen aprovechamiento del ancho de banda."
+            );
+
+        } else if (efficiency >= 50) {
+
+            result.append(
+                    "Aprovechamiento moderado. "
+                            + "Se puede mejorar el rendimiento."
+            );
+
+        } else {
+
+            result.append(
+                    "Bajo aprovechamiento. "
+                            + "Conviene revisar la configuración del enlace."
+            );
+        }
+
+        result.append(
+                "\n\nNota: cálculo teórico basado en la eficiencia "
+                        + "introducida. No representa una medición "
+                        + "real de la velocidad de la red."
+        );
+
+        out.println(result.toString());
+    }
+
+    private double parseNumber(
+            String value,
+            String fieldName
+    ) {
+
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Introduce el valor de " + fieldName + "."
+            );
         }
 
         try {
 
-            int value = Integer.parseInt(raw);
-
-            if (value < min || value > max) {
-                return defaultValue;
-            }
-
-            return value;
+            return Double.parseDouble(
+                    value.trim().replace(",", ".")
+            );
 
         } catch (NumberFormatException e) {
 
-            return defaultValue;
+            throw new IllegalArgumentException(
+                    "El valor de " + fieldName + " no es válido."
+            );
         }
     }
 }
