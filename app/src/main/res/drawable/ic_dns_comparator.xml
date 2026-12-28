@@ -1,0 +1,69 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Servidor DNS central -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?attr/colorControlNormal"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="
+            M8,3
+            L16,3
+            L16,9
+            L8,9
+            Z
+            M10,6
+            L14,6
+        "/>
+
+    <!-- Conexiones hacia proveedores -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?attr/colorControlNormal"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="
+            M12,9
+            L12,13
+            M5,13
+            L19,13
+            M5,13
+            L5,16
+            M12,13
+            L12,16
+            M19,13
+            L19,16
+        "/>
+
+    <!-- Tres servidores comparados -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?attr/colorControlNormal"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="
+            M2.5,16
+            L7.5,16
+            L7.5,21
+            L2.5,21
+            Z
+            M9.5,16
+            L14.5,16
+            L14.5,21
+            L9.5,21
+            Z
+            M16.5,16
+            L21.5,16
+            L21.5,21
+            L16.5,21
+            Z
+        "/>
+
+</vector>
