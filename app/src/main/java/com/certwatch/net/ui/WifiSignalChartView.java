@@ -69,12 +69,23 @@ public class WifiSignalChartView extends View {
             networks.addAll(results);
         }
 
-        Collections.sort(
-                networks,
-                Comparator.comparingInt(
-                        network -> network.signal
-                ).reversed()
-        );
+      Collections.sort(
+        networks,
+        new Comparator<WifiTool.WifiNetwork>() {
+            @Override
+            public int compare(
+                    WifiTool.WifiNetwork first,
+                    WifiTool.WifiNetwork second
+            ) {
+                return Integer.compare(
+                        second.signal,
+                        first.signal
+                );
+            }
+        }
+);      
+       
+      );
 
         requestLayout();
         invalidate();
