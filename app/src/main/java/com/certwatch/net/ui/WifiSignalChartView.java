@@ -63,33 +63,31 @@ public class WifiSignalChartView extends View {
 
     public void setNetworks(List<WifiTool.WifiNetwork> results) {
 
-        networks.clear();
+    networks.clear();
 
-        if (results != null) {
-            networks.addAll(results);
-        }
-
-      Collections.sort(
-        networks,
-        new Comparator<WifiTool.WifiNetwork>() {
-            @Override
-            public int compare(
-                    WifiTool.WifiNetwork first,
-                    WifiTool.WifiNetwork second
-            ) {
-                return Integer.compare(
-                        second.signal,
-                        first.signal
-                );
-            }
-        }
-);      
-       
-      );
-
-        requestLayout();
-        invalidate();
+    if (results != null) {
+        networks.addAll(results);
     }
+
+    Collections.sort(
+            networks,
+            new Comparator<WifiTool.WifiNetwork>() {
+                @Override
+                public int compare(
+                        WifiTool.WifiNetwork first,
+                        WifiTool.WifiNetwork second
+                ) {
+                    return Integer.compare(
+                            second.signal,
+                            first.signal
+                    );
+                }
+            }
+    );
+
+    requestLayout();
+    invalidate();
+}
 
     public List<WifiTool.WifiNetwork> getNetworks() {
         return new ArrayList<>(networks);
