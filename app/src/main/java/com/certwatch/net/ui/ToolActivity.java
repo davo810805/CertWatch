@@ -54,6 +54,7 @@ import com.certwatch.net.tools.NetTool;
 import com.certwatch.net.tools.Output;
 import com.certwatch.net.tools.ToolRegistry;
 import com.certwatch.net.tools.WifiTool;
+import com.certwatch.net.ui.WifiSignalChartView;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
@@ -137,7 +138,7 @@ public class ToolActivity extends AppCompatActivity {
     private TextView tvWifiChannelRecommendation;
 
     // Gráfico de intensidad de señal del diagnóstico Wi-Fi.
-    private LinearLayout wifiSignalChartContainer;
+    private View wifiSignalChartContainer;
     private WifiSignalChartView wifiSignalChart;
     
     // Indica si los permisos se solicitaron para analizar canales Wi-Fi.
