@@ -3004,32 +3004,57 @@ private void clearGenericResults() {
         shareReport(tool.title(), content);
     }
 
-    private void exportGenericReport() {
+    
+private void exportGenericReport() {
 
-        if (running) {
-            Ui.toast(
-                    this,
-                    "Espera a que termine la prueba para exportar el informe."
-            );
-            return;
-        }
-
-        if (tvOut == null) {
-            Ui.toast(this, "No hay resultados para exportar");
-            return;
-        }
-
-        flush();
-
-        String content = tvOut.getText().toString();
-
-        if (content.trim().isEmpty()) {
-            Ui.toast(this, "No hay resultados para exportar");
-            return;
-        }
-
-        exportReport(tool.title(), content);
+    if (running) {
+        Ui.toast(
+                this,
+                "Espera a que termine la prueba para exportar el informe."
+        );
+        return;
     }
+
+    if (tvOut == null) {
+        Ui.toast(this, "No hay resultados para exportar");
+        return;
+    }
+
+    flush();
+
+    String content = tvOut.getText().toString();
+
+    if (content.trim().isEmpty()) {
+        Ui.toast(this, "No hay resultados para exportar");
+        return;
+    }
+
+    if (isWifiTool()) {
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Exportar diagnóstico Wi-Fi")
+                .setMessage("Selecciona el formato del informe.")
+                .setPositiveButton("PDF", (dialog, which) -> {
+
+                    pendingPdfContent = content;
+
+                    exportPdfReport(
+                            "CertWatch_Diagnostico_WiFi",
+                            content
+                    );
+                })
+                .setNegativeButton("TXT", (dialog, which) -> {
+                    exportReport(tool.title(), content);
+                })
+                .setNeutralButton("Cancelar", null)
+                .show();
+
+        return;
+    }
+
+    exportReport(tool.title(), content);
+}
+
 
     private void exportReport(String title, String content) {
 
