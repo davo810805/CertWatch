@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.app.Activity;
@@ -115,6 +114,23 @@ public class SpeedActivity extends Activity {
 
         spMode = findViewById(R.id.spSpeedMode);
         etDuration = findViewById(R.id.etSpeedDuration);
+
+        if (spMode != null) {
+            String[] modes = getResources().getStringArray(
+                    R.array.speed_test_modes
+            );
+            android.widget.ArrayAdapter<String> adapter =
+                    new android.widget.ArrayAdapter<>(
+                            this,
+                            R.layout.item_speed_spinner,
+                            modes
+                    );
+            adapter.setDropDownViewResource(
+                    R.layout.item_speed_spinner_dropdown
+            );
+            spMode.setAdapter(adapter);
+            spMode.setSelection(0);
+        }
 
         btnStart = findViewById(R.id.btnSpeedStart);
         btnStop = findViewById(R.id.btnSpeedStop);
@@ -374,76 +390,62 @@ public class SpeedActivity extends Activity {
             return;
         }
 
-        Matcher download =
-                DOWNLOAD_PATTERN.matcher(text);
+        Matcher download = DOWNLOAD_PATTERN.matcher(text);
+        boolean hasDownload = download.find();
+        String downloadValue = hasDownload
+                ? normalizeNumber(download.group(1)) : null;
 
-        if (download.find()) {
-            tvDownload.setText(
-                    normalizeNumber(download.group(1))
-            );
-        }
+        Matcher upload = UPLOAD_PATTERN.matcher(text);
+        boolean hasUpload = upload.find();
+        String uploadValue = hasUpload
+                ? normalizeNumber(upload.group(1)) : null;
 
-        Matcher upload =
-                UPLOAD_PATTERN.matcher(text);
-
-        if (upload.find()) {
-            tvUpload.setText(
-                    normalizeNumber(upload.group(1))
-            );
-        }
-
-        Matcher latency =
-                LATENCY_PATTERN.matcher(text);
-
+        Matcher latency = LATENCY_PATTERN.matcher(text);
         if (latency.find()) {
             tvLatency.setText(
                     normalizeNumber(latency.group(1))
             );
         }
 
-        /*
-         * El velocímetro utiliza las mediciones de los
-         * intervalos y los promedios finales.
-         * No utiliza la velocidad negociada del WiFi.
-         */
+        if (hasDownload) {
+            tvDownload.setText(downloadValue);
+        }
 
+        if (hasUpload) {
+            tvUpload.setText(uploadValue);
+        }
+
+        // El velocímetro muestra el último intervalo disponible.
         float lastSpeed = -1f;
-
-        Matcher intervals =
-                INTERVAL_PATTERN.matcher(text);
-
+        Matcher intervals = INTERVAL_PATTERN.matcher(text);
         while (intervals.find()) {
-
             try {
                 lastSpeed = Float.parseFloat(
                         normalizeNumber(intervals.group(1))
                 );
-            } catch (Exception ignored) {
+            } catch (NumberFormatException ignored) {
+                // Se conserva la última lectura válida.
             }
         }
 
-        if (lastSpeed >= 0) {
+        if (lastSpeed >= 0f) {
             gauge.setSpeed(lastSpeed);
+        } else if (hasUpload) {
+            setGaugeValue(uploadValue);
+        } else if (hasDownload) {
+            setGaugeValue(downloadValue);
         }
+    }
 
-        if (download.find()) {
-            try {
-                float value = Float.parseFloat(
-                        normalizeNumber(download.group(1))
-                );
-                gauge.setSpeed(value);
-            } catch (Exception ignored) {
+    private void setGaugeValue(String value) {
+        try {
+            float speed = Float.parseFloat(value);
+            if (gauge != null && !Float.isNaN(speed)
+                    && !Float.isInfinite(speed) && speed >= 0f) {
+                gauge.setSpeed(speed);
             }
-        }
-
-        if (upload.find()) {
-            try {
-                float value = Float.parseFloat(
-                        normalizeNumber(upload.group(1))
-                );
-                gauge.setSpeed(value);
-            } catch (Exception ignored) {
-            }
+        } catch (NumberFormatException ignored) {
+            // No se actualiza el medidor con un valor no numérico.
         }
     }
 
