@@ -1,3 +1,4 @@
+
 package com.certwatch.net.tools;
 
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ public final class ToolRegistry {
     static {
         List<NetTool> tools = new ArrayList<>();
 
+        // Herramientas principales.
         tools.add(new IpCalcTool());
         tools.add(new IpGeoTool());
         tools.add(new WifiTool());
@@ -37,14 +39,24 @@ public final class ToolRegistry {
         // Diagnóstico avanzado de red.
         tools.add(new NetworkDiagnosticsTool());
 
+        // Herramientas de cálculos de radioenlaces.
         tools.add(new FreeSpaceLossTool());
         tools.add(new FresnelZoneTool());
         tools.add(new PowerBudgetTool());
         tools.add(new SystemPerformanceTool());
+
+        // Detección y diagnóstico de conectividad.
         tools.add(new NetworkDetectionTool());
         tools.add(new PortForwardingTool());
         tools.add(new NetworkStabilityTool());
+        tools.add(new MtuTestTool());
+        tools.add(new IpConnectivityTool());
 
+        // Análisis de protocolos y servicios.
+        tools.add(new HttpAnalyzerTool());
+        tools.add(new DnsComparatorTool());
+
+        // Validación de identificadores únicos.
         Set<String> ids = new HashSet<>();
 
         for (NetTool tool : tools) {
