@@ -3,12 +3,15 @@ package com.certwatch.net.tools;
 
 import android.content.Context;
 
+import com.certwatch.net.ProxySettings;
 import com.certwatch.net.R;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -19,6 +22,8 @@ import java.util.Map;
 /**
  * Consulta el fabricante asociado a una dirección MAC
  * mediante el servicio HTTPS de MACVendors.
+ *
+ * Utiliza la configuración de proxy del perfil Redes.
  */
 public class MacVendorTool extends NetTool {
 
@@ -27,6 +32,9 @@ public class MacVendorTool extends NetTool {
 
     private static final String API_URL =
             "https://api.macvendors.com/";
+
+    private static final String API_HOST =
+            "api.macvendors.com";
 
     @Override
     public String id() {
@@ -44,16 +52,16 @@ public class MacVendorTool extends NetTool {
     }
 
     @Override
-    public String help() {
-        return "Introduzca una dirección MAC para consultar "
-                + "el fabricante asociado a su prefijo OUI. "
-                + "Requiere conexión a Internet. Las MAC privadas "
-                + "o aleatorias pueden no tener un fabricante identificable.";
+    public int iconRes() {
+        return R.drawable.ic_info;
     }
 
     @Override
-    public int iconRes() {
-        return R.drawable.ic_info;
+    public String help() {
+        return "Introduce una dirección MAC para consultar "
+                + "el fabricante asociado a su prefijo OUI. "
+                + "Requiere conexión a Internet. Las MAC privadas "
+                + "o aleatorias pueden no tener un fabricante identificable.";
     }
 
     @Override
@@ -81,11 +89,6 @@ public class MacVendorTool extends NetTool {
 
     /**
      * Normaliza y valida una dirección MAC.
-     *
-     * Formatos admitidos:
-     * AA:BB:CC:DD:EE:FF
-     * AA-BB-CC-DD-EE-FF
-     * AABBCCDDEEFF
      */
     private static String normalizeMac(String value) {
 
@@ -99,16 +102,18 @@ public class MacVendorTool extends NetTool {
 
         if (mac.matches("^[0-9A-F]{12}$")) {
 
-            mac = mac.replaceAll(
-                    "([0-9A-F]{2})(?!$)",
-                    "$1:"
-            );
+            StringBuilder formatted = new StringBuilder();
 
-        } else if (mac.matches(
-                "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"
-        )) {
+            for (int i = 0; i < 12; i += 2) {
 
-            // Ya está en formato correcto.
+                if (formatted.length() > 0) {
+                    formatted.append(':');
+                }
+
+                formatted.append(mac, i, i + 2);
+            }
+
+            mac = formatted.toString();
 
         } else if (mac.matches(
                 "^[0-9A-F]{2}(-[0-9A-F]{2}){5}$"
@@ -116,7 +121,9 @@ public class MacVendorTool extends NetTool {
 
             mac = mac.replace('-', ':');
 
-        } else {
+        } else if (!mac.matches(
+                "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"
+        )) {
 
             throw new IllegalArgumentException(
                     "Formato MAC no válido.\n"
@@ -128,47 +135,42 @@ public class MacVendorTool extends NetTool {
     }
 
     /**
-     * Comprueba si una MAC es una dirección especial
-     * o administrada localmente.
+     * Comprueba direcciones especiales.
      */
     private static void validateMacType(String mac) {
-
-        String firstByte = mac.substring(0, 2);
-
-        int first = Integer.parseInt(firstByte, 16);
 
         if ("FF:FF:FF:FF:FF:FF".equals(mac)) {
 
             throw new IllegalArgumentException(
-                    "La dirección introducida es una MAC de difusión "
-                            + "(broadcast), no identifica un fabricante."
+                    "La dirección introducida es una MAC broadcast."
             );
         }
 
-        // Bit menos significativo: dirección multicast.
+        int first = Integer.parseInt(
+                mac.substring(0, 2),
+                16
+        );
+
         if ((first & 0x01) != 0) {
 
             throw new IllegalArgumentException(
                     "La dirección MAC es multicast. "
-                            + "No corresponde a una dirección "
-                            + "individual de dispositivo."
+                            + "No identifica un fabricante individual."
             );
         }
 
-        // Segundo bit menos significativo: administración local.
         if ((first & 0x02) != 0) {
 
             throw new IllegalArgumentException(
                     "La dirección MAC está administrada localmente. "
-                            + "Puede ser una dirección privada o aleatoria "
-                            + "de Wi-Fi y no permite identificar "
-                            + "con fiabilidad al fabricante."
+                            + "Puede ser privada o aleatoria y no permite "
+                            + "identificar con fiabilidad al fabricante."
             );
         }
     }
 
     /**
-     * Lee la respuesta del servicio.
+     * Lee el contenido de una respuesta HTTP.
      */
     private static String readResponse(InputStream stream)
             throws Exception {
@@ -212,12 +214,18 @@ public class MacVendorTool extends NetTool {
             Output out
     ) throws Exception {
 
+        if (context == null || out == null) {
+            throw new IllegalArgumentException(
+                    "No se pudo inicializar la consulta."
+            );
+        }
+
         if (cancelled(out)) {
             return;
         }
 
         // ---------------------------------------------
-        // 1. Validar la dirección MAC.
+        // 1. Validar MAC.
         // ---------------------------------------------
 
         String mac = normalizeMac(
@@ -231,7 +239,7 @@ public class MacVendorTool extends NetTool {
         }
 
         // ---------------------------------------------
-        // 2. Mostrar información de la consulta.
+        // 2. Mostrar información.
         // ---------------------------------------------
 
         out.println("── Fabricantes MAC ──");
@@ -239,6 +247,7 @@ public class MacVendorTool extends NetTool {
         out.println("Prefijo consultado: " + mac.substring(0, 8));
         out.println("Servicio: MACVendors");
         out.println("Conexión: HTTPS");
+        out.println("Perfil de proxy: Redes");
 
         if (cancelled(out)) {
             return;
@@ -249,13 +258,28 @@ public class MacVendorTool extends NetTool {
         try {
 
             // -----------------------------------------
-            // 3. Conectar con el servicio.
+            // 3. Resolver proxy de CertWatch.
+            // -----------------------------------------
+
+            Proxy proxy = ProxySettings.getProxy(
+                    context,
+                    ProxySettings.PROFILE_NETWORK,
+                    "https",
+                    API_HOST
+            );
+
+            if (proxy == null) {
+                proxy = Proxy.NO_PROXY;
+            }
+
+            // -----------------------------------------
+            // 4. Abrir conexión HTTPS.
             // -----------------------------------------
 
             URL url = new URL(API_URL + mac);
 
-            connection =
-                    (HttpURLConnection) url.openConnection();
+            connection = (HttpURLConnection)
+                    url.openConnection(proxy);
 
             connection.setRequestMethod("GET");
 
@@ -288,7 +312,7 @@ public class MacVendorTool extends NetTool {
             out.println("Consultando fabricante...");
 
             // -----------------------------------------
-            // 4. Obtener la respuesta.
+            // 5. Obtener respuesta.
             // -----------------------------------------
 
             int responseCode = connection.getResponseCode();
@@ -317,7 +341,7 @@ public class MacVendorTool extends NetTool {
             }
 
             // -----------------------------------------
-            // 5. Interpretar el resultado.
+            // 6. Interpretar resultado.
             // -----------------------------------------
 
             if (responseCode == HttpURLConnection.HTTP_OK
@@ -358,19 +382,19 @@ public class MacVendorTool extends NetTool {
                 }
             }
 
-        } catch (java.net.SocketTimeoutException e) {
+        } catch (SocketTimeoutException e) {
 
             if (!cancelled(out)) {
                 out.println("");
                 out.println("Tiempo de espera agotado. "
-                        + "Compruebe su conexión a Internet.");
+                        + "Compruebe su conexión o proxy.");
             }
 
         } catch (java.net.UnknownHostException e) {
 
             if (!cancelled(out)) {
                 out.println("");
-                out.println("No se pudo conectar con el servicio. "
+                out.println("No se pudo localizar el servicio. "
                         + "Compruebe su conexión a Internet.");
             }
 
@@ -379,6 +403,11 @@ public class MacVendorTool extends NetTool {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+
+        if (!cancelled(out)) {
+            out.println("");
+            out.println("Consulta de fabricante MAC finalizada.");
         }
     }
 }
