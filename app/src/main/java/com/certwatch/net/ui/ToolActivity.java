@@ -1173,122 +1173,139 @@ private void styleWifiTab(View view, boolean selected) {
     // HERRAMIENTA GENERAL
     // =========================================================
 
-    private void initializeGenericTool() {
+   
+private void initializeGenericTool() {
 
-        TextView description = findViewById(R.id.tvDesc);
+    TextView description = findViewById(R.id.tvDesc);
 
-        if (description != null) {
-            if (isSpeedTool()) {
-                description.setText(
-                        "Mide la latencia TCP directa hasta speed.cloudflare.com. "
-                                + "Realiza seis intentos y muestra el mínimo, promedio, máximo "
-                                + "y variación de respuesta. Esta pestaña no realiza descargas ni subidas."
-                );
-            } else {
-                description.setText(tool.help());
-            }
-        }
-
-        tvOut = findViewById(R.id.tvOut);
-        scroll = findViewById(R.id.scroll);
-        progress = findViewById(R.id.progress);
-        btnRun = findViewById(R.id.btnRun);
-
-        if (isSpeedTool() && btnRun instanceof MaterialButton) {
-            ((MaterialButton) btnRun).setText("Medir latencia");
-        }
-
-        View resultHint = findViewById(R.id.tvResultHint);
-
-        View.OnClickListener openResult =
-                v -> showFullOutputDialog();
-
-        if (tvOut != null) {
-            tvOut.setOnClickListener(openResult);
-        }
-
-        if (scroll != null) {
-            scroll.setOnClickListener(openResult);
-        }
-
-        if (resultHint != null) {
-            resultHint.setOnClickListener(openResult);
-            resultHint.setClickable(true);
-        }
-
-        LinearLayout form = findViewById(R.id.form);
-
-        if (form != null) {
-
-            List<Field> fields = tool.fields();
-
-            if (fields != null) {
-                for (Field field : fields) {
-                    if (field != null) {
-                        form.addView(buildField(field));
-                    }
-                }
-            }
-        }
-
-        if (btnRun != null) {
-
-            btnRun.setOnClickListener(v -> {
-
-                if (running) {
-                    stopRun();
-                } else {
-                    requestAndRun();
-                }
-            });
-        }
-
-        View copy = findViewById(R.id.btnCopy);
-
-        if (copy != null) {
-
-            copy.setOnClickListener(v -> {
-
-                if (running) {
-                    Ui.toast(
-                            this,
-                            "Espera a que termine la prueba."
-                    );
-                    return;
-                }
-
-                flush();
-
-                if (tvOut == null || tvOut.length() == 0) {
-                    Ui.toast(this, "No hay salida para copiar");
-                } else {
-                    Ui.copy(
-                            this,
-                            tool.title(),
-                            tvOut.getText().toString()
-                    );
-                }
-            });
-        }
-
-        View export = findViewById(R.id.btnExport);
-
-        if (export != null) {
-            export.setOnClickListener(v -> exportGenericReport());
-        }
-
-        View share = findViewById(R.id.btnShare);
-
-        if (share != null) {
-            share.setOnClickListener(v -> shareGenericReport());
-        }
-
-        View clear = findViewById(R.id.btnClear);
-
-        if (clear != null) {
-            clear.setOnClickListener(v -> clearGenericResults());
+    if (description != null) {
+        if (isSpeedTool()) {
+            description.setText(
+                    "Mide la latencia TCP directa hasta speed.cloudflare.com. "
+                            + "Realiza seis intentos y muestra el mínimo, promedio, máximo "
+                            + "y variación de respuesta. Esta pestaña no realiza descargas ni subidas."
+            );
+        } else {
+            description.setText(tool.help());
         }
     }
+
+    tvOut = findViewById(R.id.tvOut);
+    scroll = findViewById(R.id.scroll);
+    progress = findViewById(R.id.progress);
+    btnRun = findViewById(R.id.btnRun);
+
+    // INICIALIZAR GRAFICO DEL DIAGNOSTICO WIFI
+    wifiSignalChartContainer =
+            findViewById(R.id.wifiSignalChartContainer);
+
+    wifiSignalChart =
+            findViewById(R.id.wifiSignalChart);
+
+    if (wifiSignalChartContainer != null) {
+        wifiSignalChartContainer.setVisibility(View.GONE);
+    }
+
+    if (wifiSignalChart != null) {
+        wifiSignalChart.setNetworks(null);
+    }
+
+    if (isSpeedTool() && btnRun instanceof MaterialButton) {
+        ((MaterialButton) btnRun).setText("Medir latencia");
+    }
+
+    View resultHint = findViewById(R.id.tvResultHint);
+
+    View.OnClickListener openResult =
+            v -> showFullOutputDialog();
+
+    if (tvOut != null) {
+        tvOut.setOnClickListener(openResult);
+    }
+
+    if (scroll != null) {
+        scroll.setOnClickListener(openResult);
+    }
+
+    if (resultHint != null) {
+        resultHint.setOnClickListener(openResult);
+        resultHint.setClickable(true);
+    }
+
+    LinearLayout form = findViewById(R.id.form);
+
+    if (form != null) {
+
+        List<Field> fields = tool.fields();
+
+        if (fields != null) {
+            for (Field field : fields) {
+                if (field != null) {
+                    form.addView(buildField(field));
+                }
+            }
+        }
+    }
+
+    if (btnRun != null) {
+
+        btnRun.setOnClickListener(v -> {
+
+            if (running) {
+                stopRun();
+            } else {
+                requestAndRun();
+            }
+        });
+    }
+
+    View copy = findViewById(R.id.btnCopy);
+
+    if (copy != null) {
+
+        copy.setOnClickListener(v -> {
+
+            if (running) {
+                Ui.toast(
+                        this,
+                        "Espera a que termine la prueba."
+                );
+                return;
+            }
+
+            flush();
+
+            if (tvOut == null || tvOut.length() == 0) {
+                Ui.toast(this, "No hay salida para copiar");
+            } else {
+                Ui.copy(
+                        this,
+                        tool.title(),
+                        tvOut.getText().toString()
+                );
+            }
+        });
+    }
+
+    View export = findViewById(R.id.btnExport);
+
+    if (export != null) {
+        export.setOnClickListener(v -> exportGenericReport());
+    }
+
+    View share = findViewById(R.id.btnShare);
+
+    if (share != null) {
+        share.setOnClickListener(v -> shareGenericReport());
+    }
+
+    View clear = findViewById(R.id.btnClear);
+
+    if (clear != null) {
+        clear.setOnClickListener(v -> clearGenericResults());
+    }
+}
+
 
     private View buildField(Field field) {
 
