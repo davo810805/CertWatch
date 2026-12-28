@@ -4067,146 +4067,283 @@ private void exportGenericReport() {
         }
     }
 
-    private void writePdfFile(Uri uri) {
+   
+private void writePdfFile(Uri uri) {
 
-        if (uri == null) {
-            pendingPdfContent = "";
-            return;
-        }
+    if (uri == null) {
+        pendingPdfContent = "";
+        return;
+    }
 
-        if (pendingPdfContent == null ||
-                pendingPdfContent.trim().isEmpty()) {
+    if (pendingPdfContent == null ||
+            pendingPdfContent.trim().isEmpty()) {
 
-            Ui.toast(this, "No hay contenido para exportar");
-            return;
-        }
+        Ui.toast(this, "No hay contenido para exportar");
+        return;
+    }
 
-        PdfDocument document = new PdfDocument();
+    PdfDocument document = new PdfDocument();
 
-        try {
+    try {
 
-            final int pageWidth = 595;
-            final int pageHeight = 842;
+        final int pageWidth = 595;
+        final int pageHeight = 842;
+        final int margin = 40;
+        final int contentWidth = pageWidth - (margin * 2);
 
-            final int margin = 40;
-            final int contentWidth = pageWidth - (margin * 2);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setTextSize(10);
+        paint.setTypeface(Typeface.MONOSPACE);
 
-            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        titlePaint.setColor(Color.BLACK);
+        titlePaint.setTextSize(16);
+        titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
 
-            paint.setColor(Color.BLACK);
-            paint.setTextSize(10);
-            paint.setTypeface(Typeface.MONOSPACE);
+        String reportTitle = isWifiTool()
+                ? "CertWatch - Diagnóstico Wi-Fi"
+                : "CertWatch - Informe DNSBL";
 
-            Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        List<String> lines = wrapPdfText(
+                pendingPdfContent,
+                paint,
+                contentWidth
+        );
 
-            titlePaint.setColor(Color.BLACK);
-            titlePaint.setTextSize(16);
-            titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
+        int pageNumber = 1;
 
-            List<String> lines = wrapPdfText(
-                    pendingPdfContent,
-                    paint,
-                    contentWidth
-            );
+        PdfDocument.Page page = null;
+        Canvas canvas = null;
+        int y = 0;
 
-            int pageNumber = 1;
+        // CONTENIDO DE TEXTO
+        for (String line : lines) {
 
-            PdfDocument.Page page = null;
-            Canvas canvas = null;
+            if (page == null || y > pageHeight - margin) {
 
-            int y = 0;
-
-            for (String line : lines) {
-
-                if (page == null ||
-                        y > pageHeight - margin) {
-
-                    if (page != null) {
-                        document.finishPage(page);
-                    }
-
-                    PdfDocument.PageInfo pageInfo =
-                            new PdfDocument.PageInfo.Builder(
-                                    pageWidth,
-                                    pageHeight,
-                                    pageNumber
-                            ).create();
-
-                    page = document.startPage(pageInfo);
-
-                    canvas = page.getCanvas();
-
-                    canvas.drawText(
-                            "CertWatch - Informe DNSBL",
-                            margin,
-                            margin,
-                            titlePaint
-                    );
-
-                    Paint pagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-                    pagePaint.setColor(Color.GRAY);
-                    pagePaint.setTextSize(9);
-
-                    canvas.drawText(
-                            "Página " + pageNumber,
-                            pageWidth - margin - 60,
-                            pageHeight - 18,
-                            pagePaint
-                    );
-
-                    y = margin + 35;
-                    pageNumber++;
+                if (page != null) {
+                    document.finishPage(page);
                 }
+
+                PdfDocument.PageInfo pageInfo =
+                        new PdfDocument.PageInfo.Builder(
+                                pageWidth,
+                                pageHeight,
+                                pageNumber
+                        ).create();
+
+                page = document.startPage(pageInfo);
+                canvas = page.getCanvas();
 
                 canvas.drawText(
-                        line,
+                        reportTitle,
                         margin,
-                        y,
-                        paint
+                        margin,
+                        titlePaint
                 );
 
-                y += 15;
+                Paint pagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                pagePaint.setColor(Color.GRAY);
+                pagePaint.setTextSize(9);
+
+                canvas.drawText(
+                        "Página " + pageNumber,
+                        pageWidth - margin - 60,
+                        pageHeight - 18,
+                        pagePaint
+                );
+
+                y = margin + 35;
+                pageNumber++;
             }
 
-            if (page != null) {
-                document.finishPage(page);
-            }
+            canvas.drawText(line, margin, y, paint);
+            y += 15;
+        }
 
-            try (OutputStream outputStream =
-                         getContentResolver().openOutputStream(uri, "w")) {
+        if (page != null) {
+            document.finishPage(page);
+        }
 
-                if (outputStream == null) {
-                    throw new IllegalStateException(
-                            "No se pudo abrir el archivo PDF"
+        // GRÁFICO EXCLUSIVO DEL INFORME WI-FI
+        if (isWifiTool() && tool instanceof WifiTool) {
+
+            List<WifiTool.WifiNetwork> networks =
+                    ((WifiTool) tool).getLastScanResults();
+
+            if (networks != null && !networks.isEmpty()) {
+
+                PdfDocument.PageInfo chartPageInfo =
+                        new PdfDocument.PageInfo.Builder(
+                                pageWidth,
+                                pageHeight,
+                                pageNumber
+                        ).create();
+
+                PdfDocument.Page chartPage =
+                        document.startPage(chartPageInfo);
+
+                Canvas chartCanvas = chartPage.getCanvas();
+
+                Paint heading = new Paint(Paint.ANTI_ALIAS_FLAG);
+                heading.setColor(Color.BLACK);
+                heading.setTextSize(16);
+                heading.setTypeface(Typeface.DEFAULT_BOLD);
+
+                chartCanvas.drawText(
+                        "Gráfico de intensidad Wi-Fi",
+                        margin,
+                        65,
+                        heading
+                );
+
+                Paint subtitle = new Paint(Paint.ANTI_ALIAS_FLAG);
+                subtitle.setColor(Color.DKGRAY);
+                subtitle.setTextSize(10);
+
+                chartCanvas.drawText(
+                        "Intensidad de señal recibida en dBm",
+                        margin,
+                        88,
+                        subtitle
+                );
+
+                int maxNetworks = Math.min(networks.size(), 14);
+
+                Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                labelPaint.setColor(Color.BLACK);
+                labelPaint.setTextSize(9);
+
+                Paint detailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                detailPaint.setColor(Color.DKGRAY);
+                detailPaint.setTextSize(8);
+
+                Paint barBackground = new Paint(Paint.ANTI_ALIAS_FLAG);
+                barBackground.setColor(Color.LTGRAY);
+
+                Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                int rowY = 135;
+
+                for (int i = 0; i < maxNetworks; i++) {
+
+                    WifiTool.WifiNetwork network = networks.get(i);
+
+                    String ssid = network.ssid == null
+                            ? "(red desconocida)"
+                            : network.ssid;
+
+                    if (ssid.length() > 25) {
+                        ssid = ssid.substring(0, 22) + "...";
+                    }
+
+                    chartCanvas.drawText(
+                            ssid,
+                            margin,
+                            rowY,
+                            labelPaint
                     );
+
+                    chartCanvas.drawText(
+                            network.signal + " dBm  |  Canal "
+                                    + network.channel
+                                    + "  |  "
+                                    + network.band,
+                            margin,
+                            rowY + 13,
+                            detailPaint
+                    );
+
+                    float barX = 265;
+                    float barY = rowY - 10;
+                    float barWidth = 230;
+                    float barHeight = 12;
+
+                    chartCanvas.drawRect(
+                            barX,
+                            barY,
+                            barX + barWidth,
+                            barY + barHeight,
+                            barBackground
+                    );
+
+                    float normalized =
+                            (network.signal + 100f) / 70f;
+
+                    normalized = Math.max(
+                            0f,
+                            Math.min(1f, normalized)
+                    );
+
+                    barPaint.setColor(
+                            network.signal >= -60
+                                    ? Color.rgb(46, 160, 67)
+                                    : network.signal >= -75
+                                    ? Color.rgb(230, 170, 35)
+                                    : Color.rgb(210, 65, 65)
+                    );
+
+                    chartCanvas.drawRect(
+                            barX,
+                            barY,
+                            barX + (barWidth * normalized),
+                            barY + barHeight,
+                            barPaint
+                    );
+
+                    rowY += 42;
                 }
 
-                document.writeTo(outputStream);
-                outputStream.flush();
+                Paint footer = new Paint(Paint.ANTI_ALIAS_FLAG);
+                footer.setColor(Color.GRAY);
+                footer.setTextSize(9);
+
+                chartCanvas.drawText(
+                        "Página " + pageNumber,
+                        pageWidth - margin - 60,
+                        pageHeight - 18,
+                        footer
+                );
+
+                document.finishPage(chartPage);
+            }
+        }
+
+        try (OutputStream outputStream =
+                     getContentResolver().openOutputStream(uri, "w")) {
+
+            if (outputStream == null) {
+                throw new IllegalStateException(
+                        "No se pudo abrir el archivo PDF"
+                );
             }
 
-            Ui.toast(
-                    this,
-                    "Informe PDF guardado correctamente"
-            );
-
-        } catch (Exception e) {
-
-            Ui.toast(
-                    this,
-                    "Error al generar el PDF: "
-                            + (e.getMessage() == null
-                            ? "error de escritura"
-                            : e.getMessage())
-            );
-
-        } finally {
-
-            document.close();
-            pendingPdfContent = "";
+            document.writeTo(outputStream);
+            outputStream.flush();
         }
+
+        Ui.toast(
+                this,
+                "Informe PDF guardado correctamente"
+        );
+
+    } catch (Exception e) {
+
+        Ui.toast(
+                this,
+                "Error al generar el PDF: "
+                        + (e.getMessage() == null
+                        ? "error de escritura"
+                        : e.getMessage())
+        );
+
+    } finally {
+
+        document.close();
+        pendingPdfContent = "";
     }
+}
 
     private List<String> wrapPdfText(
             String content,
