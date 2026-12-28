@@ -53,6 +53,7 @@ import com.certwatch.net.tools.Field;
 import com.certwatch.net.tools.NetTool;
 import com.certwatch.net.tools.Output;
 import com.certwatch.net.tools.ToolRegistry;
+import com.certwatch.net.tools.WifiTool;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
@@ -1677,6 +1678,220 @@ private void onPermissionResult(Map<String, Boolean> results) {
         }
     }
 
+   
+private void startWifiChannelScan() {
+
+    if (isFinishing() || isDestroyed() || uiDestroyed) {
+        return;
+    }
+
+    if (running) {
+        Ui.toast(this, "Detén el diagnóstico actual antes de analizar canales.");
+        return;
+    }
+
+    if (wifiChannelProgress == null ||
+            wifiChannelResults == null ||
+            tvWifiChannelSummary == null ||
+            tvWifiChannelRecommendation == null) {
+
+        Ui.toast(this, "No se pudo inicializar el analizador de canales.");
+        return;
+    }
+
+    wifiChannelProgress.setVisibility(View.VISIBLE);
+    wifiChannelResults.removeAllViews();
+
+    tvWifiChannelSummary.setText("Analizando redes Wi-Fi cercanas...");
+    tvWifiChannelRecommendation.setText("");
+
+    Output scanOutput = new Output() {
+
+        @Override
+        public void print(String s) {
+        }
+
+        @Override
+        public void println(String s) {
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return Thread.currentThread().isInterrupted();
+        }
+    };
+
+    try {
+
+        Bg.IO.execute(() -> {
+
+            List<WifiTool.WifiNetwork> networks = null;
+            String error = null;
+
+            try {
+
+                networks = WifiTool.scanNearbyNetworks(
+                        getApplicationContext(),
+                        scanOutput
+                );
+
+            } catch (Exception e) {
+
+                error = e.getMessage();
+
+                if (error == null || error.trim().isEmpty()) {
+                    error = e.getClass().getSimpleName();
+                }
+            }
+
+            final List<WifiTool.WifiNetwork> results = networks;
+            final String scanError = error;
+
+            Bg.MAIN.post(() -> {
+
+                if (isFinishing() || isDestroyed() || uiDestroyed) {
+                    return;
+                }
+
+                wifiChannelProgress.setVisibility(View.GONE);
+                wifiChannelResults.removeAllViews();
+
+                if (scanError != null) {
+
+                    tvWifiChannelSummary.setText(
+                            "No se pudo completar el análisis."
+                    );
+
+                    tvWifiChannelRecommendation.setText(scanError);
+                    return;
+                }
+
+                if (results == null || results.isEmpty()) {
+
+                    tvWifiChannelSummary.setText(
+                            "No se encontraron redes Wi-Fi."
+                    );
+
+                    tvWifiChannelRecommendation.setText(
+                            "Comprueba que el Wi-Fi y los permisos estén activados."
+                    );
+
+                    return;
+                }
+
+                int band24 = 0;
+                int band5 = 0;
+                int band6 = 0;
+
+                Map<Integer, Integer> channelCounts = new HashMap<>();
+
+                for (WifiTool.WifiNetwork network : results) {
+
+                    if ("2.4 GHz".equals(network.band)) {
+                        band24++;
+
+                        if (network.channel == 1 ||
+                                network.channel == 6 ||
+                                network.channel == 11) {
+
+                            int count = channelCounts.containsKey(network.channel)
+                                    ? channelCounts.get(network.channel) : 0;
+
+                            channelCounts.put(network.channel, count + 1);
+                        }
+
+                    } else if ("5 GHz".equals(network.band)) {
+                        band5++;
+
+                    } else if ("6 GHz".equals(network.band)) {
+                        band6++;
+                    }
+
+                    String ssid = network.ssid == null ||
+                            network.ssid.trim().isEmpty()
+                            ? "Red oculta"
+                            : network.ssid;
+
+                    TextView item = new TextView(ToolActivity.this);
+
+                    item.setText(
+                            "SSID: " + ssid
+                                    + "\nBSSID: " + network.bssid
+                                    + "\nSeñal: " + network.signal + " dBm"
+                                    + "\nCalidad: " + network.quality
+                                    + "\nBanda: " + network.band
+                                    + "\nCanal: " + network.channel
+                                    + "\nFrecuencia: " + network.frequency + " MHz"
+                                    + "\nSeguridad: " + network.security
+                                    + "\nAncho: " + network.channelWidth
+                    );
+
+                    item.setPadding(
+                            Ui.dp(ToolActivity.this, 12),
+                            Ui.dp(ToolActivity.this, 12),
+                            Ui.dp(ToolActivity.this, 12),
+                            Ui.dp(ToolActivity.this, 12)
+                    );
+
+                    wifiChannelResults.addView(item);
+                }
+
+                tvWifiChannelSummary.setText(
+                        "Redes encontradas: " + results.size()
+                                + "\n2.4 GHz: " + band24
+                                + "\n5 GHz: " + band5
+                                + "\n6 GHz: " + band6
+                );
+
+                int bestChannel = 1;
+                int minimum = Integer.MAX_VALUE;
+
+                int[] candidates = {1, 6, 11};
+
+                for (int channel : candidates) {
+
+                    int count = channelCounts.containsKey(channel)
+                            ? channelCounts.get(channel) : 0;
+
+                    if (count < minimum) {
+                        minimum = count;
+                        bestChannel = channel;
+                    }
+                }
+
+                if (band24 > 0) {
+
+                    tvWifiChannelRecommendation.setText(
+                            "Recomendación estimada para 2.4 GHz: canal "
+                                    + bestChannel
+                                    + "\nRedes observadas en ese canal: "
+                                    + minimum
+                                    + "\nLa recomendación se basa en las redes detectadas, "
+                                    + "no en una medición directa de interferencias."
+                    );
+
+                } else {
+
+                    tvWifiChannelRecommendation.setText(
+                            "No se detectaron redes en la banda de 2.4 GHz "
+                                    + "para calcular una recomendación."
+                    );
+                }
+            });
+        });
+
+    } catch (RejectedExecutionException e) {
+
+        wifiChannelProgress.setVisibility(View.GONE);
+
+        tvWifiChannelSummary.setText(
+                "No se pudo iniciar el análisis."
+        );
+
+        Ui.toast(this, "Inténtalo nuevamente.");
+    }
+}
+    
     private void append(String text) {
 
         if (uiDestroyed || text == null || text.isEmpty()) {
