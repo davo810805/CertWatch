@@ -41,6 +41,7 @@ public final class ToolRegistry {
         tools.add(new FresnelZoneTool());
         tools.add(new PowerBudgetTool());
         tools.add(new SystemPerformanceTool());
+        tools.add(new NetworkDetectionTool());
 
         Set<String> ids = new HashSet<>();
 
