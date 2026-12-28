@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -58,7 +57,7 @@ public class PortForwardingTool extends NetTool {
 
     @Override
     public int iconRes() {
-        R.drawable.ic_port_forwarding;
+        return R.drawable.ic_port_forwarding;
     }
 
     @Override
