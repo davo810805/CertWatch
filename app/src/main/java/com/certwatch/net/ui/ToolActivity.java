@@ -26,6 +26,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -66,6 +67,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -120,6 +122,34 @@ public class ToolActivity extends AppCompatActivity {
     private View tabBlacklist;
     private View panelMail;
     private View panelBlacklist;
+
+    // Pestañas exclusivas de la herramienta Velocidad.
+    // No comparten controles ni estado con Correo / Relay.
+    private View speedTabs;
+    private View tabSpeedLatency;
+    private View tabSpeedTest;
+    private View panelSpeedTest;
+
+    private SpeedGaugeView speedGauge;
+    private TextView tvSpeedStatus;
+    private TextView tvSpeedDownload;
+    private TextView tvSpeedUpload;
+    private TextView tvSpeedLatency;
+    private TextView tvSpeedReport;
+    private Spinner spSpeedMode;
+    private EditText etSpeedDuration;
+    private View btnSpeedStart;
+    private View btnSpeedStop;
+    private View btnSpeedCopy;
+    private View btnSpeedClear;
+    private View btnSpeedFastTest;
+    private View btnSpeedOoklaTest;
+    private View btnSpeedCloudflareTest;
+
+    private volatile boolean speedTestRunning;
+    private volatile boolean speedTestCancelled;
+    private volatile Thread speedTestWorker;
+    private final StringBuilder speedTestReport = new StringBuilder();
 
     private LinearLayout blacklistForm;
     private View btnBlacklistRun;
@@ -228,6 +258,7 @@ public class ToolActivity extends AppCompatActivity {
 
         if (isSpeedTool()) {
             initializeSpeedExternalPanel();
+            initializeSpeedTabs();
         }
     }
 
@@ -309,6 +340,638 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     // =========================================================
+    // PESTAÑAS Y MEDIDOR DE VELOCIDAD
+    // =========================================================
+
+    /**
+     * La versión actual de activity_tool.xml no contiene las pestañas de velocidad.
+     * Se crea la barra de pestañas y se reutiliza el diseño activity_speed.xml
+     * que ya forma parte del proyecto. Correo / Relay y Listas negras no se alteran.
+     */
+    private void ensureSpeedTabViews() {
+
+        speedTabs = findSpeedView("speedTabs");
+        tabSpeedLatency = findSpeedView("tabSpeedLatency");
+        tabSpeedTest = findSpeedView("tabSpeedTest");
+        panelSpeedTest = findSpeedView("panelSpeedTest");
+
+        if (speedTabs == null) {
+
+            if (mainScroll == null
+                    || !(mainScroll.getParent() instanceof ViewGroup)) {
+                return;
+            }
+
+            LinearLayout tabs = new LinearLayout(this);
+            tabs.setOrientation(LinearLayout.HORIZONTAL);
+            tabs.setGravity(Gravity.CENTER);
+            tabs.setPadding(
+                    Ui.dp(this, 12),
+                    Ui.dp(this, 6),
+                    Ui.dp(this, 12),
+                    Ui.dp(this, 6)
+            );
+
+            MaterialButton latencyButton = new MaterialButton(this);
+            latencyButton.setText("Mide latencia");
+            latencyButton.setTextSize(13);
+
+            MaterialButton speedButton = new MaterialButton(this);
+            speedButton.setText("Mide velocidad");
+            speedButton.setTextSize(13);
+
+            tabs.addView(
+                    latencyButton,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                    )
+            );
+
+            LinearLayout.LayoutParams secondTabParams =
+                    new LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                    );
+            secondTabParams.leftMargin = Ui.dp(this, 8);
+
+            tabs.addView(speedButton, secondTabParams);
+
+            ViewGroup root = (ViewGroup) mainScroll.getParent();
+            int index = root.indexOfChild(mainScroll);
+            root.addView(tabs, Math.max(0, index));
+
+            speedTabs = tabs;
+            tabSpeedLatency = latencyButton;
+            tabSpeedTest = speedButton;
+        }
+
+        if (panelSpeedTest == null) {
+
+            if (!(mainScroll instanceof ScrollView)) {
+                return;
+            }
+
+            ScrollView main = (ScrollView) mainScroll;
+            if (main.getChildCount() == 0
+                    || !(main.getChildAt(0) instanceof LinearLayout)) {
+                return;
+            }
+
+            // Reutiliza el velocímetro y el diseño que ya se utilizaban
+            // en SpeedActivity, evitando duplicar su XML en Java.
+            View oldSpeedLayout = getLayoutInflater().inflate(
+                    R.layout.activity_speed,
+                    null,
+                    false
+            );
+
+            if (!(oldSpeedLayout instanceof ScrollView)) {
+                return;
+            }
+
+            ScrollView oldSpeedScroll = (ScrollView) oldSpeedLayout;
+            if (oldSpeedScroll.getChildCount() == 0) {
+                return;
+            }
+
+            View speedContent = oldSpeedScroll.getChildAt(0);
+            oldSpeedScroll.removeView(speedContent);
+
+            View oldBackButton = speedContent.findViewById(R.id.btnSpeedBack);
+            if (oldBackButton != null) {
+                oldBackButton.setVisibility(View.GONE);
+            }
+
+            speedContent.setVisibility(View.GONE);
+            speedContent.setBackgroundColor(0xFF06142E);
+            panelSpeedTest = speedContent;
+
+            LinearLayout content = (LinearLayout) main.getChildAt(0);
+            int insertAt = content.getChildCount();
+
+            if (panelBlacklist != null
+                    && content.indexOfChild(panelBlacklist) >= 0) {
+                insertAt = content.indexOfChild(panelBlacklist) + 1;
+            } else if (panelMail != null
+                    && content.indexOfChild(panelMail) >= 0) {
+                insertAt = content.indexOfChild(panelMail) + 1;
+            }
+
+            content.addView(
+                    panelSpeedTest,
+                    insertAt,
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+            );
+        }
+
+        if (panelSpeedTest == null) {
+            return;
+        }
+
+        speedGauge = (SpeedGaugeView) panelSpeedTest.findViewById(R.id.speedGauge);
+        tvSpeedStatus = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedStatus);
+        tvSpeedDownload = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedDownload);
+        tvSpeedUpload = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedUpload);
+        tvSpeedLatency = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedLatency);
+        tvSpeedReport = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedReport);
+        spSpeedMode = (Spinner) panelSpeedTest.findViewById(R.id.spSpeedMode);
+        etSpeedDuration = (EditText) panelSpeedTest.findViewById(R.id.etSpeedDuration);
+        btnSpeedStart = panelSpeedTest.findViewById(R.id.btnSpeedStart);
+        btnSpeedStop = panelSpeedTest.findViewById(R.id.btnSpeedStop);
+        btnSpeedCopy = panelSpeedTest.findViewById(R.id.btnSpeedCopy);
+        btnSpeedClear = panelSpeedTest.findViewById(R.id.btnSpeedClear);
+        btnSpeedFastTest = panelSpeedTest.findViewById(R.id.btnFastCom);
+        btnSpeedOoklaTest = panelSpeedTest.findViewById(R.id.btnOokla);
+        btnSpeedCloudflareTest = panelSpeedTest.findViewById(R.id.btnCloudflare);
+    }
+
+    private View findSpeedView(String idName) {
+
+        int id = getResources().getIdentifier(
+                idName,
+                "id",
+                getPackageName()
+        );
+
+        return id == 0 ? null : findViewById(id);
+    }
+
+    private void initializeSpeedTabs() {
+
+        ensureSpeedTabViews();
+
+
+        if (speedTabs == null || tabSpeedLatency == null
+                || tabSpeedTest == null || panelSpeedTest == null
+                || speedGauge == null || tvSpeedStatus == null
+                || tvSpeedDownload == null || tvSpeedUpload == null
+                || tvSpeedLatency == null || tvSpeedReport == null
+                || spSpeedMode == null || etSpeedDuration == null
+                || btnSpeedStart == null || btnSpeedStop == null) {
+
+            Ui.toast(this,
+                    "No se encontraron todos los controles de las pestañas de velocidad.");
+            return;
+        }
+
+        speedTabs.setVisibility(View.VISIBLE);
+
+        // El formulario genérico pertenece a la antigua prueba combinada.
+        // En esta distribución, la pestaña principal se dedica solo a latencia.
+        View genericForm = findViewById(R.id.form);
+        if (genericForm != null) {
+            genericForm.setVisibility(View.GONE);
+        }
+
+        // Los proveedores externos quedan disponibles desde Mide velocidad.
+        // Se ocultan sus botones antiguos para evitar duplicarlos en Mide latencia.
+        if (speedOptionsCard != null) {
+            speedOptionsCard.setVisibility(View.GONE);
+        }
+        if (speedProviderButtons != null) {
+            speedProviderButtons.setVisibility(View.GONE);
+        }
+
+        tabSpeedLatency.setOnClickListener(v -> showSpeedTab(false));
+        tabSpeedTest.setOnClickListener(v -> showSpeedTab(true));
+
+        btnSpeedStart.setOnClickListener(v -> startSpeedTest());
+        btnSpeedStop.setOnClickListener(v -> stopSpeedTest());
+        btnSpeedStop.setEnabled(false);
+
+        if (btnSpeedCopy == null) {
+            btnSpeedCopy = findSpeedView("btnSpeedCopy");
+        }
+        if (btnSpeedCopy != null) {
+            btnSpeedCopy.setOnClickListener(v -> copySpeedTestReport());
+        }
+
+        if (btnSpeedClear == null) {
+            btnSpeedClear = findSpeedView("btnSpeedClear");
+        }
+        if (btnSpeedClear != null) {
+            btnSpeedClear.setOnClickListener(v -> clearSpeedTestReport());
+        }
+
+        if (btnSpeedFastTest == null) {
+            btnSpeedFastTest = findSpeedView("btnFastCom");
+        }
+        if (btnSpeedOoklaTest == null) {
+            btnSpeedOoklaTest = findSpeedView("btnOokla");
+        }
+        if (btnSpeedCloudflareTest == null) {
+            btnSpeedCloudflareTest = findSpeedView("btnCloudflare");
+        }
+        View fast = btnSpeedFastTest;
+        View ookla = btnSpeedOoklaTest;
+        View cloudflare = btnSpeedCloudflareTest;
+
+        if (fast != null) {
+            fast.setOnClickListener(v ->
+                    openSpeedProvider("Fast", URL_FAST));
+        }
+        if (ookla != null) {
+            ookla.setOnClickListener(v ->
+                    openSpeedProvider("Speedtest de Ookla", URL_OOKLA));
+        }
+        if (cloudflare != null) {
+            cloudflare.setOnClickListener(v ->
+                    openSpeedProvider("Cloudflare", URL_CLOUDFLARE));
+        }
+
+        if (etSpeedDuration.getText() == null
+                || etSpeedDuration.getText().toString().trim().isEmpty()) {
+            etSpeedDuration.setText("8");
+        }
+
+        speedGauge.setMaxSpeed(100f);
+        speedGauge.reset();
+        resetSpeedTestValues();
+
+        showSpeedTab(false);
+    }
+
+    private void showSpeedTab(boolean speedTest) {
+
+        if (!isSpeedTool()) {
+            return;
+        }
+
+        if (panelMail != null) {
+            panelMail.setVisibility(speedTest ? View.GONE : View.VISIBLE);
+        }
+
+        if (panelSpeedTest != null) {
+            panelSpeedTest.setVisibility(speedTest ? View.VISIBLE : View.GONE);
+        }
+
+        if (tabSpeedLatency != null) {
+            tabSpeedLatency.setAlpha(speedTest ? 0.65f : 1.0f);
+        }
+
+        if (tabSpeedTest != null) {
+            tabSpeedTest.setAlpha(speedTest ? 1.0f : 0.65f);
+        }
+
+        if (toolbar != null && !speedPanelVisible) {
+            toolbar.setTitle(speedTest
+                    ? "Mide velocidad"
+                    : "Mide latencia");
+        }
+    }
+
+    private void startSpeedTest() {
+
+        if (running) {
+            Ui.toast(this, "Detén la medición de latencia antes de iniciar esta prueba.");
+            return;
+        }
+
+        if (speedTestRunning || uiDestroyed
+                || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        if (spSpeedMode == null || etSpeedDuration == null
+                || tvSpeedReport == null || btnSpeedStart == null
+                || btnSpeedStop == null) {
+            Ui.toast(this, "No se pudo inicializar la prueba de velocidad.");
+            return;
+        }
+
+        Object selected = spSpeedMode.getSelectedItem();
+        final String mode = selected == null
+                ? "Completa" : selected.toString();
+
+        int duration = 8;
+        try {
+            String value = etSpeedDuration.getText() == null
+                    ? "8" : etSpeedDuration.getText().toString().trim();
+            duration = Integer.parseInt(value);
+        } catch (Exception ignored) {
+            duration = 8;
+        }
+        duration = Math.max(3, Math.min(30, duration));
+        etSpeedDuration.setText(String.valueOf(duration));
+        final int testDuration = duration;
+
+        speedTestRunning = true;
+        speedTestCancelled = false;
+        speedTestReport.setLength(0);
+        tvSpeedReport.setText("");
+        resetSpeedTestValues();
+
+        tvSpeedStatus.setText("Preparando prueba...");
+        btnSpeedStart.setEnabled(false);
+        if (btnSpeedStart instanceof MaterialButton) {
+            ((MaterialButton) btnSpeedStart).setText("Ejecutando...");
+        }
+        btnSpeedStop.setEnabled(true);
+
+        final Map<String, String> values = new HashMap<>();
+        values.put("mode", mode);
+        values.put("dur", String.valueOf(testDuration));
+
+        final Output output = new Output() {
+            @Override
+            public void print(String text) {
+                postSpeedTestOutput(text);
+            }
+
+            @Override
+            public void println(String text) {
+                postSpeedTestOutput(text + "\n");
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return speedTestCancelled
+                        || Thread.currentThread().isInterrupted();
+            }
+        };
+
+        try {
+            Bg.IO.execute(() -> {
+                speedTestWorker = Thread.currentThread();
+                try {
+                    tool.run(getApplicationContext(), values, output);
+                } catch (Exception e) {
+                    if (output.isCancelled()) {
+                        output.println("\n[Prueba detenida por el usuario]");
+                    } else {
+                        String message = e.getMessage();
+                        if (message == null || message.trim().isEmpty()) {
+                            message = e.getClass().getSimpleName();
+                        }
+                        output.println("\nError: " + message);
+                    }
+                } finally {
+                    speedTestWorker = null;
+                    Bg.MAIN.post(() -> finishSpeedTest());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            speedTestRunning = false;
+            btnSpeedStart.setEnabled(true);
+            if (btnSpeedStart instanceof MaterialButton) {
+                ((MaterialButton) btnSpeedStart).setText("Iniciar prueba");
+            }
+            btnSpeedStop.setEnabled(false);
+            tvSpeedStatus.setText("No se pudo iniciar la prueba.");
+            Ui.toast(this, "No se pudo iniciar la prueba de velocidad.");
+        }
+    }
+
+    private void stopSpeedTest() {
+
+        if (!speedTestRunning) {
+            return;
+        }
+
+        speedTestCancelled = true;
+        if (tvSpeedStatus != null) {
+            tvSpeedStatus.setText("Deteniendo prueba...");
+        }
+        if (btnSpeedStop != null) {
+            btnSpeedStop.setEnabled(false);
+        }
+
+        Thread worker = speedTestWorker;
+        if (worker != null) {
+            worker.interrupt();
+        }
+    }
+
+    private void postSpeedTestOutput(String text) {
+
+        if (text == null || text.isEmpty() || uiDestroyed) {
+            return;
+        }
+
+        Bg.MAIN.post(() -> {
+            if (!uiDestroyed && !isFinishing() && !isDestroyed()) {
+                appendSpeedTestOutput(text);
+            }
+        });
+    }
+
+    private void appendSpeedTestOutput(String text) {
+
+        if (text == null || text.isEmpty() || uiDestroyed) {
+            return;
+        }
+
+        speedTestReport.append(text);
+        if (tvSpeedReport != null) {
+            tvSpeedReport.append(text);
+        }
+
+        String[] lines = text.split("\\r?\\n");
+        for (String line : lines) {
+            updateSpeedTestMetrics(line);
+        }
+
+        if (tvSpeedReport != null) {
+            tvSpeedReport.post(() -> {
+                if (!uiDestroyed) {
+                    // Mantener visible la salida más reciente del informe.
+                    ViewParentCleanup.scrollToBottom(tvSpeedReport);
+                }
+            });
+        }
+    }
+
+    private void updateSpeedTestMetrics(String line) {
+
+        if (line == null) {
+            return;
+        }
+
+        String value = line.trim();
+        String lower = value.toLowerCase(Locale.ROOT);
+
+        if (lower.startsWith("descarga promedio:")) {
+            double mbps = extractNumberBeforeMbps(value);
+            if (!Double.isNaN(mbps) && tvSpeedDownload != null) {
+                tvSpeedDownload.setText(String.format(
+                        Locale.getDefault(), "%.2f", mbps));
+                setSpeedGaugeValue(mbps);
+            }
+            return;
+        }
+
+        if (lower.startsWith("subida promedio:")) {
+            double mbps = extractNumberBeforeMbps(value);
+            if (!Double.isNaN(mbps) && tvSpeedUpload != null) {
+                tvSpeedUpload.setText(String.format(
+                        Locale.getDefault(), "%.2f", mbps));
+                setSpeedGaugeValue(mbps);
+            }
+            return;
+        }
+
+        if (lower.startsWith("tcp:")) {
+            int average = lower.indexOf("promedio");
+            if (average >= 0) {
+                String tail = value.substring(average + "promedio".length()).trim();
+                int separator = tail.indexOf('·');
+                if (separator >= 0) {
+                    tail = tail.substring(0, separator).trim();
+                }
+                tail = tail.replace("ms", "").trim();
+                double milliseconds = parseSpeedNumber(tail);
+                if (!Double.isNaN(milliseconds) && tvSpeedLatency != null) {
+                    tvSpeedLatency.setText(String.format(
+                            Locale.getDefault(), "%.1f", milliseconds));
+                }
+            }
+            return;
+        }
+
+        // Las líneas de intervalo son emitidas por SpeedTool cada segundo.
+        if (lower.endsWith("mbps")
+                && !lower.startsWith("descarga promedio:")
+                && !lower.startsWith("subida promedio:")) {
+            double mbps = extractNumberBeforeMbps(value);
+            if (!Double.isNaN(mbps)) {
+                setSpeedGaugeValue(mbps);
+                if (tvSpeedStatus != null) {
+                    tvSpeedStatus.setText(String.format(
+                            Locale.getDefault(), "Velocidad actual: %.1f Mbps", mbps));
+                }
+            }
+        }
+    }
+
+    private double extractNumberBeforeMbps(String text) {
+
+        if (text == null) {
+            return Double.NaN;
+        }
+
+        int unit = text.toLowerCase(Locale.ROOT).indexOf("mbps");
+        if (unit < 0) {
+            return Double.NaN;
+        }
+
+        String before = text.substring(0, unit).trim();
+        int space = before.lastIndexOf(' ');
+        if (space >= 0) {
+            before = before.substring(space + 1).trim();
+        }
+        return parseSpeedNumber(before);
+    }
+
+    private double parseSpeedNumber(String value) {
+
+        if (value == null) {
+            return Double.NaN;
+        }
+
+        try {
+            return Double.parseDouble(value.trim().replace(',', '.'));
+        } catch (Exception ignored) {
+            return Double.NaN;
+        }
+    }
+
+    private void setSpeedGaugeValue(double mbps) {
+
+        if (speedGauge == null || Double.isNaN(mbps)
+                || Double.isInfinite(mbps) || mbps < 0) {
+            return;
+        }
+
+        float value = (float) Math.min(mbps, 10000.0);
+        float maximum = Math.max(100f,
+                (float) (Math.ceil(value / 100f) * 100f));
+        speedGauge.setMaxSpeed(maximum);
+        speedGauge.setSpeed(value);
+    }
+
+    private void finishSpeedTest() {
+
+        if (uiDestroyed || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        speedTestRunning = false;
+        if (btnSpeedStart != null) {
+            btnSpeedStart.setEnabled(true);
+            if (btnSpeedStart instanceof MaterialButton) {
+                ((MaterialButton) btnSpeedStart).setText("Iniciar prueba");
+            }
+        }
+        if (btnSpeedStop != null) {
+            btnSpeedStop.setEnabled(false);
+        }
+
+        if (tvSpeedStatus != null) {
+            tvSpeedStatus.setText(speedTestCancelled
+                    ? "Prueba detenida."
+                    : "Prueba finalizada.");
+        }
+    }
+
+    private void resetSpeedTestValues() {
+
+        if (tvSpeedDownload != null) {
+            tvSpeedDownload.setText("—");
+        }
+        if (tvSpeedUpload != null) {
+            tvSpeedUpload.setText("—");
+        }
+        if (tvSpeedLatency != null) {
+            tvSpeedLatency.setText("—");
+        }
+        if (tvSpeedStatus != null) {
+            tvSpeedStatus.setText("Listo para medir la conexión.");
+        }
+        if (speedGauge != null) {
+            speedGauge.setMaxSpeed(100f);
+            speedGauge.reset();
+        }
+    }
+
+    private void copySpeedTestReport() {
+
+        if (speedTestRunning) {
+            Ui.toast(this, "Espera a que termine la prueba.");
+            return;
+        }
+
+        String report = speedTestReport.toString();
+        if (report.trim().isEmpty()) {
+            Ui.toast(this, "No hay informe para copiar.");
+            return;
+        }
+
+        Ui.copy(this, "Informe de velocidad", report);
+    }
+
+    private void clearSpeedTestReport() {
+
+        if (speedTestRunning) {
+            Ui.toast(this, "Detén la prueba antes de limpiar el informe.");
+            return;
+        }
+
+        speedTestReport.setLength(0);
+        if (tvSpeedReport != null) {
+            tvSpeedReport.setText("");
+        }
+        speedTestCancelled = false;
+        resetSpeedTestValues();
+        Ui.toast(this, "Informe de velocidad limpiado.");
+    }
+
+    // =========================================================
     // HERRAMIENTA GENERAL
     // =========================================================
 
@@ -317,13 +980,25 @@ public class ToolActivity extends AppCompatActivity {
         TextView description = findViewById(R.id.tvDesc);
 
         if (description != null) {
-            description.setText(tool.help());
+            if (isSpeedTool()) {
+                description.setText(
+                        "Mide la latencia TCP directa hasta speed.cloudflare.com. "
+                                + "Realiza seis intentos y muestra el mínimo, promedio, máximo "
+                                + "y variación de respuesta. Esta pestaña no realiza descargas ni subidas."
+                );
+            } else {
+                description.setText(tool.help());
+            }
         }
 
         tvOut = findViewById(R.id.tvOut);
         scroll = findViewById(R.id.scroll);
         progress = findViewById(R.id.progress);
         btnRun = findViewById(R.id.btnRun);
+
+        if (isSpeedTool() && btnRun instanceof MaterialButton) {
+            ((MaterialButton) btnRun).setText("Medir latencia");
+        }
 
         View resultHint = findViewById(R.id.tvResultHint);
 
@@ -536,10 +1211,22 @@ public class ToolActivity extends AppCompatActivity {
             }
         }
 
+        // La pestaña Mide latencia conserva la comprobación TCP actual.
+        // La descarga y la subida se ejecutan desde la pestaña Mide velocidad.
+        if (isSpeedTool()) {
+            values.put("mode", "Solo latencia");
+            values.put("dur", "8");
+        }
+
         return values;
     }
 
     private void requestAndRun() {
+
+        if (isSpeedTool() && speedTestRunning) {
+            Ui.toast(this, "Detén la prueba de velocidad antes de medir la latencia.");
+            return;
+        }
 
         if (running || isFinishing() || isDestroyed()) {
             return;
@@ -1170,6 +1857,9 @@ public class ToolActivity extends AppCompatActivity {
 
         mainScroll.setVisibility(View.GONE);
         speedExternalPanel.setVisibility(View.VISIBLE);
+        if (speedTabs != null) {
+            speedTabs.setVisibility(View.GONE);
+        }
 
         speedPanelVisible = true;
 
@@ -1587,11 +2277,21 @@ public class ToolActivity extends AppCompatActivity {
         if (mainScroll != null) {
             mainScroll.setVisibility(View.VISIBLE);
         }
+        if (speedTabs != null) {
+            speedTabs.setVisibility(View.VISIBLE);
+        }
 
         speedPanelVisible = false;
 
         if (toolbar != null) {
-            toolbar.setTitle(originalToolbarTitle);
+            if (isSpeedTool() && panelSpeedTest != null
+                    && panelSpeedTest.getVisibility() == View.VISIBLE) {
+                toolbar.setTitle("Mide velocidad");
+            } else if (isSpeedTool()) {
+                toolbar.setTitle("Mide latencia");
+            } else {
+                toolbar.setTitle(originalToolbarTitle);
+            }
         }
 
         if (speedWebProgress != null) {
@@ -3391,6 +4091,12 @@ public class ToolActivity extends AppCompatActivity {
 
         uiDestroyed = true;
         cancelled = true;
+        speedTestCancelled = true;
+
+        Thread speedWorker = speedTestWorker;
+        if (speedWorker != null) {
+            speedWorker.interrupt();
+        }
 
         // Retirar el proxy de WebView antes de destruir el componente.
         clearSpeedProxyOverride();
@@ -3432,6 +4138,19 @@ public class ToolActivity extends AppCompatActivity {
     }
 
     private static class ViewParentCleanup {
+
+        static void scrollToBottom(View view) {
+            if (view == null) {
+                return;
+            }
+            android.view.ViewParent parent = view.getParent();
+            while (parent != null && !(parent instanceof ScrollView)) {
+                parent = parent.getParent();
+            }
+            if (parent instanceof ScrollView) {
+                ((ScrollView) parent).fullScroll(View.FOCUS_DOWN);
+            }
+        }
 
         static void removeFromParent(View view) {
 
