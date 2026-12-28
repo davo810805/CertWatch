@@ -336,6 +336,61 @@ private void showWifiTab(boolean channels) {
                 channels ? "Canales Wi-Fi" : "Diagnóstico Wi-Fi"
         );
     }
+}    
+
+private void styleWifiTab(View view, boolean selected) {
+
+    if (!(view instanceof MaterialButton)) {
+        return;
+    }
+
+    MaterialButton button = (MaterialButton) view;
+
+    int fill = Color.parseColor(
+            selected ? "#0B5FA5" : "#FFFFFF"
+    );
+
+    int text = Color.parseColor(
+            selected ? "#FFFFFF" : "#31516B"
+    );
+
+    int stroke = Color.parseColor(
+            selected ? "#0B5FA5" : "#C9D9E6"
+    );
+
+    button.setAlpha(1f);
+    button.setBackgroundTintList(ColorStateList.valueOf(fill));
+    button.setTextColor(text);
+    button.setStrokeColor(ColorStateList.valueOf(stroke));
+    button.setStrokeWidth(Ui.dp(this, 1));
+    button.setCornerRadius(Ui.dp(this, 14));
+    button.setElevation(selected ? Ui.dp(this, 2) : 0f);
+}    
+       
+private void showWifiTab(boolean channels) {
+
+    if (!isWifiTool()) {
+        return;
+    }
+
+    if (panelMail != null) {
+        panelMail.setVisibility(channels ? View.GONE : View.VISIBLE);
+    }
+
+    if (panelWifiChannels != null) {
+        panelWifiChannels.setVisibility(
+                channels ? View.VISIBLE : View.GONE
+        );
+    }
+
+    styleWifiTab(tabWifiDiagnostic, !channels);
+    styleWifiTab(tabWifiChannels, channels);
+
+    if (toolbar != null) {
+        toolbar.setTitle(
+                channels ? "Canales Wi-Fi" : "Diagnóstico Wi-Fi"
+        );
+    }
 }
 
 private void styleWifiTab(View view, boolean selected) {
