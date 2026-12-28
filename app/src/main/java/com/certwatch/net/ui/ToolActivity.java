@@ -2117,6 +2117,50 @@ private String buildWifiChannelReport() {
 }
 
 
+private void exportWifiChannelTxt() {
+
+    if (wifiChannelScanning) {
+        Ui.toast(this, "Espera a que termine el análisis.");
+        return;
+    }
+
+    String report = buildWifiChannelReport();
+
+    if (report.trim().isEmpty()) {
+        Ui.toast(this, "No hay resultados para exportar.");
+        return;
+    }
+
+    exportReport(
+            "CertWatch_Canales_WiFi",
+            report
+    );
+}
+
+
+private void exportWifiChannelPdf() {
+
+    if (wifiChannelScanning) {
+        Ui.toast(this, "Espera a que termine el análisis.");
+        return;
+    }
+
+    String report = buildWifiChannelReport();
+
+    if (report.trim().isEmpty()) {
+        Ui.toast(this, "No hay resultados para exportar.");
+        return;
+    }
+
+    pendingPdfContent = report;
+
+    exportPdfReport(
+            "CertWatch_Canales_WiFi",
+            report
+    );
+}
+    
+    
 private void saveWifiChannelAnalysis() {
 
     if (wifiChannelScanning) {
