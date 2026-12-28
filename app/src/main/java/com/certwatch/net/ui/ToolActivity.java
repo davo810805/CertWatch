@@ -1452,57 +1452,71 @@ private void styleWifiTab(View view, boolean selected) {
         }
     }
 
-    private void onPermissionResult(Map<String, Boolean> results) {
+    
+private void onPermissionResult(Map<String, Boolean> results) {
 
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-
-        String[] permissions = tool.permissions();
-
-        if (permissions == null || permissions.length == 0) {
-            startRun();
-            return;
-        }
-
-        List<String> denied = new ArrayList<>();
-
-        for (String permission : permissions) {
-
-            if (permission == null ||
-                    permission.trim().isEmpty()) {
-                continue;
-            }
-
-            boolean granted = results != null &&
-                    Boolean.TRUE.equals(results.get(permission));
-
-            if (!granted) {
-                granted = ContextCompat.checkSelfPermission(
-                        this,
-                        permission
-                ) == PackageManager.PERMISSION_GRANTED;
-            }
-
-            if (!granted) {
-                denied.add(permission);
-            }
-        }
-
-        if (!denied.isEmpty()) {
-
-            Ui.toast(
-                    this,
-                    "No se puede ejecutar la herramienta: "
-                            + "faltan permisos necesarios."
-            );
-
-            return;
-        }
-
-        startRun();
+    if (isFinishing() || isDestroyed()) {
+        return;
     }
 
+    String[] permissions = tool.permissions();
+
+    if (permissions == null || permissions.length == 0) {
+
+        if (pendingWifiChannelScan) {
+            pendingWifiChannelScan = false;
+            startWifiChannelScan();
+        } else {
+            startRun();
+        }
+
+        return;
+    }
+
+    List<String> denied = new ArrayList<>();
+
+    for (String permission : permissions) {
+
+        if (permission == null ||
+                permission.trim().isEmpty()) {
+            continue;
+        }
+
+        boolean granted = results != null &&
+                Boolean.TRUE.equals(results.get(permission));
+
+        if (!granted) {
+            granted = ContextCompat.checkSelfPermission(
+                    this,
+                    permission
+            ) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        if (!granted) {
+            denied.add(permission);
+        }
+    }
+
+    if (!denied.isEmpty()) {
+
+        pendingWifiChannelScan = false;
+
+        Ui.toast(
+                this,
+                "No se puede ejecutar la herramienta: "
+                        + "faltan permisos necesarios."
+        );
+
+        return;
+    }
+
+    if (pendingWifiChannelScan) {
+        pendingWifiChannelScan = false;
+        startWifiChannelScan();
+    } else {
+        startRun();
+    }
+}
     private void startRun() {
 
         if (running || isFinishing() || isDestroyed()) {
