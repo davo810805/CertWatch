@@ -135,6 +135,9 @@ public class ToolActivity extends AppCompatActivity {
     private LinearLayout wifiChannelResults;
     private TextView tvWifiChannelRecommendation;
     
+    // Indica si los permisos se solicitaron para analizar canales Wi-Fi.
+    private boolean pendingWifiChannelScan = false;
+    
     // Pestañas exclusivas de la herramienta Velocidad.
     // No comparten controles ni estado con Correo / Relay.
     private View speedTabs;
