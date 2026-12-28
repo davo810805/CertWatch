@@ -24,7 +24,7 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 
 /**
- * Comprobación de servicios TCP, UDP, HTTP y HTTPS.
+ * Comprobación de servicios TCP, UDP, HTTP, HTTPS e ICMP.
  *
  * TCP:
  * - UP: conexión establecida.
@@ -36,6 +36,10 @@ import javax.net.ssl.SSLHandshakeException;
  * - NTP: solicitud NTP real.
  * - SNMP: requiere configuración de comunidad.
  * - Otros: sondeo genérico.
+ *
+ * ICMP:
+ * - Comprueba si el host responde mediante InetAddress.isReachable.
+ * - La ausencia de respuesta afecta únicamente al registro ICMP.
  *
  * HTTP / HTTPS:
  * - Realiza una petición web real.
@@ -78,6 +82,10 @@ public final class ServiceProbe {
                 Math.min(30000, timeoutMs)
         );
 
+        if (ServiceEntry.ICMP.equals(entry.protocol)) {
+            return checkIcmp(entry, timeout, start);
+        }
+
         if (ServiceEntry.TCP.equals(entry.protocol)) {
             return checkTcp(entry, timeout, start);
         }
@@ -99,6 +107,66 @@ public final class ServiceProbe {
                 elapsed(start),
                 "Protocolo no admitido"
         );
+    }
+
+    /**
+     * Comprueba la respuesta ICMP (ping) del equipo.
+     * El resultado solo afecta al registro ICMP, nunca a los servicios
+     * TCP, UDP, HTTP o HTTPS configurados para el mismo host.
+     */
+    private static Result checkIcmp(
+            ServiceEntry entry,
+            int timeout,
+            long start
+    ) {
+        try {
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            InetAddress address = InetAddress.getByName(entry.host);
+            boolean reachable = address.isReachable(timeout);
+
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+
+            if (reachable) {
+                return new Result(
+                        ServiceEntry.UP,
+                        elapsed(start),
+                        "ICMP respondió (ping)"
+                );
+            }
+
+            return new Result(
+                    ServiceEntry.DOWN,
+                    elapsed(start),
+                    "Sin respuesta ICMP; el equipo puede bloquear ping"
+            );
+
+        } catch (UnknownHostException ex) {
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo resolver el host: " + safeMessage(ex)
+            );
+        } catch (SecurityException ex) {
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "ICMP no permitido por el sistema: " + safeMessage(ex)
+            );
+        } catch (IOException ex) {
+            if (Thread.currentThread().isInterrupted()) {
+                return cancelled(start);
+            }
+            return new Result(
+                    ServiceEntry.INCONCLUSIVE,
+                    elapsed(start),
+                    "No se pudo completar ping: " + safeMessage(ex)
+            );
+        }
     }
 
     /**
