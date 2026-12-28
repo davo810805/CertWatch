@@ -57,4 +57,12 @@
     <string name="operation_cancelled">Operación cancelada.</string>
     <string name="no_results">No hay resultados disponibles.</string>
 
+    <!-- Speed -->
+    <string-array name="speed_test_modes">
+    <item>Completa</item>
+    <item>Solo descarga</item>
+    <item>Solo subida</item>
+    <item>Solo latencia</item>
+    </string-array>
+
 </resources>
