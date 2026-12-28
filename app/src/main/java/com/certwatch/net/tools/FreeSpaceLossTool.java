@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
@@ -157,8 +156,7 @@ public class FreeSpaceLossTool extends NetTool {
 
             return number;
 
-        } catch (NumberFormatException
-                 | IllegalArgumentException e) {
+        } catch (IllegalArgumentException e) {
 
             throw new IllegalArgumentException(
                     "El valor de " + fieldName
