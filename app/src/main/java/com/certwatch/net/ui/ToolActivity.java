@@ -323,6 +323,8 @@ public class ToolActivity extends AppCompatActivity {
 
     tabWifiDiagnostic.setOnClickListener(v -> showWifiTab(false));
     tabWifiChannels.setOnClickListener(v -> showWifiTab(true));
+    
+    btnWifiChannelScan.setOnClickListener(v -> requestWifiChannelScan());    
 
     showWifiTab(false);
 }
@@ -1891,6 +1893,61 @@ private void startWifiChannelScan() {
         Ui.toast(this, "Inténtalo nuevamente.");
     }
 }
+    
+ // cambio aqui
+private void requestWifiChannelScan() {
+
+    if (!isWifiTool() || isFinishing() || isDestroyed()) {
+        return;
+    }
+
+    if (running) {
+        Ui.toast(
+                this,
+                "Detén el diagnóstico actual antes de analizar canales."
+        );
+        return;
+    }
+
+    if (pendingWifiChannelScan) {
+        return;
+    }
+
+    Set<String> required = new LinkedHashSet<>();
+
+    String[] permissions = tool.permissions();
+
+    if (permissions != null) {
+
+        for (String permission : permissions) {
+
+            if (permission == null ||
+                    permission.trim().isEmpty()) {
+                continue;
+            }
+
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    permission
+            ) != PackageManager.PERMISSION_GRANTED) {
+
+                required.add(permission);
+            }
+        }
+    }
+
+    if (required.isEmpty()) {
+        startWifiChannelScan();
+        return;
+    }
+
+    pendingWifiChannelScan = true;
+
+    permLauncher.launch(
+            required.toArray(new String[0])
+    );
+}
+// fin del cambio
     
     private void append(String text) {
 
