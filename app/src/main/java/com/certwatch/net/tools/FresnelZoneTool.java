@@ -29,7 +29,7 @@ public class FresnelZoneTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return R.drawable.ic_info;
+        return R.drawable.ic_fresnel_zone;
     }
 
     @Override
