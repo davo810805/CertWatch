@@ -188,7 +188,7 @@ public class ServicesFragment extends Fragment {
 
         heading(
                 "Servicios",
-                "Supervisión de puertos y servicios TCP/UDP/HTTP/HTTPS"
+                "Supervisión de puertos TCP/UDP/HTTP/HTTPS e ICMP (ping)"
         );
 
         List<ServiceEntry> entries =
@@ -362,8 +362,7 @@ public class ServicesFragment extends Fragment {
 
             box.addView(
                     text(
-                            entry.host + ":" + entry.port
-                                    + " · " + entry.protocol,
+                            endpointText(entry),
                             13,
                             false
                     )
@@ -569,8 +568,8 @@ public class ServicesFragment extends Fragment {
 
         EditText port = input(
                 context,
-                "Puerto (1-65535)",
-                InputType.TYPE_CLASS_NUMBER
+                "Puertos: 80,443,8000-8010",
+                InputType.TYPE_CLASS_TEXT
         );
 
         Spinner protocol = new Spinner(context);
@@ -579,7 +578,8 @@ public class ServicesFragment extends Fragment {
                 ServiceEntry.TCP,
                 ServiceEntry.UDP,
                 ServiceEntry.HTTP,
-                ServiceEntry.HTTPS
+                ServiceEntry.HTTPS,
+                ServiceEntry.ICMP
         };
 
         protocol.setAdapter(
@@ -591,122 +591,223 @@ public class ServicesFragment extends Fragment {
         );
 
         if (old != null) {
-
             name.setText(old.name);
             host.setText(old.host);
-            port.setText(String.valueOf(old.port));
+            port.setText(ServiceEntry.ICMP.equals(old.protocol)
+                    ? "" : String.valueOf(old.port));
 
             int selectedProtocol = 0;
-
             for (int i = 0; i < protocols.length; i++) {
                 if (protocols[i].equals(old.protocol)) {
                     selectedProtocol = i;
                     break;
                 }
             }
-
             protocol.setSelection(selectedProtocol);
         }
 
+        port.setEnabled(! (old != null
+                && ServiceEntry.ICMP.equals(old.protocol)));
+        port.setHint("Puertos: 80,443,8000-8010");
+
+        protocol.setOnItemSelectedListener(
+                new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(
+                            android.widget.AdapterView<?> parent,
+                            View view,
+                            int position,
+                            long id
+                    ) {
+                        boolean needsPort = !ServiceEntry.ICMP.equals(
+                                protocols[position]
+                        );
+                        port.setEnabled(needsPort);
+                        port.setHint(needsPort
+                                ? "Puertos: 80,443,8000-8010"
+                                : "ICMP no necesita puerto");
+                        if (!needsPort) {
+                            port.setText("");
+                        } else if (port.getText().toString().trim().isEmpty()
+                                && old != null && old.port > 0) {
+                            port.setText(String.valueOf(old.port));
+                        }
+                    }
+
+                    @Override
+                    public void onNothingSelected(
+                            android.widget.AdapterView<?> parent
+                    ) {
+                    }
+                }
+        );
+
         form.addView(name);
         form.addView(host);
-        form.addView(port);
         form.addView(text("Protocolo", 13, true));
         form.addView(protocol);
+        form.addView(text("Puerto(s)", 13, true));
+        form.addView(port);
+        form.addView(text(
+                "Ejemplos: 80,443 · 21,22,80,443 · 1-80 · 80,443,8000-8010",
+                11,
+                false
+        ));
 
         new MaterialAlertDialogBuilder(context)
-                .setTitle(
-                        old == null
-                                ? "Agregar servicio"
-                                : "Editar servicio"
-                )
+                .setTitle(old == null
+                        ? "Agregar servicio"
+                        : "Editar servicio")
                 .setView(form)
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Guardar", (dialog, which) -> {
 
-                    String serviceName =
-                            name.getText().toString().trim();
+                    String serviceName = name.getText().toString().trim();
+                    String serviceHost = host.getText().toString().trim();
+                    String selectedProtocol = protocol.getSelectedItem().toString();
 
-                    String serviceHost =
-                            host.getText().toString().trim();
-
-                    String portText =
-                            port.getText().toString().trim();
-
-                    int portNumber;
-
-                    try {
-                        portNumber = Integer.parseInt(portText);
-                    } catch (Exception ex) {
-                        toast("Puerto inválido");
+                    if (serviceName.isEmpty() || serviceHost.isEmpty()) {
+                        toast("Completa el nombre y la dirección del servicio");
                         return;
                     }
 
-                    if (serviceName.isEmpty()
-                            || serviceHost.isEmpty()
-                            || portNumber < 1
-                            || portNumber > 65535) {
-
-                        toast(
-                                "Completa nombre, dirección y un puerto válido"
-                        );
-                        return;
+                    List<Integer> ports;
+                    if (ServiceEntry.ICMP.equals(selectedProtocol)) {
+                        ports = new java.util.ArrayList<>();
+                        ports.add(0);
+                    } else {
+                        try {
+                            ports = parsePortExpression(
+                                    port.getText().toString()
+                            );
+                        } catch (IllegalArgumentException ex) {
+                            toast(ex.getMessage());
+                            return;
+                        }
                     }
-
-                    String selectedProtocol =
-                            protocol.getSelectedItem().toString();
-
-                    ServiceEntry entry;
 
                     if (old == null) {
-
-                        entry = new ServiceEntry(
-                                UUID.randomUUID().toString(),
-                                serviceName,
-                                serviceHost,
-                                portNumber,
-                                selectedProtocol
-                        );
-
-                        boolean added = ServiceStore.add(context, entry);
-
-                        if (!added) {
-                            toast(
-                                    "Ese servicio ya existe o los datos no son válidos"
+                        int added = 0;
+                        for (Integer portNumber : ports) {
+                            ServiceEntry entry = new ServiceEntry(
+                                    UUID.randomUUID().toString(),
+                                    serviceName,
+                                    serviceHost,
+                                    portNumber,
+                                    selectedProtocol
                             );
+                            if (ServiceStore.add(context, entry)) {
+                                added++;
+                            }
+                        }
+
+                        if (added == 0) {
+                            toast("Los servicios ya existen o los datos no son válidos");
                             return;
                         }
 
-                        toast("Servicio agregado");
+                        toast(added == 1
+                                ? "Servicio agregado"
+                                : added + " comprobaciones agregadas");
 
                     } else {
-
-                        entry = new ServiceEntry(
+                        int firstPort = ports.get(0);
+                        ServiceEntry edited = new ServiceEntry(
                                 old.id,
                                 serviceName,
                                 serviceHost,
-                                portNumber,
+                                firstPort,
                                 selectedProtocol
                         );
 
-                        boolean updated = ServiceStore.update(
-                                context,
-                                entry
-                        );
-
-                        if (!updated) {
-                            toast(
-                                    "No se pudo actualizar. Comprueba que no exista otro servicio igual."
-                            );
+                        if (!ServiceStore.update(context, edited)) {
+                            toast("No se pudo actualizar. Comprueba que no exista otro servicio igual.");
                             return;
                         }
 
-                        toast("Servicio actualizado");
+                        int added = 0;
+                        for (int i = 1; i < ports.size(); i++) {
+                            ServiceEntry extra = new ServiceEntry(
+                                    UUID.randomUUID().toString(),
+                                    serviceName,
+                                    serviceHost,
+                                    ports.get(i),
+                                    selectedProtocol
+                            );
+                            if (ServiceStore.add(context, extra)) {
+                                added++;
+                            }
+                        }
+
+                        toast(added > 0
+                                ? "Servicio actualizado y " + added + " puertos adicionales agregados"
+                                : "Servicio actualizado");
                     }
 
                     showSection();
                 })
                 .show();
+    }
+
+    /**
+     * Convierte listas y rangos de puertos en puertos individuales.
+     * Se limita a 512 puertos por servicio para evitar configuraciones
+     * accidentales que saturen el ciclo de supervisión.
+     */
+    private List<Integer> parsePortExpression(String expression) {
+        if (expression == null || expression.trim().isEmpty()) {
+            throw new IllegalArgumentException("Introduce al menos un puerto");
+        }
+
+        java.util.LinkedHashSet<Integer> result =
+                new java.util.LinkedHashSet<>();
+
+        String[] parts = expression.trim().split(",");
+        for (String raw : parts) {
+            String part = raw.trim();
+            if (part.isEmpty()) {
+                throw new IllegalArgumentException("La lista de puertos contiene un elemento vacío");
+            }
+
+            int dash = part.indexOf('-');
+            try {
+                if (dash >= 0) {
+                    if (dash != part.lastIndexOf('-')) {
+                        throw new IllegalArgumentException("Rango inválido: " + part);
+                    }
+                    int from = Integer.parseInt(part.substring(0, dash).trim());
+                    int to = Integer.parseInt(part.substring(dash + 1).trim());
+                    if (from < 1 || to > 65535 || from > to) {
+                        throw new IllegalArgumentException("Rango inválido: " + part);
+                    }
+                    if (to - from + 1 > 512 || result.size() + (to - from + 1) > 512) {
+                        throw new IllegalArgumentException("Máximo 512 puertos por servicio");
+                    }
+                    for (int value = from; value <= to; value++) {
+                        result.add(value);
+                    }
+                } else {
+                    int value = Integer.parseInt(part);
+                    if (value < 1 || value > 65535) {
+                        throw new IllegalArgumentException("Puerto fuera del rango 1-65535: " + part);
+                    }
+                    result.add(value);
+                }
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("Puerto o rango inválido: " + part);
+            }
+            if (result.size() > 512) {
+                throw new IllegalArgumentException("Máximo 512 puertos por servicio");
+            }
+        }
+
+        return new java.util.ArrayList<>(result);
+    }
+
+    private String endpointText(ServiceEntry entry) {
+        return ServiceEntry.ICMP.equals(entry.protocol)
+                ? entry.host + " · ICMP (sin puerto)"
+                : entry.host + ":" + entry.port + " · " + entry.protocol;
     }
 
     private void chooseInterval() {
@@ -858,8 +959,7 @@ public class ServicesFragment extends Fragment {
 
             info.addView(
                     text(
-                            entry.host + ":" + entry.port
-                                    + " · " + entry.protocol,
+                            endpointText(entry),
                             13,
                             false
                     )
@@ -1066,7 +1166,8 @@ public class ServicesFragment extends Fragment {
                             }
 
                             message += " · "
-                                    + entry.host + ":" + entry.port
+                                    + (ServiceEntry.ICMP.equals(entry.protocol)
+                                    ? entry.host : entry.host + ":" + entry.port)
                                     + " " + entry.protocol
                                     + " · " + result.detail;
 
@@ -1202,7 +1303,8 @@ public class ServicesFragment extends Fragment {
                     : "Sin datos suficientes";
 
             String details =
-                    "Dirección: " + entry.host + ":" + entry.port
+                    "Dirección: " + (ServiceEntry.ICMP.equals(entry.protocol)
+                            ? entry.host : entry.host + ":" + entry.port)
                             + "\nProtocolo: " + entry.protocol
                             + "\nEstado actual: " + statusText(entry.status);
 
