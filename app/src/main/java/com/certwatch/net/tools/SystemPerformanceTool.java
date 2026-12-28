@@ -1,4 +1,3 @@
-
 package com.certwatch.net.tools;
 
 import android.content.Context;
