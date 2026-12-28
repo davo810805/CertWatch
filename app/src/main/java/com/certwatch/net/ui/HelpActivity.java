@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.graphics.Typeface;
@@ -100,12 +99,17 @@ public class HelpActivity extends AppCompatActivity {
         toolbar.setTitle("Ayuda de CertWatch");
         toolbar.setTitleTextColor(0xFFFFFFFF);
         toolbar.setBackgroundColor(brandColor);
-        toolbar.setNavigationIcon(android.R.drawable.ic_media_previous);
+
+        // Flecha de regreso propia de CertWatch.
+        toolbar.setNavigationIcon(R.drawable.ic_back);
         toolbar.setNavigationIconTint(0xFFFFFFFF);
         toolbar.setNavigationContentDescription("Regresar");
         toolbar.setElevation(dp(3));
 
-        toolbar.setNavigationOnClickListener(v -> finish());
+        // Utiliza el sistema de retroceso de Android.
+        toolbar.setNavigationOnClickListener(
+                v -> getOnBackPressedDispatcher().onBackPressed()
+        );
 
         root.addView(
                 toolbar,
@@ -234,7 +238,7 @@ public class HelpActivity extends AppCompatActivity {
                 "Comprobaciones manuales.",
                 "Historial de incidencias.",
                 "Diagnóstico y administración de redes.",
-                "Supervisión TCP y UDP.",
+                "Supervisión TCP, UDP, HTTP, HTTPS e ICMP.",
                 "Alertas y avisos de la aplicación.",
                 "Respuestas a dudas habituales."
         };
@@ -425,33 +429,77 @@ public class HelpActivity extends AppCompatActivity {
 
         addSection(
                 "7. Supervisión de servicios",
-                "El apartado Servicio permite controlar " +
-                "la disponibilidad de servicios de red " +
-                "mediante comprobaciones TCP y UDP.\n\n" +
 
-                "Configuración:\n\n" +
-                "• Nombre del servicio.\n" +
-                "• Dirección IP o nombre DNS.\n" +
-                "• Puerto de comunicación.\n" +
-                "• Protocolo TCP o UDP.\n\n" +
+                "El apartado Servicio permite supervisar la " +
+                "disponibilidad de equipos y servicios de red " +
+                "mediante cinco tipos de comprobación: TCP, UDP, " +
+                "HTTP, HTTPS e ICMP (ping).\n\n" +
 
-                "Se pueden agregar, editar y eliminar servicios.\n\n" +
+                "Configuración de los servicios:\n\n" +
+                "• Nombre descriptivo del servicio.\n" +
+                "• Dirección IP o nombre DNS del equipo.\n" +
+                "• Protocolo de comprobación.\n" +
+                "• Puerto o lista de puertos, según el protocolo.\n\n" +
 
-                "Supervisión:\n\n" +
-                "El módulo permite iniciar, pausar y detener " +
-                "la supervisión automática, además de realizar " +
+                "Protocolos disponibles:\n\n" +
+
+                "• TCP: comprueba si se puede establecer una " +
+                "conexión con el puerto indicado.\n" +
+
+                "• UDP: envía una consulta y analiza si recibe " +
+                "respuesta. La falta de respuesta UDP no confirma " +
+                "por sí sola que el servicio esté caído.\n" +
+
+                "• HTTP: realiza una petición web y muestra el " +
+                "código de respuesta HTTP cuando está disponible.\n" +
+
+                "• HTTPS: realiza una petición segura y mantiene " +
+                "la validación TLS y del certificado del sistema.\n" +
+
+                "• ICMP: comprueba si el equipo responde al ping. " +
+                "Este protocolo no necesita puerto.\n\n" +
+
+                "Listas y rangos de puertos:\n\n" +
+
+                "Para TCP, UDP, HTTP y HTTPS se pueden introducir " +
+                "varios puertos separados por comas o intervalos " +
+                "con un guion. Ejemplos:\n" +
+
+                "• 80,443\n" +
+                "• 21,22,80,443\n" +
+                "• 1-80\n" +
+                "• 80,443,8000-8010\n\n" +
+
+                "La aplicación crea una comprobación individual " +
+                "por cada puerto indicado. Se admiten hasta 512 " +
+                "puertos por servicio. ICMP se configura sin puerto.\n\n" +
+
+                "Administración y supervisión:\n\n" +
+
+                "Se pueden agregar, editar y eliminar servicios, " +
+                "así como iniciar, pausar o detener la supervisión " +
+                "automática. También se pueden realizar " +
                 "comprobaciones manuales cuando el monitoreo " +
-                "automático no está ejecutándose.\n\n" +
+                "automático no está ejecutándose. El intervalo " +
+                "de verificación se configura desde el módulo.\n\n" +
 
-                "Los resultados pueden indicar:\n\n" +
+                "Estados de los resultados:\n\n" +
+
                 "• ARRIBA: disponibilidad confirmada.\n" +
-                "• CAÍDO: fallo detectado.\n" +
-                "• INCONCLUSO: resultado no confirmado.\n" +
-                "• SIN COMPROBAR: todavía no existe resultado.\n\n" +
+                "• CAÍDO: fallo detectado por la comprobación.\n" +
+                "• INCONCLUSO: no fue posible confirmar el resultado.\n" +
+                "• SIN COMPROBAR: todavía no existe un resultado.\n\n" +
 
-                "También se muestran tiempos de respuesta, " +
-                "estadísticas y eventos relacionados con " +
-                "los cambios de estado."
+                "Se muestran tiempos de respuesta y, para HTTP/HTTPS, " +
+                "el código HTTP cuando se recibe. El módulo incluye " +
+                "estadísticas, historial de eventos y opciones para " +
+                "importar o exportar la configuración.\n\n" +
+
+                "Importante: que un equipo no responda al ping ICMP " +
+                "no significa necesariamente que sus servicios web " +
+                "o sus puertos TCP/UDP estén caídos. Algunos equipos " +
+                "o cortafuegos bloquean las solicitudes ICMP. " +
+                "Cada protocolo debe interpretarse de forma independiente."
         );
 
         addSection(
@@ -477,33 +525,63 @@ public class HelpActivity extends AppCompatActivity {
 
         addSection(
                 "9. Preguntas frecuentes",
+
                 "¿Por qué un certificado aparece como crítico?\n\n" +
+
                 "Porque se encuentra dentro del umbral de días " +
                 "configurado para las alertas críticas, o porque " +
                 "la comprobación ha detectado una condición " +
                 "que requiere atención.\n\n" +
 
                 "¿Qué significa que una comprobación sea inconclusa?\n\n" +
+
                 "Significa que no se ha podido confirmar " +
                 "el resultado de la operación. Puede deberse " +
                 "a problemas de conectividad, tiempos de espera " +
-                "o limitaciones de la consulta.\n\n" +
+                "o limitaciones propias del protocolo. En UDP, " +
+                "la ausencia de respuesta no confirma por sí sola " +
+                "que el servicio esté caído.\n\n" +
+
+                "¿Qué protocolos admite el módulo Servicio?\n\n" +
+
+                "Admite TCP, UDP, HTTP, HTTPS e ICMP (ping). " +
+                "ICMP comprueba la respuesta del equipo y no " +
+                "requiere indicar un puerto.\n\n" +
+
+                "¿Puedo comprobar varios puertos a la vez?\n\n" +
+
+                "Sí. En los protocolos TCP, UDP, HTTP y HTTPS " +
+                "puedes separar los puertos con comas o indicar " +
+                "rangos con un guion. Por ejemplo: 80,443 o " +
+                "8000-8010. Se permiten hasta 512 puertos " +
+                "por servicio y cada puerto se comprueba " +
+                "individualmente.\n\n" +
+
+                "¿Por qué ICMP aparece sin respuesta si el sitio funciona?\n\n" +
+
+                "Algunos equipos y cortafuegos bloquean el ping. " +
+                "La falta de respuesta ICMP no demuestra que " +
+                "los servicios TCP, UDP, HTTP o HTTPS estén caídos.\n\n" +
 
                 "¿Puedo realizar una comprobación manual?\n\n" +
-                "Sí. Los apartados Monitoreo, Verificar y " +
-                "las herramientas de red ofrecen operaciones " +
+
+                "Sí. Los apartados Monitoreo, Verificar, Servicio " +
+                "y las herramientas de red ofrecen operaciones " +
                 "manuales según su función.\n\n" +
 
                 "¿Para qué sirve el intervalo de monitoreo?\n\n" +
+
                 "Determina cada cuánto tiempo se programan " +
-                "las comprobaciones automáticas.\n\n" +
+                "las comprobaciones automáticas del módulo.\n\n" +
 
                 "¿Por qué no recibo notificaciones?\n\n" +
+
                 "Comprueba que el permiso de notificaciones " +
                 "esté concedido y que el sistema no esté " +
                 "restringiendo la actividad de la aplicación.\n\n" +
 
                 "¿Las herramientas necesitan Internet?\n\n" +
+
                 "Depende de la herramienta y de la operación. " +
                 "Las consultas a servidores externos necesitan " +
                 "conectividad, mientras que otras comprobaciones " +
