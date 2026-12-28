@@ -49,8 +49,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@color/speed_background"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <com.google.android.material.button.MaterialButton
@@ -59,7 +63,11 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Mide latencia" />
+            android:text="Mide latencia"
+            android:textAllCaps="false"
+            android:minHeight="48dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/tabSpeedTest"
@@ -68,7 +76,11 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:text="Mide velocidad" />
+            android:text="Mide velocidad"
+            android:textAllCaps="false"
+            android:minHeight="48dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
 
     </LinearLayout>
 
@@ -464,6 +476,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
+                android:background="@color/speed_background"
+                android:paddingTop="8dp"
+                android:paddingBottom="16dp"
                 android:visibility="gone">
 
                 <TextView
@@ -472,14 +487,24 @@
                     android:layout_height="wrap_content"
                     android:padding="10dp"
                     android:text="● Preparado para iniciar"
-                    android:textColor="#46D291"
+                    android:textColor="@color/speed_teal"
                     android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="10dp"
+                android:text="La prueba completa puede consumir hasta 40 MB. Si utilizas datos móviles, tenlo en cuenta."
+                android:textColor="@color/speed_text_secondary"
+                android:textSize="12sp" />
 
                 <!-- VELOCÍMETRO -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="#0F2241"
+                    android:background="@drawable/bg_speed_card"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:padding="14dp">
@@ -494,7 +519,7 @@
                         android:layout_height="wrap_content"
                         android:gravity="center"
                         android:text="VELOCIDAD EN TIEMPO REAL"
-                        android:textColor="#9FB2CC"
+                        android:textColor="@color/speed_text_secondary"
                         android:textSize="11sp" />
 
                 </LinearLayout>
@@ -511,7 +536,7 @@
                         android:layout_height="100dp"
                         android:layout_marginEnd="4dp"
                         android:layout_weight="1"
-                        android:background="#0F2241"
+                        android:background="@drawable/bg_speed_card"
                         android:gravity="center"
                         android:orientation="vertical"
                         android:padding="8dp">
@@ -521,7 +546,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="DESCARGA"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                         <TextView
@@ -530,7 +555,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="--"
-                            android:textColor="#FFFFFF"
+                            android:textColor="@color/speed_text"
                             android:textSize="23sp"
                             android:textStyle="bold" />
 
@@ -539,7 +564,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="Mbps"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                     </LinearLayout>
@@ -550,7 +575,7 @@
                         android:layout_marginStart="4dp"
                         android:layout_marginEnd="4dp"
                         android:layout_weight="1"
-                        android:background="#0F2241"
+                        android:background="@drawable/bg_speed_card"
                         android:gravity="center"
                         android:orientation="vertical"
                         android:padding="8dp">
@@ -560,7 +585,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="SUBIDA"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                         <TextView
@@ -569,7 +594,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="--"
-                            android:textColor="#FFFFFF"
+                            android:textColor="@color/speed_text"
                             android:textSize="23sp"
                             android:textStyle="bold" />
 
@@ -578,7 +603,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="Mbps"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                     </LinearLayout>
@@ -588,7 +613,7 @@
                         android:layout_height="100dp"
                         android:layout_marginStart="4dp"
                         android:layout_weight="1"
-                        android:background="#0F2241"
+                        android:background="@drawable/bg_speed_card"
                         android:gravity="center"
                         android:orientation="vertical"
                         android:padding="8dp">
@@ -598,7 +623,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="LATENCIA"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                         <TextView
@@ -607,7 +632,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="--"
-                            android:textColor="#FFFFFF"
+                            android:textColor="@color/speed_text"
                             android:textSize="23sp"
                             android:textStyle="bold" />
 
@@ -616,7 +641,7 @@
                             android:layout_height="wrap_content"
                             android:gravity="center"
                             android:text="ms"
-                            android:textColor="#9FB2CC"
+                            android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
 
                     </LinearLayout>
@@ -628,7 +653,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:background="#0F2241"
+                    android:background="@drawable/bg_speed_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -636,7 +661,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Configuración de la prueba"
-                        android:textColor="#FFFFFF"
+                        android:textColor="@color/speed_text"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -645,7 +670,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:text="Tipo de prueba"
-                        android:textColor="#9FB2CC"
+                        android:textColor="@color/speed_text_secondary"
                         android:textSize="12sp" />
 
                     <Spinner
@@ -653,14 +678,16 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:entries="@array/speed_test_modes"
-                        android:spinnerMode="dropdown" />
+                        android:spinnerMode="dropdown"
+                        android:background="@drawable/bg_speed_input"
+                        android:popupBackground="@color/speed_surface" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:text="Duración (3-30 segundos)"
-                        android:textColor="#9FB2CC"
+                        android:textColor="@color/speed_text_secondary"
                         android:textSize="12sp" />
 
                     <EditText
@@ -670,15 +697,18 @@
                         android:inputType="number"
                         android:singleLine="true"
                         android:text="8"
-                        android:textColor="#FFFFFF"
-                        android:textColorHint="#9FB2CC" />
+                        android:textColor="@color/speed_text"
+                        android:textColorHint="@color/speed_text_secondary"
+                android:background="@drawable/bg_speed_input"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp" />
 
                     <Button
                         android:id="@+id/btnSpeedStart"
                         android:layout_width="match_parent"
                         android:layout_height="52dp"
                         android:layout_marginTop="14dp"
-                        android:backgroundTint="#0B5FA5"
+                        android:backgroundTint="@color/speed_accent"
                         android:text="INICIAR PRUEBA"
                         android:textColor="#FFFFFF"
                         android:textStyle="bold" />
@@ -687,7 +717,7 @@
                         android:id="@+id/btnSpeedStop"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
-                        android:backgroundTint="#C74747"
+                        android:backgroundTint="@color/speed_danger"
                         android:enabled="false"
                         android:text="DETENER"
                         android:textColor="#FFFFFF" />
@@ -699,7 +729,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:background="#0F2241"
+                    android:background="@drawable/bg_speed_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -707,7 +737,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Informe de la prueba"
-                        android:textColor="#FFFFFF"
+                        android:textColor="@color/speed_text"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -716,9 +746,10 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:minHeight="110dp"
-                        android:paddingTop="12dp"
+                        android:padding="12dp"
+                        android:background="@drawable/bg_speed_report"
                         android:text="Aquí aparecerán los resultados."
-                        android:textColor="#C5D4E8"
+                        android:textColor="#41586B"
                         android:textIsSelectable="true"
                         android:textSize="12sp" />
 
@@ -732,7 +763,7 @@
                             android:layout_width="0dp"
                             android:layout_height="46dp"
                             android:layout_weight="1"
-                            android:backgroundTint="#0B5FA5"
+                            android:backgroundTint="@color/speed_accent"
                             android:text="COPIAR"
                             android:textColor="#FFFFFF" />
 
@@ -741,9 +772,9 @@
                             android:layout_width="0dp"
                             android:layout_height="46dp"
                             android:layout_weight="1"
-                            android:backgroundTint="#29415F"
+                            android:backgroundTint="@color/speed_surface_soft"
                             android:text="LIMPIAR"
-                            android:textColor="#FFFFFF" />
+                            android:textColor="@color/speed_text" />
 
                     </LinearLayout>
 
@@ -755,7 +786,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
                     android:layout_marginBottom="20dp"
-                    android:background="#0F2241"
+                    android:background="@drawable/bg_speed_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -763,7 +794,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Pruebas externas"
-                        android:textColor="#FFFFFF"
+                        android:textColor="@color/speed_text"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -771,25 +802,25 @@
                         android:id="@+id/btnFastCom"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:backgroundTint="#29415F"
+                        android:backgroundTint="@color/speed_surface_soft"
                         android:text="Fast.com"
-                        android:textColor="#FFFFFF" />
+                        android:textColor="@color/speed_text" />
 
                     <Button
                         android:id="@+id/btnOokla"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:backgroundTint="#29415F"
+                        android:backgroundTint="@color/speed_surface_soft"
                         android:text="Speedtest de Ookla"
-                        android:textColor="#FFFFFF" />
+                        android:textColor="@color/speed_text" />
 
                     <Button
                         android:id="@+id/btnCloudflare"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:backgroundTint="#29415F"
+                        android:backgroundTint="@color/speed_surface_soft"
                         android:text="Cloudflare Speed Test"
-                        android:textColor="#FFFFFF" />
+                        android:textColor="@color/speed_text" />
 
                 </LinearLayout>
 
