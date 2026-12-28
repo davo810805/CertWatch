@@ -1,4 +1,3 @@
-
 package com.certwatch.net.ui;
 
 import android.animation.ValueAnimator;
@@ -24,12 +23,12 @@ public class SpeedGaugeView extends View {
 
     private ValueAnimator animator;
 
-    private int backgroundColor = 0xFF101C32;
-    private int trackColor = 0xFF293A55;
-    private int accentColor = 0xFF35C6F4;
-    private int needleColor = 0xFFFFB547;
-    private int textColor = 0xFFFFFFFF;
-    private int secondaryColor = 0xFF9FB2CC;
+    private int backgroundColor = 0xFFFFFFFF;
+    private int trackColor = 0xFFDCE7F0;
+    private int accentColor = 0xFF159B86;
+    private int needleColor = 0xFF0B5FA5;
+    private int textColor = 0xFF183247;
+    private int secondaryColor = 0xFF61778A;
 
     public SpeedGaugeView(Context context) {
         super(context);
