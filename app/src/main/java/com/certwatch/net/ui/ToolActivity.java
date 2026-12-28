@@ -474,6 +474,14 @@ public class ToolActivity extends AppCompatActivity {
             return;
         }
 
+        panelSpeedTest.setBackgroundColor(Color.parseColor("#F3F7FB"));
+        panelSpeedTest.setPadding(
+                0,
+                Ui.dp(this, 8),
+                0,
+                Ui.dp(this, 16)
+        );
+
         speedGauge = (SpeedGaugeView) panelSpeedTest.findViewById(R.id.speedGauge);
         tvSpeedStatus = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedStatus);
         tvSpeedDownload = (TextView) panelSpeedTest.findViewById(R.id.tvSpeedDownload);
@@ -521,6 +529,7 @@ public class ToolActivity extends AppCompatActivity {
         }
 
         speedTabs.setVisibility(View.VISIBLE);
+        configureSpeedModeSpinner();
 
         // El formulario genérico pertenece a la antigua prueba combinada.
         // En esta distribución, la pestaña principal se dedica solo a latencia.
@@ -597,6 +606,74 @@ public class ToolActivity extends AppCompatActivity {
         showSpeedTab(false);
     }
 
+    /**
+     * Configura el selector con filas propias para mantener contraste
+     * tanto en la opción seleccionada como en el menú desplegable.
+     */
+    private void configureSpeedModeSpinner() {
+
+        if (spSpeedMode == null) {
+            return;
+        }
+
+        String[] modes = getResources().getStringArray(
+                R.array.speed_test_modes
+        );
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this,
+                R.layout.item_speed_spinner,
+                modes
+        );
+
+        adapter.setDropDownViewResource(
+                R.layout.item_speed_spinner_dropdown
+        );
+
+        spSpeedMode.setAdapter(adapter);
+        spSpeedMode.setSelection(0);
+    }
+
+    /**
+     * La pestaña activa queda rellena en azul; la inactiva
+     * permanece clara y delineada. No dependemos de transparencia.
+     */
+    private void updateSpeedTabAppearance(boolean speedTest) {
+
+        styleSpeedTab(tabSpeedLatency, !speedTest);
+        styleSpeedTab(tabSpeedTest, speedTest);
+    }
+
+    private void styleSpeedTab(View view, boolean selected) {
+
+        if (!(view instanceof MaterialButton)) {
+            return;
+        }
+
+        MaterialButton button = (MaterialButton) view;
+        int fill = Color.parseColor(
+                selected ? "#0B5FA5" : "#FFFFFF"
+        );
+        int text = Color.parseColor(
+                selected ? "#FFFFFF" : "#31516B"
+        );
+        int stroke = Color.parseColor(
+                selected ? "#0B5FA5" : "#C9D9E6"
+        );
+
+        button.setAlpha(1f);
+        button.setBackgroundTintList(
+                ColorStateList.valueOf(fill)
+        );
+        button.setTextColor(text);
+        button.setStrokeColor(
+                ColorStateList.valueOf(stroke)
+        );
+        button.setStrokeWidth(Ui.dp(this, 1));
+        button.setCornerRadius(Ui.dp(this, 14));
+        button.setElevation(selected ? Ui.dp(this, 2) : 0f);
+    }
+
     private void showSpeedTab(boolean speedTest) {
 
         if (!isSpeedTool()) {
@@ -611,13 +688,7 @@ public class ToolActivity extends AppCompatActivity {
             panelSpeedTest.setVisibility(speedTest ? View.VISIBLE : View.GONE);
         }
 
-        if (tabSpeedLatency != null) {
-            tabSpeedLatency.setAlpha(speedTest ? 0.65f : 1.0f);
-        }
-
-        if (tabSpeedTest != null) {
-            tabSpeedTest.setAlpha(speedTest ? 1.0f : 0.65f);
-        }
+        updateSpeedTabAppearance(speedTest);
 
         if (toolbar != null && !speedPanelVisible) {
             toolbar.setTitle(speedTest
@@ -649,16 +720,26 @@ public class ToolActivity extends AppCompatActivity {
         final String mode = selected == null
                 ? "Completa" : selected.toString();
 
-        int duration = 8;
+        final int duration;
         try {
             String value = etSpeedDuration.getText() == null
-                    ? "8" : etSpeedDuration.getText().toString().trim();
+                    ? "" : etSpeedDuration.getText().toString().trim();
             duration = Integer.parseInt(value);
         } catch (Exception ignored) {
-            duration = 8;
+            etSpeedDuration.setError("Introduce un número entre 3 y 30.");
+            etSpeedDuration.requestFocus();
+            Ui.toast(this, "Introduce una duración válida.");
+            return;
         }
-        duration = Math.max(3, Math.min(30, duration));
-        etSpeedDuration.setText(String.valueOf(duration));
+
+        if (duration < 3 || duration > 30) {
+            etSpeedDuration.setError("La duración debe estar entre 3 y 30 segundos.");
+            etSpeedDuration.requestFocus();
+            Ui.toast(this, "La duración debe estar entre 3 y 30 segundos.");
+            return;
+        }
+
+        etSpeedDuration.setError(null);
         final int testDuration = duration;
 
         speedTestRunning = true;
