@@ -42,6 +42,7 @@ public final class ToolRegistry {
         tools.add(new PowerBudgetTool());
         tools.add(new SystemPerformanceTool());
         tools.add(new NetworkDetectionTool());
+        tools.add(new PortForwardingTool());
 
         Set<String> ids = new HashSet<>();
 
