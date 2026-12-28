@@ -4747,9 +4747,7 @@ private void writePdfFile(Uri uri) {
         pendingPdfContent = "";
     }
 }
-
-
-        // GRÁFICO EXCLUSIVO DE LOS INFORMES WI-FI
+// GRÁFICO EXCLUSIVO DE LOS INFORMES WI-FI
 if (isWifiTool() && tool instanceof WifiTool) {
 
     List<WifiTool.WifiNetwork> networks =
