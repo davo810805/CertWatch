@@ -39,6 +39,7 @@ public final class ToolRegistry {
 
         tools.add(new FreeSpaceLossTool());
         tools.add(new FresnelZoneTool());
+        tools.add(new PowerBudgetTool());
 
         Set<String> ids = new HashSet<>();
 
