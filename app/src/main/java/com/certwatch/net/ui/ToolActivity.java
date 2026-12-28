@@ -2940,29 +2940,40 @@ private void requestWifiChannelScan() {
         dialog.show();
     }
 
-    private void clearGenericResults() {
+   
+private void clearGenericResults() {
 
-        if (running) {
-            Ui.toast(
-                    this,
-                    "Detén la prueba antes de limpiar los resultados."
-            );
-            return;
-        }
-
-        Bg.MAIN.removeCallbacks(flushRunnable);
-
-        synchronized (pending) {
-            pending.setLength(0);
-            flushScheduled = false;
-        }
-
-        if (tvOut != null) {
-            tvOut.setText("");
-        }
-
-        Ui.toast(this, "Resultados limpiados");
+    if (running) {
+        Ui.toast(
+                this,
+                "Detén la prueba antes de limpiar los resultados."
+        );
+        return;
     }
+
+    Bg.MAIN.removeCallbacks(flushRunnable);
+
+    synchronized (pending) {
+        pending.setLength(0);
+        flushScheduled = false;
+    }
+
+    if (tvOut != null) {
+        tvOut.setText("");
+    }
+
+    // LIMPIAR GRAFICO DEL DIAGNOSTICO WIFI
+    if (wifiSignalChart != null) {
+        wifiSignalChart.setNetworks(null);
+    }
+
+    if (wifiSignalChartContainer != null) {
+        wifiSignalChartContainer.setVisibility(View.GONE);
+    }
+
+    Ui.toast(this, "Resultados limpiados");
+}
+ 
 
     private void shareGenericReport() {
 
