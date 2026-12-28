@@ -1524,145 +1524,165 @@ private void onPermissionResult(Map<String, Boolean> results) {
         startRun();
     }
 }
-    private void startRun() {
+    
+private void startRun() {
 
-        if (running || isFinishing() || isDestroyed()) {
-            return;
+    if (running || isFinishing() || isDestroyed()) {
+        return;
+    }
+
+    if (btnRun == null || progress == null || tvOut == null) {
+        Ui.toast(this, "No se pudo inicializar la herramienta.");
+        return;
+    }
+
+    running = true;
+    cancelled = false;
+
+    btnRun.setEnabled(true);
+    btnRun.setText("Detener");
+    btnRun.setIconResource(R.drawable.ic_stop);
+
+    progress.setVisibility(View.VISIBLE);
+
+    final Map<String, String> input = collect();
+
+    synchronized (pending) {
+        pending.setLength(0);
+        flushScheduled = false;
+    }
+
+    Bg.MAIN.removeCallbacks(flushRunnable);
+
+    tvOut.setText("");
+
+    final Output output = new Output() {
+
+        @Override
+        public void print(String text) {
+            append(text);
         }
 
-        if (btnRun == null || progress == null || tvOut == null) {
-            Ui.toast(this, "No se pudo inicializar la herramienta.");
-            return;
+        @Override
+        public void println(String text) {
+            append(text + "\n");
         }
 
-        running = true;
-        cancelled = false;
+        @Override
+        public boolean isCancelled() {
+            return cancelled ||
+                    Thread.currentThread().isInterrupted();
+        }
+    };
+
+    try {
+
+        Bg.IO.execute(() -> {
+
+            workerThread = Thread.currentThread();
+
+            try {
+
+                if (!output.isCancelled()) {
+
+                    tool.run(
+                            getApplicationContext(),
+                            input,
+                            output
+                    );
+                }
+
+                if (output.isCancelled()) {
+                    output.println("\n[Detenido por el usuario]");
+                }
+
+            } catch (Exception e) {
+
+                if (output.isCancelled()) {
+
+                    output.println("\n[Detenido por el usuario]");
+
+                } else {
+
+                    String message = e.getMessage();
+
+                    if (message == null ||
+                            message.trim().isEmpty()) {
+                        message = e.getClass().getSimpleName();
+                    }
+
+                    output.println(
+                            "\n✖ Error ("
+                                    + e.getClass().getSimpleName()
+                                    + "): "
+                                    + message
+                    );
+                }
+
+            } finally {
+
+                workerThread = null;
+
+                Bg.MAIN.post(() -> {
+
+                    if (uiDestroyed ||
+                            isFinishing() ||
+                            isDestroyed()) {
+                        return;
+                    }
+
+                    flush();
+
+                    // ACTUALIZAR GRAFICO DEL DIAGNOSTICO WIFI
+                    if (isWifiTool()
+                            && wifiSignalChart != null
+                            && wifiSignalChartContainer != null
+                            && tool instanceof WifiTool) {
+
+                        List<WifiTool.WifiNetwork> networks =
+                                ((WifiTool) tool).getLastScanResults();
+
+                        wifiSignalChart.setNetworks(networks);
+
+                        wifiSignalChartContainer.setVisibility(
+                                networks != null && !networks.isEmpty()
+                                        ? View.VISIBLE
+                                        : View.GONE
+                        );
+                    }
+
+                    running = false;
+
+                    if (btnRun != null) {
+                        btnRun.setEnabled(true);
+                        btnRun.setText("Ejecutar");
+                        btnRun.setIconResource(R.drawable.ic_play);
+                    }
+
+                    if (progress != null) {
+                        progress.setVisibility(View.GONE);
+                    }
+                });
+            }
+        });
+
+    } catch (RejectedExecutionException e) {
+
+        running = false;
 
         btnRun.setEnabled(true);
-        btnRun.setText("Detener");
-        btnRun.setIconResource(R.drawable.ic_stop);
+        btnRun.setText("Ejecutar");
+        btnRun.setIconResource(R.drawable.ic_play);
 
-        progress.setVisibility(View.VISIBLE);
+        progress.setVisibility(View.GONE);
 
-        final Map<String, String> input = collect();
-
-        synchronized (pending) {
-            pending.setLength(0);
-            flushScheduled = false;
-        }
-
-        Bg.MAIN.removeCallbacks(flushRunnable);
-
-        tvOut.setText("");
-
-        final Output output = new Output() {
-
-            @Override
-            public void print(String text) {
-                append(text);
-            }
-
-            @Override
-            public void println(String text) {
-                append(text + "\n");
-            }
-
-            @Override
-            public boolean isCancelled() {
-                return cancelled ||
-                        Thread.currentThread().isInterrupted();
-            }
-        };
-
-        try {
-
-            Bg.IO.execute(() -> {
-
-                workerThread = Thread.currentThread();
-
-                try {
-
-                    if (!output.isCancelled()) {
-
-                        tool.run(
-                                getApplicationContext(),
-                                input,
-                                output
-                        );
-                    }
-
-                    if (output.isCancelled()) {
-                        output.println("\n[Detenido por el usuario]");
-                    }
-
-                } catch (Exception e) {
-
-                    if (output.isCancelled()) {
-
-                        output.println("\n[Detenido por el usuario]");
-
-                    } else {
-
-                        String message = e.getMessage();
-
-                        if (message == null ||
-                                message.trim().isEmpty()) {
-                            message = e.getClass().getSimpleName();
-                        }
-
-                        output.println(
-                                "\n✖ Error ("
-                                        + e.getClass().getSimpleName()
-                                        + "): "
-                                        + message
-                        );
-                    }
-
-                } finally {
-
-                    workerThread = null;
-
-                    Bg.MAIN.post(() -> {
-
-                        if (uiDestroyed ||
-                                isFinishing() ||
-                                isDestroyed()) {
-                            return;
-                        }
-
-                        flush();
-
-                        running = false;
-
-                        if (btnRun != null) {
-                            btnRun.setEnabled(true);
-                            btnRun.setText("Ejecutar");
-                            btnRun.setIconResource(R.drawable.ic_play);
-                        }
-
-                        if (progress != null) {
-                            progress.setVisibility(View.GONE);
-                        }
-                    });
-                }
-            });
-
-        } catch (RejectedExecutionException e) {
-
-            running = false;
-
-            btnRun.setEnabled(true);
-            btnRun.setText("Ejecutar");
-            btnRun.setIconResource(R.drawable.ic_play);
-
-            progress.setVisibility(View.GONE);
-
-            Ui.toast(
-                    this,
-                    "No se pudo iniciar la tarea. Inténtalo nuevamente."
-            );
-        }
+        Ui.toast(
+                this,
+                "No se pudo iniciar la tarea. Inténtalo nuevamente."
+        );
     }
+}
+
 
     private void stopRun() {
 
