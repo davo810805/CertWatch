@@ -327,37 +327,90 @@ private static final String WIFI_CHANNEL_HISTORY_KEY =
                 && "wifi".equalsIgnoreCase(tool.id());
     }
 
-    private void initializeWifiTabs() {
+    
+private void initializeWifiTabs() {
 
     wifiTabs = findViewById(R.id.wifiTabs);
     tabWifiDiagnostic = findViewById(R.id.tabWifiDiagnostic);
     tabWifiChannels = findViewById(R.id.tabWifiChannels);
     panelWifiChannels = findViewById(R.id.panelWifiChannels);
+
     btnWifiChannelScan = findViewById(R.id.btnWifiChannelScan);
     wifiChannelProgress = findViewById(R.id.wifiChannelProgress);
     tvWifiChannelSummary = findViewById(R.id.tvWifiChannelSummary);
     wifiChannelResults = findViewById(R.id.wifiChannelResults);
-    tvWifiChannelRecommendation = findViewById(R.id.tvWifiChannelRecommendation);    
+    tvWifiChannelRecommendation =
+            findViewById(R.id.tvWifiChannelRecommendation);
+
+    // NUEVOS BOTONES DE CANALES WIFI
+    btnWifiChannelSave =
+            findViewById(R.id.btnWifiChannelSave);
+
+    btnWifiChannelHistory =
+            findViewById(R.id.btnWifiChannelHistory);
+
+    btnWifiChannelExportTxt =
+            findViewById(R.id.btnWifiChannelExportTxt);
+
+    btnWifiChannelExportPdf =
+            findViewById(R.id.btnWifiChannelExportPdf);
 
     if (wifiTabs == null
             || tabWifiDiagnostic == null
             || tabWifiChannels == null
             || panelMail == null
-            || panelWifiChannels == null) {
+            || panelWifiChannels == null
+            || btnWifiChannelScan == null
+            || btnWifiChannelSave == null
+            || btnWifiChannelHistory == null
+            || btnWifiChannelExportTxt == null
+            || btnWifiChannelExportPdf == null) {
 
-        Ui.toast(this, "No se pudieron inicializar las pestañas Wi-Fi.");
+        Ui.toast(
+                this,
+                "No se pudieron inicializar las pestañas Wi-Fi."
+        );
+
         return;
     }
 
     wifiTabs.setVisibility(View.VISIBLE);
 
-    tabWifiDiagnostic.setOnClickListener(v -> showWifiTab(false));
-    tabWifiChannels.setOnClickListener(v -> showWifiTab(true));
-    
-    btnWifiChannelScan.setOnClickListener(v -> requestWifiChannelScan());    
+    tabWifiDiagnostic.setOnClickListener(
+            v -> showWifiTab(false)
+    );
+
+    tabWifiChannels.setOnClickListener(
+            v -> showWifiTab(true)
+    );
+
+    btnWifiChannelScan.setOnClickListener(
+            v -> requestWifiChannelScan()
+    );
+
+    // GUARDAR ANALISIS
+    btnWifiChannelSave.setOnClickListener(
+            v -> saveWifiChannelAnalysis()
+    );
+
+    // CONSULTAR HISTORIAL
+    btnWifiChannelHistory.setOnClickListener(
+            v -> showWifiChannelHistory()
+    );
+
+    // EXPORTAR TXT
+    btnWifiChannelExportTxt.setOnClickListener(
+            v -> exportWifiChannelTxt()
+    );
+
+    // EXPORTAR PDF
+    btnWifiChannelExportPdf.setOnClickListener(
+            v -> exportWifiChannelPdf()
+    );
 
     showWifiTab(false);
 }
+
 
 private void showWifiTab(boolean channels) {
 
@@ -1748,6 +1801,7 @@ private void startRun() {
     }
 
    
+
 private void startWifiChannelScan() {
 
     if (isFinishing() || isDestroyed() || uiDestroyed) {
@@ -1755,7 +1809,15 @@ private void startWifiChannelScan() {
     }
 
     if (running) {
-        Ui.toast(this, "Detén el diagnóstico actual antes de analizar canales.");
+        Ui.toast(
+                this,
+                "Detén el diagnóstico actual antes de analizar canales."
+        );
+        return;
+    }
+
+    if (wifiChannelScanning) {
+        Ui.toast(this, "Ya hay un análisis de canales en ejecución.");
         return;
     }
 
@@ -1768,10 +1830,15 @@ private void startWifiChannelScan() {
         return;
     }
 
+    wifiChannelScanning = true;
+
     wifiChannelProgress.setVisibility(View.VISIBLE);
     wifiChannelResults.removeAllViews();
 
-    tvWifiChannelSummary.setText("Analizando redes Wi-Fi cercanas...");
+    tvWifiChannelSummary.setText(
+            "Analizando redes Wi-Fi cercanas..."
+    );
+
     tvWifiChannelRecommendation.setText("");
 
     Output scanOutput = new Output() {
@@ -1813,7 +1880,11 @@ private void startWifiChannelScan() {
                 }
             }
 
-            final List<WifiTool.WifiNetwork> results = networks;
+            final List<WifiTool.WifiNetwork> results =
+                    networks == null
+                            ? new ArrayList<>()
+                            : new ArrayList<>(networks);
+
             final String scanError = error;
 
             Bg.MAIN.post(() -> {
@@ -1822,10 +1893,14 @@ private void startWifiChannelScan() {
                     return;
                 }
 
+                wifiChannelScanning = false;
+
                 wifiChannelProgress.setVisibility(View.GONE);
                 wifiChannelResults.removeAllViews();
 
                 if (scanError != null) {
+
+                    lastWifiChannelResults = new ArrayList<>();
 
                     tvWifiChannelSummary.setText(
                             "No se pudo completar el análisis."
@@ -1835,7 +1910,9 @@ private void startWifiChannelScan() {
                     return;
                 }
 
-                if (results == null || results.isEmpty()) {
+                if (results.isEmpty()) {
+
+                    lastWifiChannelResults = new ArrayList<>();
 
                     tvWifiChannelSummary.setText(
                             "No se encontraron redes Wi-Fi."
@@ -1848,31 +1925,44 @@ private void startWifiChannelScan() {
                     return;
                 }
 
+                // CONSERVAR RESULTADOS DEL ULTIMO ANALISIS
+                lastWifiChannelResults =
+                        new ArrayList<>(results);
+
                 int band24 = 0;
                 int band5 = 0;
                 int band6 = 0;
 
-                Map<Integer, Integer> channelCounts = new HashMap<>();
+                Map<Integer, Integer> channelCounts =
+                        new HashMap<>();
 
                 for (WifiTool.WifiNetwork network : results) {
 
                     if ("2.4 GHz".equals(network.band)) {
+
                         band24++;
 
                         if (network.channel == 1 ||
                                 network.channel == 6 ||
                                 network.channel == 11) {
 
-                            int count = channelCounts.containsKey(network.channel)
-                                    ? channelCounts.get(network.channel) : 0;
+                            int count =
+                                    channelCounts.containsKey(network.channel)
+                                            ? channelCounts.get(network.channel)
+                                            : 0;
 
-                            channelCounts.put(network.channel, count + 1);
+                            channelCounts.put(
+                                    network.channel,
+                                    count + 1
+                            );
                         }
 
                     } else if ("5 GHz".equals(network.band)) {
+
                         band5++;
 
                     } else if ("6 GHz".equals(network.band)) {
+
                         band6++;
                     }
 
@@ -1919,8 +2009,10 @@ private void startWifiChannelScan() {
 
                 for (int channel : candidates) {
 
-                    int count = channelCounts.containsKey(channel)
-                            ? channelCounts.get(channel) : 0;
+                    int count =
+                            channelCounts.containsKey(channel)
+                                    ? channelCounts.get(channel)
+                                    : 0;
 
                     if (count < minimum) {
                         minimum = count;
@@ -1951,6 +2043,8 @@ private void startWifiChannelScan() {
 
     } catch (RejectedExecutionException e) {
 
+        wifiChannelScanning = false;
+
         wifiChannelProgress.setVisibility(View.GONE);
 
         tvWifiChannelSummary.setText(
@@ -1960,6 +2054,7 @@ private void startWifiChannelScan() {
         Ui.toast(this, "Inténtalo nuevamente.");
     }
 }
+
     
  // cambio aqui
 private void requestWifiChannelScan() {
