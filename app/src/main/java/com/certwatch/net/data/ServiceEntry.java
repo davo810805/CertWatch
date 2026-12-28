@@ -8,7 +8,7 @@ import org.json.JSONObject;
  *
  * Compatible con los datos anteriores de CertWatch.
  * Permite registrar disponibilidad, caídas y recuperaciones.
- * Admite TCP, UDP, HTTP y HTTPS.
+ * Admite TCP, UDP, HTTP, HTTPS e ICMP.
  */
 public class ServiceEntry {
 
@@ -16,6 +16,7 @@ public class ServiceEntry {
     public static final String UDP = "UDP";
     public static final String HTTP = "HTTP";
     public static final String HTTPS = "HTTPS";
+    public static final String ICMP = "ICMP";
 
     public static final int UNKNOWN = 0;
     public static final int UP = 1;
@@ -87,6 +88,9 @@ public class ServiceEntry {
 
             case HTTPS:
                 return HTTPS;
+
+            case ICMP:
+                return ICMP;
 
             case TCP:
             default:
@@ -530,12 +534,12 @@ public class ServiceEntry {
         return !id.isEmpty()
                 && !name.isEmpty()
                 && !host.isEmpty()
-                && port >= 1
-                && port <= 65535
+                && ((ICMP.equals(protocol) && port == 0)
+                || (port >= 1 && port <= 65535
                 && (TCP.equals(protocol)
                 || UDP.equals(protocol)
                 || HTTP.equals(protocol)
-                || HTTPS.equals(protocol));
+                || HTTPS.equals(protocol))));
     }
 
     public synchronized void resetResult() {
