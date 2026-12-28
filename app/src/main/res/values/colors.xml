@@ -32,6 +32,17 @@
     <color name="text_primary_dark">#F2F6FA</color>
     <color name="text_secondary_dark">#B0BEC9</color>
 
+    <!-- Paleta clara para la experiencia de medición de velocidad -->
+    <color name="speed_background">#F3F7FB</color>
+    <color name="speed_surface">#FFFFFF</color>
+    <color name="speed_surface_soft">#EAF2F8</color>
+    <color name="speed_text">#183247</color>
+    <color name="speed_text_secondary">#61778A</color>
+    <color name="speed_border">#D5E1EB</color>
+    <color name="speed_accent">#0B5FA5</color>
+    <color name="speed_teal">#159B86</color>
+    <color name="speed_danger">#C74747</color>
+
     <!-- Colores básicos -->
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
