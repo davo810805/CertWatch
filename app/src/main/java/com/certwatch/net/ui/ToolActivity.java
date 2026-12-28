@@ -142,8 +142,32 @@ public class ToolActivity extends AppCompatActivity {
     private View wifiSignalChartContainer;
     private WifiSignalChartView wifiSignalChart;
     
-    // Indica si los permisos se solicitaron para analizar canales Wi-Fi.
-    private boolean pendingWifiChannelScan = false;
+// Indica si los permisos se solicitaron para analizar canales Wi-Fi.
+// =========================================================
+// PESTAÑA CANALES WI-FI
+// =========================================================
+
+private boolean pendingWifiChannelScan = false;
+
+// Botones de acciones del análisis de canales.
+private View btnWifiChannelSave;
+private View btnWifiChannelHistory;
+private View btnWifiChannelExportTxt;
+private View btnWifiChannelExportPdf;
+
+// Resultados del último análisis.
+private List<WifiTool.WifiNetwork> lastWifiChannelResults =
+        new ArrayList<>();
+
+// Estado del escaneo.
+private volatile boolean wifiChannelScanning = false;
+
+// Historial de análisis.
+private static final String WIFI_CHANNEL_HISTORY_PREFS =
+        "wifi_channel_history";
+
+private static final String WIFI_CHANNEL_HISTORY_KEY =
+        "saved_scans";
     
     // Pestañas exclusivas de la herramienta Velocidad.
     // No comparten controles ni estado con Correo / Relay.
