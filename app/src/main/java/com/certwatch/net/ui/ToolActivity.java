@@ -154,6 +154,7 @@ private View btnWifiChannelSave;
 private View btnWifiChannelHistory;
 private View btnWifiChannelExportTxt;
 private View btnWifiChannelExportPdf;
+private View btnWifiChannelClearHistory;    
 
 // Resultados del último análisis.
 private List<WifiTool.WifiNetwork> lastWifiChannelResults =
@@ -342,12 +343,15 @@ private void initializeWifiTabs() {
     tvWifiChannelRecommendation =
             findViewById(R.id.tvWifiChannelRecommendation);
 
-    // NUEVOS BOTONES DE CANALES WIFI
+    // BOTONES DE CANALES WIFI
     btnWifiChannelSave =
             findViewById(R.id.btnWifiChannelSave);
 
     btnWifiChannelHistory =
             findViewById(R.id.btnWifiChannelHistory);
+
+    btnWifiChannelClearHistory =
+            findViewById(R.id.btnWifiChannelClearHistory);
 
     btnWifiChannelExportTxt =
             findViewById(R.id.btnWifiChannelExportTxt);
@@ -363,6 +367,7 @@ private void initializeWifiTabs() {
             || btnWifiChannelScan == null
             || btnWifiChannelSave == null
             || btnWifiChannelHistory == null
+            || btnWifiChannelClearHistory == null
             || btnWifiChannelExportTxt == null
             || btnWifiChannelExportPdf == null) {
 
@@ -398,6 +403,11 @@ private void initializeWifiTabs() {
             v -> showWifiChannelHistory()
     );
 
+    // BORRAR HISTORIAL CON CONFIRMACION
+    btnWifiChannelClearHistory.setOnClickListener(
+            v -> confirmClearWifiChannelHistory()
+    );
+
     // EXPORTAR TXT
     btnWifiChannelExportTxt.setOnClickListener(
             v -> exportWifiChannelTxt()
@@ -410,7 +420,6 @@ private void initializeWifiTabs() {
 
     showWifiTab(false);
 }
-
 
 private void showWifiTab(boolean channels) {
 
@@ -2230,7 +2239,6 @@ private void saveWifiChannelAnalysis() {
     }
 }
 
-
 private void showWifiChannelHistory() {
 
     try {
@@ -2325,8 +2333,60 @@ private void showWifiChannelHistory() {
         Ui.toast(this, "No se pudo consultar el historial.");
     }
 }
-    
 
+ 
+private void confirmClearWifiChannelHistory() {
+
+    new MaterialAlertDialogBuilder(this)
+            .setTitle("Borrar historial Wi-Fi")
+            .setMessage(
+                    "¿Estás seguro de que deseas borrar todos los análisis " +
+                    "guardados de Canales Wi-Fi?\n\n" +
+                    "Esta acción no eliminará los resultados del escaneo actual."
+            )
+            .setNegativeButton("Cancelar", (dialog, which) -> {
+                dialog.dismiss();
+            })
+            .setPositiveButton("Borrar", (dialog, which) -> {
+
+                try {
+
+                    android.content.SharedPreferences preferences =
+                            getSharedPreferences(
+                                    WIFI_CHANNEL_HISTORY_PREFS,
+                                    MODE_PRIVATE
+                            );
+
+                    boolean deleted = preferences.edit()
+                            .remove(WIFI_CHANNEL_HISTORY_KEY)
+                            .commit();
+
+                    if (deleted) {
+
+                        Ui.toast(
+                                this,
+                                "Historial de canales Wi-Fi eliminado."
+                        );
+
+                    } else {
+
+                        Ui.toast(
+                                this,
+                                "No se pudo borrar el historial."
+                        );
+                    }
+
+                } catch (Exception e) {
+
+                    Ui.toast(
+                            this,
+                            "Error al borrar el historial."
+                    );
+                }
+            })
+            .show();
+}
+   
     
  // cambio aqui
 private void requestWifiChannelScan() {
