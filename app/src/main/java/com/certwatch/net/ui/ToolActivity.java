@@ -128,7 +128,13 @@ public class ToolActivity extends AppCompatActivity {
     private View tabWifiDiagnostic;
     private View tabWifiChannels;
     private View panelWifiChannels;
-
+    // Controles de la pestaña Canales Wi-Fi.
+    private View btnWifiChannelScan;
+    private View wifiChannelProgress;
+    private TextView tvWifiChannelSummary;
+    private TextView wifiChannelResults;
+    private TextView tvWifiChannelRecommendation;
+    
     // Pestañas exclusivas de la herramienta Velocidad.
     // No comparten controles ni estado con Correo / Relay.
     private View speedTabs;
