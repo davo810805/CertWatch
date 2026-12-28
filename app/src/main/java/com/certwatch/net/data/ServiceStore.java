@@ -557,7 +557,8 @@ public final class ServiceStore {
                 if (!ServiceEntry.TCP.equals(protocol)
                         && !ServiceEntry.UDP.equals(protocol)
                         && !ServiceEntry.HTTP.equals(protocol)
-                        && !ServiceEntry.HTTPS.equals(protocol)) {
+                        && !ServiceEntry.HTTPS.equals(protocol)
+                        && !ServiceEntry.ICMP.equals(protocol)) {
                     continue;
                 }
 
