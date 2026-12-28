@@ -123,6 +123,12 @@ public class ToolActivity extends AppCompatActivity {
     private View panelMail;
     private View panelBlacklist;
 
+    // Pestañas exclusivas del módulo Wi-Fi.
+    private View wifiTabs;
+    private View tabWifiDiagnostic;
+    private View tabWifiChannels;
+    private View panelWifiChannels;
+
     // Pestañas exclusivas de la herramienta Velocidad.
     // No comparten controles ni estado con Correo / Relay.
     private View speedTabs;
@@ -252,6 +258,10 @@ public class ToolActivity extends AppCompatActivity {
         initializeMailTabs();
         initializeGenericTool();
 
+        if (isWifiTool()) {
+            initializeWifiTabs();
+        }
+        
         if (isEmailRelayTool()) {
             initializeBlacklist();
         }
@@ -276,6 +286,86 @@ public class ToolActivity extends AppCompatActivity {
         return tool != null
                 && "wifi".equalsIgnoreCase(tool.id());
     }
+
+    private void initializeWifiTabs() {
+
+    wifiTabs = findViewById(R.id.wifiTabs);
+    tabWifiDiagnostic = findViewById(R.id.tabWifiDiagnostic);
+    tabWifiChannels = findViewById(R.id.tabWifiChannels);
+    panelWifiChannels = findViewById(R.id.panelWifiChannels);
+
+    if (wifiTabs == null
+            || tabWifiDiagnostic == null
+            || tabWifiChannels == null
+            || panelMail == null
+            || panelWifiChannels == null) {
+
+        Ui.toast(this, "No se pudieron inicializar las pestañas Wi-Fi.");
+        return;
+    }
+
+    wifiTabs.setVisibility(View.VISIBLE);
+
+    tabWifiDiagnostic.setOnClickListener(v -> showWifiTab(false));
+    tabWifiChannels.setOnClickListener(v -> showWifiTab(true));
+
+    showWifiTab(false);
+}
+
+private void showWifiTab(boolean channels) {
+
+    if (!isWifiTool()) {
+        return;
+    }
+
+    if (panelMail != null) {
+        panelMail.setVisibility(channels ? View.GONE : View.VISIBLE);
+    }
+
+    if (panelWifiChannels != null) {
+        panelWifiChannels.setVisibility(
+                channels ? View.VISIBLE : View.GONE
+        );
+    }
+
+    styleWifiTab(tabWifiDiagnostic, !channels);
+    styleWifiTab(tabWifiChannels, channels);
+
+    if (toolbar != null) {
+        toolbar.setTitle(
+                channels ? "Canales Wi-Fi" : "Diagnóstico Wi-Fi"
+        );
+    }
+}
+
+private void styleWifiTab(View view, boolean selected) {
+
+    if (!(view instanceof MaterialButton)) {
+        return;
+    }
+
+    MaterialButton button = (MaterialButton) view;
+
+    int fill = Color.parseColor(
+            selected ? "#0B5FA5" : "#FFFFFF"
+    );
+
+    int text = Color.parseColor(
+            selected ? "#FFFFFF" : "#31516B"
+    );
+
+    int stroke = Color.parseColor(
+            selected ? "#0B5FA5" : "#C9D9E6"
+    );
+
+    button.setAlpha(1f);
+    button.setBackgroundTintList(ColorStateList.valueOf(fill));
+    button.setTextColor(text);
+    button.setStrokeColor(ColorStateList.valueOf(stroke));
+    button.setStrokeWidth(Ui.dp(this, 1));
+    button.setCornerRadius(Ui.dp(this, 14));
+    button.setElevation(selected ? Ui.dp(this, 2) : 0f);
+}
 
     // =========================================================
     // PESTAÑAS
