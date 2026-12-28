@@ -53,7 +53,7 @@ public class MacVendorTool extends NetTool {
 
     @Override
     public int iconRes() {
-        return R.drawable.ic_info;
+        return R.drawable.ic_mac_vendor;
     }
 
     @Override
