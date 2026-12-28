@@ -1,0 +1,396 @@
+
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/speedScroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#06142E"
+    android:fillViewport="true"
+    android:scrollbars="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- ENCABEZADO -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:id="@+id/btnSpeedBack"
+                android:layout_width="42dp"
+                android:layout_height="48dp"
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="#FFFFFF"
+                android:textSize="34sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="PRUEBA DE VELOCIDAD"
+                    android:textColor="#FFFFFF"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="CertWatch · Redes"
+                    android:textColor="#8ABEF2"
+                    android:textSize="12sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- ESTADO -->
+
+        <TextView
+            android:id="@+id/tvSpeedStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="10dp"
+            android:text="● Preparado para iniciar"
+            android:textColor="#46D291"
+            android:textSize="14sp" />
+
+        <!-- VELOCÍMETRO -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#0F2241"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <com.certwatch.net.ui.SpeedGaugeView
+                android:id="@+id/speedGauge"
+                android:layout_width="match_parent"
+                android:layout_height="250dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="VELOCIDAD EN TIEMPO REAL"
+                android:textColor="#9FB2CC"
+                android:textSize="11sp" />
+
+        </LinearLayout>
+
+        <!-- RESULTADOS -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="100dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:background="#0F2241"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="DESCARGA"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvSpeedDownload"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="--"
+                    android:textColor="#FFFFFF"
+                    android:textSize="23sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="Mbps"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="100dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:background="#0F2241"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="SUBIDA"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvSpeedUpload"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="--"
+                    android:textColor="#FFFFFF"
+                    android:textSize="23sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="Mbps"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="100dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:background="#0F2241"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="LATENCIA"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvSpeedLatency"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="--"
+                    android:textColor="#FFFFFF"
+                    android:textSize="23sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="ms"
+                    android:textColor="#9FB2CC"
+                    android:textSize="10sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- CONFIGURACIÓN -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="#0F2241"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Configuración de la prueba"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Tipo de prueba"
+                android:textColor="#9FB2CC"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spSpeedMode"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:entries="@array/speed_test_modes"
+                android:spinnerMode="dropdown" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Duración (3-30 segundos)"
+                android:textColor="#9FB2CC"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/etSpeedDuration"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:inputType="number"
+                android:singleLine="true"
+                android:text="8"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#9FB2CC" />
+
+            <Button
+                android:id="@+id/btnSpeedStart"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="14dp"
+                android:backgroundTint="#0B5FA5"
+                android:text="INICIAR PRUEBA"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnSpeedStop"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:backgroundTint="#C74747"
+                android:enabled="false"
+                android:text="DETENER"
+                android:textColor="#FFFFFF" />
+
+        </LinearLayout>
+
+        <!-- INFORME -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="#0F2241"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Informe de la prueba"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvSpeedReport"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="110dp"
+                android:paddingTop="12dp"
+                android:text="Aquí aparecerán los resultados."
+                android:textColor="#C5D4E8"
+                android:textIsSelectable="true"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnSpeedCopy"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#0B5FA5"
+                    android:text="COPIAR"
+                    android:textColor="#FFFFFF" />
+
+                <Button
+                    android:id="@+id/btnSpeedClear"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#29415F"
+                    android:text="LIMPIAR"
+                    android:textColor="#FFFFFF" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- SERVICIOS EXTERNOS -->
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="20dp"
+            android:background="#0F2241"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pruebas externas"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnFastCom"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:backgroundTint="#29415F"
+                android:text="Fast.com"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btnOokla"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:backgroundTint="#29415F"
+                android:text="Speedtest de Ookla"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/btnCloudflare"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:backgroundTint="#29415F"
+                android:text="Cloudflare Speed Test"
+                android:textColor="#FFFFFF" />
+
+        </LinearLayout>
+
+    </LinearLayout>
+
+</ScrollView>
