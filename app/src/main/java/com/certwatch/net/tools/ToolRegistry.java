@@ -38,6 +38,7 @@ public final class ToolRegistry {
         tools.add(new NetworkDiagnosticsTool());
 
         tools.add(new FreeSpaceLossTool());
+        tools.add(new FresnelZoneTool());
 
         Set<String> ids = new HashSet<>();
 
