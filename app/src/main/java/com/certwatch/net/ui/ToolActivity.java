@@ -132,7 +132,7 @@ public class ToolActivity extends AppCompatActivity {
     private View btnWifiChannelScan;
     private View wifiChannelProgress;
     private TextView tvWifiChannelSummary;
-    private TextView wifiChannelResults;
+    private LinearLayout wifiChannelResults;
     private TextView tvWifiChannelRecommendation;
     
     // Pestañas exclusivas de la herramienta Velocidad.
