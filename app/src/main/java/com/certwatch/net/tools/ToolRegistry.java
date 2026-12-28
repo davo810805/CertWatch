@@ -37,6 +37,8 @@ public final class ToolRegistry {
         // Diagnóstico avanzado de red.
         tools.add(new NetworkDiagnosticsTool());
 
+        tools.add(new FreeSpaceLossTool());
+
         Set<String> ids = new HashSet<>();
 
         for (NetTool tool : tools) {
