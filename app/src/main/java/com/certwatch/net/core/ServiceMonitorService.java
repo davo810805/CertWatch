@@ -435,8 +435,7 @@ public class ServiceMonitorService extends Service {
                     + statusLabel(result.status);
         }
 
-        message += " · " + entry.host
-                + ":" + entry.port
+        message += " · " + endpointLabel(entry)
                 + " " + entry.protocol
                 + " · " + result.detail;
 
@@ -494,7 +493,7 @@ public class ServiceMonitorService extends Service {
 
             message = entry.name
                     + " vuelve a responder en "
-                    + entry.host + ":" + entry.port;
+                    + endpointLabel(entry);
 
         } else {
 
@@ -502,7 +501,7 @@ public class ServiceMonitorService extends Service {
 
             message = entry.name
                     + " no responde en "
-                    + entry.host + ":" + entry.port;
+                    + endpointLabel(entry);
         }
 
         Intent open = new Intent(this, MainActivity.class);
@@ -542,6 +541,12 @@ public class ServiceMonitorService extends Service {
         } catch (SecurityException ignored) {
             // Puede faltar el permiso de notificaciones.
         }
+    }
+
+    private String endpointLabel(ServiceEntry entry) {
+        return ServiceEntry.ICMP.equals(entry.protocol)
+                ? entry.host
+                : entry.host + ":" + entry.port;
     }
 
     /**
