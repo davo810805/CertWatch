@@ -272,6 +272,11 @@ public class ToolActivity extends AppCompatActivity {
                 && "speed".equalsIgnoreCase(tool.id());
     }
 
+    private boolean isWifiTool() {
+        return tool != null
+                && "wifi".equalsIgnoreCase(tool.id());
+    }
+
     // =========================================================
     // PESTAÑAS
     // =========================================================
