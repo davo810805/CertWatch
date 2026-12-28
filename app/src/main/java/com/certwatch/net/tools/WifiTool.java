@@ -33,6 +33,14 @@ import java.util.concurrent.TimeUnit;
  */
 public class WifiTool extends NetTool {
 
+    // Últimos resultados del escaneo para el gráfico del diagnóstico.
+    private volatile List<WifiNetwork> lastScanResults =
+            Collections.emptyList();
+
+    public List<WifiNetwork> getLastScanResults() {
+        return new ArrayList<>(lastScanResults);
+    }
+
     /**
      * Información estructurada de una red Wi-Fi detectada.
      */
@@ -258,10 +266,6 @@ public class WifiTool extends NetTool {
 
     /**
      * Escaneo reutilizable de redes cercanas.
-     *
-     * Lo utilizan tanto el diagnóstico como la pestaña Canales Wi-Fi.
-     *
-     * Debe ejecutarse desde un hilo de trabajo, nunca desde el hilo UI.
      */
     @SuppressWarnings("deprecation")
     public static List<WifiNetwork> scanNearbyNetworks(
@@ -508,6 +512,9 @@ public class WifiTool extends NetTool {
             Output out
     ) throws Exception {
 
+        // Evitar que un escaneo anterior se confunda con el actual.
+        lastScanResults = Collections.emptyList();
+
         if (ctx == null || out == null) {
             throw new IllegalArgumentException(
                     "El contexto y la salida son obligatorios"
@@ -670,6 +677,9 @@ public class WifiTool extends NetTool {
                 appContext,
                 out
         );
+
+        // Guardar los resultados para el gráfico y el informe PDF.
+        lastScanResults = new ArrayList<>(networks);
 
         if (cancelled(out)) {
             return;
