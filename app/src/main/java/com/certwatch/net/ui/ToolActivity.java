@@ -2055,6 +2055,234 @@ private void startWifiChannelScan() {
     }
 }
 
+
+private String buildWifiChannelReport() {
+
+    if (lastWifiChannelResults == null ||
+            lastWifiChannelResults.isEmpty()) {
+        return "";
+    }
+
+    StringBuilder report = new StringBuilder();
+
+    report.append("CERTWATCH - ANALISIS DE CANALES WIFI\n");
+    report.append("Fecha: ")
+            .append(new java.text.SimpleDateFormat(
+                    "dd/MM/yyyy HH:mm:ss",
+                    java.util.Locale.getDefault()
+            ).format(new java.util.Date()))
+            .append("\n\n");
+
+    report.append("RESUMEN\n");
+
+    if (tvWifiChannelSummary != null) {
+        report.append(tvWifiChannelSummary.getText())
+                .append("\n\n");
+    }
+
+    report.append("REDES DETECTADAS\n\n");
+
+    for (WifiTool.WifiNetwork network : lastWifiChannelResults) {
+
+        report.append("SSID: ")
+                .append(network.ssid)
+                .append("\nBSSID: ")
+                .append(network.bssid)
+                .append("\nSeñal: ")
+                .append(network.signal)
+                .append(" dBm")
+                .append("\nCalidad: ")
+                .append(network.quality)
+                .append("\nBanda: ")
+                .append(network.band)
+                .append("\nCanal: ")
+                .append(network.channel)
+                .append("\nFrecuencia: ")
+                .append(network.frequency)
+                .append(" MHz")
+                .append("\nSeguridad: ")
+                .append(network.security)
+                .append("\nAncho: ")
+                .append(network.channelWidth)
+                .append("\n\n");
+    }
+
+    report.append("RECOMENDACION\n");
+
+    if (tvWifiChannelRecommendation != null) {
+        report.append(tvWifiChannelRecommendation.getText());
+    }
+
+    return report.toString();
+}
+
+
+private void saveWifiChannelAnalysis() {
+
+    if (wifiChannelScanning) {
+        Ui.toast(this, "Espera a que termine el análisis.");
+        return;
+    }
+
+    String report = buildWifiChannelReport();
+
+    if (report.trim().isEmpty()) {
+        Ui.toast(this, "No hay resultados para guardar.");
+        return;
+    }
+
+    try {
+
+        android.content.SharedPreferences preferences =
+                getSharedPreferences(
+                        WIFI_CHANNEL_HISTORY_PREFS,
+                        MODE_PRIVATE
+                );
+
+        String savedData = preferences.getString(
+                WIFI_CHANNEL_HISTORY_KEY,
+                "[]"
+        );
+
+        org.json.JSONArray oldHistory =
+                new org.json.JSONArray(savedData);
+
+        org.json.JSONArray newHistory =
+                new org.json.JSONArray();
+
+        org.json.JSONObject entry =
+                new org.json.JSONObject();
+
+        long timestamp = System.currentTimeMillis();
+
+        entry.put("timestamp", timestamp);
+        entry.put("report", report);
+
+        newHistory.put(entry);
+
+        for (int i = 0;
+             i < oldHistory.length() && i < 19;
+             i++) {
+
+            newHistory.put(oldHistory.getJSONObject(i));
+        }
+
+        boolean saved = preferences.edit()
+                .putString(
+                        WIFI_CHANNEL_HISTORY_KEY,
+                        newHistory.toString()
+                )
+                .commit();
+
+        if (saved) {
+            Ui.toast(this, "Análisis guardado correctamente.");
+        } else {
+            Ui.toast(this, "No se pudo guardar el análisis.");
+        }
+
+    } catch (Exception e) {
+
+        Ui.toast(this, "Error al guardar el análisis.");
+    }
+}
+
+
+private void showWifiChannelHistory() {
+
+    try {
+
+        android.content.SharedPreferences preferences =
+                getSharedPreferences(
+                        WIFI_CHANNEL_HISTORY_PREFS,
+                        MODE_PRIVATE
+                );
+
+        String savedData = preferences.getString(
+                WIFI_CHANNEL_HISTORY_KEY,
+                "[]"
+        );
+
+        org.json.JSONArray history =
+                new org.json.JSONArray(savedData);
+
+        if (history.length() == 0) {
+            Ui.toast(this, "Todavía no hay análisis guardados.");
+            return;
+        }
+
+        java.util.ArrayList<String> labels =
+                new java.util.ArrayList<>();
+
+        java.util.ArrayList<String> reports =
+                new java.util.ArrayList<>();
+
+        java.text.SimpleDateFormat dateFormat =
+                new java.text.SimpleDateFormat(
+                        "dd/MM/yyyy HH:mm:ss",
+                        java.util.Locale.getDefault()
+                );
+
+        for (int i = 0; i < history.length(); i++) {
+
+            org.json.JSONObject entry =
+                    history.getJSONObject(i);
+
+            long timestamp = entry.getLong("timestamp");
+
+            String report = entry.getString("report");
+
+            labels.add(
+                    "Análisis " + (i + 1)
+                            + " - "
+                            + dateFormat.format(
+                                    new java.util.Date(timestamp)
+                            )
+            );
+
+            reports.add(report);
+        }
+
+        String[] items = labels.toArray(new String[0]);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Historial de canales Wi-Fi")
+                .setItems(items, (dialog, which) -> {
+
+                    TextView content = new TextView(this);
+
+                    content.setText(reports.get(which));
+                    content.setTextIsSelectable(true);
+
+                    int padding = Ui.dp(this, 16);
+
+                    content.setPadding(
+                            padding,
+                            padding,
+                            padding,
+                            padding
+                    );
+
+                    android.widget.ScrollView scroll =
+                            new android.widget.ScrollView(this);
+
+                    scroll.addView(content);
+
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle(labels.get(which))
+                            .setView(scroll)
+                            .setPositiveButton("Cerrar", null)
+                            .show();
+                })
+                .setNegativeButton("Cerrar", null)
+                .show();
+
+    } catch (Exception e) {
+
+        Ui.toast(this, "No se pudo consultar el historial.");
+    }
+}
+    
+
     
  // cambio aqui
 private void requestWifiChannelScan() {
