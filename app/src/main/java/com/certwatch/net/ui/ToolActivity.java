@@ -299,6 +299,11 @@ public class ToolActivity extends AppCompatActivity {
     tabWifiDiagnostic = findViewById(R.id.tabWifiDiagnostic);
     tabWifiChannels = findViewById(R.id.tabWifiChannels);
     panelWifiChannels = findViewById(R.id.panelWifiChannels);
+    btnWifiChannelScan = findViewById(R.id.btnWifiChannelScan);
+    wifiChannelProgress = findViewById(R.id.wifiChannelProgress);
+    tvWifiChannelSummary = findViewById(R.id.tvWifiChannelSummary);
+    wifiChannelResults = findViewById(R.id.wifiChannelResults);
+    tvWifiChannelRecommendation = findViewById(R.id.tvWifiChannelRecommendation);    
 
     if (wifiTabs == null
             || tabWifiDiagnostic == null
