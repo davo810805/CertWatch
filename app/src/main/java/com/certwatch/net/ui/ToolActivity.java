@@ -4493,9 +4493,16 @@ private void writePdfFile(Uri uri) {
         titlePaint.setTextSize(16);
         titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
 
-        String reportTitle = isWifiTool()
-                ? "CertWatch - Diagnóstico Wi-Fi"
-                : "CertWatch - Informe DNSBL";
+        boolean wifiChannelReport =
+        pendingPdfContent.startsWith(
+                "CERTWATCH - ANALISIS DE CANALES WIFI"
+        );
+
+        String reportTitle = wifiChannelReport
+        ? "CertWatch - Canales Wi-Fi"
+        : isWifiTool()
+        ? "CertWatch - Diagnóstico Wi-Fi"
+        : "CertWatch - Informe DNSBL";
 
         List<String> lines = wrapPdfText(
                 pendingPdfContent,
@@ -4558,149 +4565,153 @@ private void writePdfFile(Uri uri) {
             document.finishPage(page);
         }
 
-        // GRÁFICO EXCLUSIVO DEL INFORME WI-FI
-        if (isWifiTool() && tool instanceof WifiTool) {
+        // GRÁFICO EXCLUSIVO DE LOS INFORMES WI-FI
+if (isWifiTool() && tool instanceof WifiTool) {
 
-            List<WifiTool.WifiNetwork> networks =
-                    ((WifiTool) tool).getLastScanResults();
+    List<WifiTool.WifiNetwork> networks =
+            wifiChannelReport
+                    ? new ArrayList<>(lastWifiChannelResults)
+                    : ((WifiTool) tool).getLastScanResults();
 
-            if (networks != null && !networks.isEmpty()) {
+    if (networks != null && !networks.isEmpty()) {
 
-                PdfDocument.PageInfo chartPageInfo =
-                        new PdfDocument.PageInfo.Builder(
-                                pageWidth,
-                                pageHeight,
-                                pageNumber
-                        ).create();
+        PdfDocument.PageInfo chartPageInfo =
+                new PdfDocument.PageInfo.Builder(
+                        pageWidth,
+                        pageHeight,
+                        pageNumber
+                ).create();
 
-                PdfDocument.Page chartPage =
-                        document.startPage(chartPageInfo);
+        PdfDocument.Page chartPage =
+                document.startPage(chartPageInfo);
 
-                Canvas chartCanvas = chartPage.getCanvas();
+        Canvas chartCanvas = chartPage.getCanvas();
 
-                Paint heading = new Paint(Paint.ANTI_ALIAS_FLAG);
-                heading.setColor(Color.BLACK);
-                heading.setTextSize(16);
-                heading.setTypeface(Typeface.DEFAULT_BOLD);
+        Paint heading = new Paint(Paint.ANTI_ALIAS_FLAG);
+        heading.setColor(Color.BLACK);
+        heading.setTextSize(16);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
 
-                chartCanvas.drawText(
-                        "Gráfico de intensidad Wi-Fi",
-                        margin,
-                        65,
-                        heading
-                );
+        chartCanvas.drawText(
+                wifiChannelReport
+                        ? "Gráfico de intensidad - Canales Wi-Fi"
+                        : "Gráfico de intensidad Wi-Fi",
+                margin,
+                65,
+                heading
+        );
 
-                Paint subtitle = new Paint(Paint.ANTI_ALIAS_FLAG);
-                subtitle.setColor(Color.DKGRAY);
-                subtitle.setTextSize(10);
+        Paint subtitle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        subtitle.setColor(Color.DKGRAY);
+        subtitle.setTextSize(10);
 
-                chartCanvas.drawText(
-                        "Intensidad de señal recibida en dBm",
-                        margin,
-                        88,
-                        subtitle
-                );
+        chartCanvas.drawText(
+                "Intensidad de señal recibida en dBm",
+                margin,
+                88,
+                subtitle
+        );
 
-                int maxNetworks = Math.min(networks.size(), 14);
+        int maxNetworks = Math.min(networks.size(), 14);
 
-                Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                labelPaint.setColor(Color.BLACK);
-                labelPaint.setTextSize(9);
+        Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        labelPaint.setColor(Color.BLACK);
+        labelPaint.setTextSize(9);
 
-                Paint detailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                detailPaint.setColor(Color.DKGRAY);
-                detailPaint.setTextSize(8);
+        Paint detailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        detailPaint.setColor(Color.DKGRAY);
+        detailPaint.setTextSize(8);
 
-                Paint barBackground = new Paint(Paint.ANTI_ALIAS_FLAG);
-                barBackground.setColor(Color.LTGRAY);
+        Paint barBackground = new Paint(Paint.ANTI_ALIAS_FLAG);
+        barBackground.setColor(Color.LTGRAY);
 
-                Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-                int rowY = 135;
+        int rowY = 135;
 
-                for (int i = 0; i < maxNetworks; i++) {
+        for (int i = 0; i < maxNetworks; i++) {
 
-                    WifiTool.WifiNetwork network = networks.get(i);
+            WifiTool.WifiNetwork network = networks.get(i);
 
-                    String ssid = network.ssid == null
-                            ? "(red desconocida)"
-                            : network.ssid;
+            String ssid = network.ssid == null
+                    ? "(red desconocida)"
+                    : network.ssid;
 
-                    if (ssid.length() > 25) {
-                        ssid = ssid.substring(0, 22) + "...";
-                    }
-
-                    chartCanvas.drawText(
-                            ssid,
-                            margin,
-                            rowY,
-                            labelPaint
-                    );
-
-                    chartCanvas.drawText(
-                            network.signal + " dBm  |  Canal "
-                                    + network.channel
-                                    + "  |  "
-                                    + network.band,
-                            margin,
-                            rowY + 13,
-                            detailPaint
-                    );
-
-                    float barX = 265;
-                    float barY = rowY - 10;
-                    float barWidth = 230;
-                    float barHeight = 12;
-
-                    chartCanvas.drawRect(
-                            barX,
-                            barY,
-                            barX + barWidth,
-                            barY + barHeight,
-                            barBackground
-                    );
-
-                    float normalized =
-                            (network.signal + 100f) / 70f;
-
-                    normalized = Math.max(
-                            0f,
-                            Math.min(1f, normalized)
-                    );
-
-                    barPaint.setColor(
-                            network.signal >= -60
-                                    ? Color.rgb(46, 160, 67)
-                                    : network.signal >= -75
-                                    ? Color.rgb(230, 170, 35)
-                                    : Color.rgb(210, 65, 65)
-                    );
-
-                    chartCanvas.drawRect(
-                            barX,
-                            barY,
-                            barX + (barWidth * normalized),
-                            barY + barHeight,
-                            barPaint
-                    );
-
-                    rowY += 42;
-                }
-
-                Paint footer = new Paint(Paint.ANTI_ALIAS_FLAG);
-                footer.setColor(Color.GRAY);
-                footer.setTextSize(9);
-
-                chartCanvas.drawText(
-                        "Página " + pageNumber,
-                        pageWidth - margin - 60,
-                        pageHeight - 18,
-                        footer
-                );
-
-                document.finishPage(chartPage);
+            if (ssid.length() > 25) {
+                ssid = ssid.substring(0, 22) + "...";
             }
+
+            chartCanvas.drawText(
+                    ssid,
+                    margin,
+                    rowY,
+                    labelPaint
+            );
+
+            chartCanvas.drawText(
+                    network.signal + " dBm  |  Canal "
+                            + network.channel
+                            + "  |  "
+                            + network.band,
+                    margin,
+                    rowY + 13,
+                    detailPaint
+            );
+
+            float barX = 265;
+            float barY = rowY - 10;
+            float barWidth = 230;
+            float barHeight = 12;
+
+            chartCanvas.drawRect(
+                    barX,
+                    barY,
+                    barX + barWidth,
+                    barY + barHeight,
+                    barBackground
+            );
+
+            float normalized =
+                    (network.signal + 100f) / 70f;
+
+            normalized = Math.max(
+                    0f,
+                    Math.min(1f, normalized)
+            );
+
+            barPaint.setColor(
+                    network.signal >= -60
+                            ? Color.rgb(46, 160, 67)
+                            : network.signal >= -75
+                            ? Color.rgb(230, 170, 35)
+                            : Color.rgb(210, 65, 65)
+            );
+
+            chartCanvas.drawRect(
+                    barX,
+                    barY,
+                    barX + (barWidth * normalized),
+                    barY + barHeight,
+                    barPaint
+            );
+
+            rowY += 42;
         }
+
+        Paint footer = new Paint(Paint.ANTI_ALIAS_FLAG);
+        footer.setColor(Color.GRAY);
+        footer.setTextSize(9);
+
+        chartCanvas.drawText(
+                "Página " + pageNumber,
+                pageWidth - margin - 60,
+                pageHeight - 18,
+                footer
+        );
+
+        document.finishPage(chartPage);
+    }
+}
 
         try (OutputStream outputStream =
                      getContentResolver().openOutputStream(uri, "w")) {
