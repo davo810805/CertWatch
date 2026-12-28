@@ -40,7 +40,6 @@
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="Listas negras" />
-
     </LinearLayout>
 
     <!-- PESTAÑAS DE VELOCIDAD -->
@@ -81,7 +80,6 @@
             android:minHeight="48dp"
             android:insetTop="0dp"
             android:insetBottom="0dp" />
-
     </LinearLayout>
 
     <!-- PESTAÑAS EXCLUSIVAS DEL MODULO WIFI -->
@@ -121,7 +119,6 @@
             android:minHeight="48dp"
             android:insetTop="0dp"
             android:insetBottom="0dp" />
-
     </LinearLayout>
 
     <!-- PANEL EXTERNO ORIGINAL DE VELOCIDAD -->
@@ -162,9 +159,7 @@
                 android:id="@+id/speedWebView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
-
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-
     </LinearLayout>
 
     <ScrollView
@@ -263,7 +258,6 @@
                                 android:layout_weight="1"
                                 android:layout_marginStart="4dp"
                                 android:text="Speedtest" />
-
                         </LinearLayout>
 
                         <LinearLayout
@@ -285,11 +279,8 @@
                                 android:layout_height="1dp"
                                 android:layout_weight="1"
                                 android:layout_marginStart="4dp" />
-
                         </LinearLayout>
-
                     </LinearLayout>
-
                 </com.google.android.material.card.MaterialCardView>
 
                 <ProgressBar
@@ -342,7 +333,6 @@
                             app:backgroundTint="?attr/colorPrimary"
                             app:iconTint="?attr/colorOnPrimary"
                             app:rippleColor="?attr/colorSecondary" />
-
                     </LinearLayout>
 
                     <LinearLayout
@@ -378,9 +368,7 @@
                             app:backgroundTint="?attr/colorPrimary"
                             app:iconTint="?attr/colorOnPrimary"
                             app:rippleColor="?attr/colorSecondary" />
-
                     </LinearLayout>
-
                 </LinearLayout>
 
                 <TextView
@@ -415,7 +403,6 @@
                         android:textIsSelectable="true"
                         android:fontFamily="monospace"
                         android:text="Los resultados aparecerán aquí." />
-
                 </ScrollView>
 
                 <TextView
@@ -450,11 +437,8 @@
                             android:id="@+id/wifiSignalChart"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content" />
-
                     </LinearLayout>
-
                 </com.google.android.material.card.MaterialCardView>
-
             </LinearLayout>
 
             <!-- PANEL: CANALES WIFI -->
@@ -532,9 +516,7 @@
                             android:text="Todavía no se ha realizado ningún análisis."
                             android:textColor="?attr/colorOnSurface"
                             android:textSize="14sp" />
-
                     </LinearLayout>
-
                 </com.google.android.material.card.MaterialCardView>
 
                 <TextView
@@ -580,6 +562,16 @@
                         android:text="Ver historial"
                         android:textAllCaps="false" />
 
+                    <!-- NUEVO BOTON: BORRAR HISTORIAL -->
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWifiChannelClearHistory"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Borrar historial"
+                        android:textAllCaps="false" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -604,9 +596,7 @@
                             android:layout_marginStart="4dp"
                             android:text="Exportar PDF"
                             android:textAllCaps="false" />
-
                     </LinearLayout>
-
                 </LinearLayout>
 
                 <TextView
@@ -619,7 +609,6 @@
                     android:text="Las recomendaciones aparecerán después del análisis."
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="14sp" />
-
             </LinearLayout>
 
             <!-- PANEL ORIGINAL DE LISTAS NEGRAS -->
@@ -698,7 +687,6 @@
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp"
                     android:lineSpacingExtra="2dp" />
-
             </LinearLayout>
 
             <!-- PANEL ORIGINAL: MIDE VELOCIDAD -->
@@ -752,7 +740,6 @@
                         android:text="VELOCIDAD EN TIEMPO REAL"
                         android:textColor="@color/speed_text_secondary"
                         android:textSize="11sp" />
-
                 </LinearLayout>
 
                 <!-- RESULTADOS -->
@@ -797,7 +784,6 @@
                             android:text="Mbps"
                             android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
-
                     </LinearLayout>
 
                     <LinearLayout
@@ -836,7 +822,6 @@
                             android:text="Mbps"
                             android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
-
                     </LinearLayout>
 
                     <LinearLayout
@@ -874,9 +859,7 @@
                             android:text="ms"
                             android:textColor="@color/speed_text_secondary"
                             android:textSize="10sp" />
-
                     </LinearLayout>
-
                 </LinearLayout>
 
                 <!-- CONFIGURACION -->
@@ -952,7 +935,6 @@
                         android:enabled="false"
                         android:text="DETENER"
                         android:textColor="#FFFFFF" />
-
                 </LinearLayout>
 
                 <!-- INFORME -->
@@ -1006,9 +988,7 @@
                             android:backgroundTint="@color/speed_surface_soft"
                             android:text="LIMPIAR"
                             android:textColor="@color/speed_text" />
-
                     </LinearLayout>
-
                 </LinearLayout>
 
                 <!-- PRUEBAS EXTERNAS -->
@@ -1052,13 +1032,8 @@
                         android:backgroundTint="@color/speed_surface_soft"
                         android:text="Cloudflare Speed Test"
                         android:textColor="@color/speed_text" />
-
                 </LinearLayout>
-
             </LinearLayout>
-
         </LinearLayout>
-
     </ScrollView>
-
 </LinearLayout>
