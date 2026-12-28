@@ -135,6 +135,10 @@ public class ToolActivity extends AppCompatActivity {
     private TextView tvWifiChannelSummary;
     private LinearLayout wifiChannelResults;
     private TextView tvWifiChannelRecommendation;
+
+    // Gráfico de intensidad de señal del diagnóstico Wi-Fi.
+    private LinearLayout wifiSignalChartContainer;
+    private WifiSignalChartView wifiSignalChart;
     
     // Indica si los permisos se solicitaron para analizar canales Wi-Fi.
     private boolean pendingWifiChannelScan = false;
